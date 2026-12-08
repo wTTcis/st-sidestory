@@ -1,0 +1,11 @@
+{
+    "display_name": "番外录 (SideStory Box)",
+    "loading_order": 100,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "SideStory-Box",
+    "version": "3.0.0",
+    "homePage": "https://github.com/wTTcis/st-sidestory"
+}

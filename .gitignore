@@ -1,0 +1,20 @@
+# OS & Editor metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*~
+
+# Archives & local user backups (prevent accidental personal data commit)
+*.zip
+*.rar
+*.7z
+*.bak
+*backup*.json
+*Backup*.json
+*Sync*.json
+*备份*.json
+*.log
+node_modules/

@@ -1,0 +1,6261 @@
+(() => {
+    const MODULE_NAME = 'sidestory_box';
+    const DB_NAME = 'SideStoryBoxGlobalDB';
+    const DB_VERSION = 1;
+    const STORE_NAME = 'stories';
+
+    // =========================================================================
+    // 0. 12 款精品书卷主题（6 日间 + 6 夜间）与核心常量定义
+    // =========================================================================
+    const THEMES = [
+        // 日间书卷系列 (6 款)
+        { id: 'parchment-light', name: '宣纸线装', sub: '古风朱砂', mode: 'light', bg: '#faf5e8', fg: '#2c241b', accent: '#8c4a27' },
+        { id: 'ruyao-light', name: '宋锦汝窑', sub: '清冷天青', mode: 'light', bg: '#f2f7f6', fg: '#1e2b2a', accent: '#35726d' },
+        { id: 'ivory-light', name: '浮光素白', sub: '现代极简', mode: 'light', bg: '#ffffff', fg: '#18191c', accent: '#2563eb' },
+        { id: 'sakura-light', name: '落樱茶白', sub: '温柔雾粉', mode: 'light', bg: '#fdf7f8', fg: '#332226', accent: '#b05269' },
+        { id: 'bamboo-light', name: '竹林听雨', sub: '松竹护眼', mode: 'light', bg: '#f1f7f0', fg: '#1d2c1f', accent: '#2e6b3e' },
+        { id: 'vellum-light', name: '羊皮古卷', sub: '西幻烫金', mode: 'light', bg: '#f3ead6', fg: '#2b2114', accent: '#7c4d1e' },
+        // 夜间沉浸系列 (6 款)
+        { id: 'ink-dark', name: '墨韵鎏金', sub: '暗夜藏书', mode: 'dark', bg: '#191b21', fg: '#e8e6e1', accent: '#d9b26f' },
+        { id: 'night-sepia', name: '夜读暖烛', sub: '零蓝光暖棕', mode: 'dark', bg: '#221c17', fg: '#e6d8c5', accent: '#d49563' },
+        { id: 'pine-dark', name: '苍山松烟', sub: '深林青玉', mode: 'dark', bg: '#16201d', fg: '#d7e4df', accent: '#63b094' },
+        { id: 'starry-dark', name: '深海星穹', sub: '静谧午夜', mode: 'dark', bg: '#141c2c', fg: '#dce4f2', accent: '#6ca0f6' },
+        { id: 'zitan-dark', name: '紫檀幽梦', sub: '微醺鸢尾', mode: 'dark', bg: '#1f1826', fg: '#e6ddf0', accent: '#b78df0' },
+        { id: 'pure-black', name: '纯黑极简', sub: 'OLED 省电', mode: 'dark', bg: '#070707', fg: '#e5e5e5', accent: '#f5f5f5' },
+    ];
+
+    const FONT_FAMILIES = {
+        follow: 'var(--mainFontFamily, inherit)',
+        serif: '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif',
+        kaiti: '"LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "FangSong", serif',
+        sans: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
+    };
+
+    const EXPORT_FORMATS = [
+        { id: 'doc', ext: 'doc', mime: 'application/msword;charset=utf-8', name: 'Word 文档 (.doc)', desc: '带中文书卷排版，WPS/Word 直接打开' },
+        { id: 'html', ext: 'html', mime: 'text/html;charset=utf-8', name: '精装网页 (.html)', desc: '保留当前主题配色与状态栏渲染，可打印 PDF' },
+        { id: 'md', ext: 'md', mime: 'text/markdown;charset=utf-8', name: 'Markdown (.md)', desc: '通用笔记文档，适合归档与二次编辑' },
+        { id: 'txt', ext: 'txt', mime: 'text/plain;charset=utf-8', name: '纯文本 (.txt)', desc: '极简轻量，适配阅读器与 Kindle 转换' },
+    ];
+
+    const DEFAULT_TAG_CATEGORIES = [
+        {
+            id: 'type',
+            name: '番外类型',
+            icon: '📑',
+            builtin: true,
+            options: ['日常甜饼', 'IF平行线', '前传往事', '角色独白', '节日特典', '书信/论坛体', '剧情补完'],
+        },
+        {
+            id: 'world',
+            name: '世界观',
+            icon: '🌍',
+            builtin: true,
+            options: ['原著向', '现代都市', '古风仙侠', '西幻魔法', '科幻赛博', '校园青春', '末世废土', '架空AU'],
+        },
+        {
+            id: 'style',
+            name: '文风类型',
+            icon: '✒️',
+            builtin: true,
+            options: ['细腻慢热', '轻松欢脱', '虐恋刀子', '悬疑推演', '古雅书卷', '意识流', '甜宠治愈'],
+        },
+    ];
+
+    const SAMPLE_TEMPLATES = [
+        {
+            id: 'tpl_sample_daily',
+            title: '日常番外通用框架',
+            content:
+                '【番外指令｜不计入主线剧情】\n请以当前人物关系与性格为基准，为 {{char}} 与 {{user}} 撰写一篇独立日常番外。\n主题设定：{{cursor}}\n写作要求：注重环境细节与对话张力，节奏舒缓自然，约 1500 字，结尾留白。',
+        },
+        {
+            id: 'tpl_sample_pov',
+            title: '角色单人视角独白',
+            content:
+                '【番外指令｜独立视角】\n请切换至 {{char}} 的第一人称内心独白视角，回顾或补全以下片段：{{cursor}}\n要求：贴合原著人设，克制细腻，避免 OOC，不推进主线时间轴。',
+        },
+        {
+            id: 'tpl_sample_if',
+            title: '平行时空 IF 线剧场',
+            content:
+                '【番外指令｜平行世界 IF】\n保留 {{char}} 与 {{user}} 的核心性格底色，剥离原有主线包袱，构建如下平行世界情境：{{cursor}}\n要求：自然展开初遇或重逢的对手戏，细节丰满，独立成篇。',
+        },
+    ];
+
+    const DEFAULT_COMPOSER = {
+        enablePrefix: true,
+        enableSuffix: true,
+        draftPrefix: '【独立番外支线｜零主线污染声明】\n本次生成为独立番外剧场，请暂停主线剧情时间轴推进，暂时关闭所有代码块状态栏与数值面板，仅专注于文学叙事本身。',
+        draftCore: '',
+        draftSuffix: '【文风与收束约束】\n请采用细腻克制的第三人称笔触，多用环境光影、器物细节与人物微表情传递潜台词，字数约 1800~2500 字；结尾自然定格留有余韵，严禁输出文末行动选项或 OOC 总结。',
+        prefixBlocks: [
+            {
+                id: 'pfx_clean',
+                title: '独立番外·禁状态栏',
+                content: '【独立番外支线｜零主线污染声明】\n本次生成为独立番外剧场，请暂停主线剧情时间轴推进，暂时关闭所有代码块状态栏与数值面板，仅专注于文学叙事本身。',
+            },
+            {
+                id: 'pfx_keep_ui',
+                title: '独立番外·保留状态栏',
+                content: '【独立番外支线】\n以下为不计入正篇时间线的番外篇章，请保持当前角色人设与交互卡片格式，围绕指定情境展开独立故事：',
+            },
+            {
+                id: 'pfx_pov_char',
+                title: '{{char}}专属视角起手',
+                content: '【番外视角锁定：{{char}}】\n请完全切入 {{char}} 的主观感知与隐秘心绪视角展开叙事，展现其在主线未曾袒露的侧面：',
+            },
+        ],
+        suffixBlocks: [
+            {
+                id: 'sfx_literary',
+                title: '细腻文学·留白禁OOC',
+                content: '【文风与收束约束】\n请采用细腻克制的第三人称笔触，多用环境光影、器物细节与人物微表情传递潜台词，字数约 1800~2500 字；结尾自然定格留有余韵，严禁输出文末行动选项或 OOC 总结。',
+            },
+            {
+                id: 'sfx_sweet',
+                title: '轻快日常·生活感互动',
+                content: '【文风与收束约束】\n基调轻松温情，富有烟火气与自然的对话推拉感，避免刻板抒情，约 1500 字左右，在温馨日常细节处收尾，不抛悬念钩子。',
+            },
+            {
+                id: 'sfx_long',
+                title: '长篇起承转合·3000字',
+                content: '【篇幅与结构要求】\n请按完整的起承转合结构铺陈篇幅（目标 2800~3500 字），铺垫充分，情绪递进自然，严禁仓促快进，结尾严禁附带系统提示或选项。',
+            },
+        ],
+    };
+
+    const DEFAULT_REGEX_GROUPS = [
+        { id: 'grp_default', name: '通用基础组', enabled: true },
+        { id: 'grp_status', name: '状态栏与卡片组', enabled: true },
+        { id: 'grp_clean', name: '纯净去水组', enabled: false },
+    ];
+
+    const DEFAULT_REGEX_RULES = [
+        {
+            id: 'rx_thinking',
+            groupId: 'grp_default',
+            name: '思维链 (Thinking)',
+            pattern: '<(thinking|thought|think|reasoning)\\b[^>]*>([\\s\\S]*?)</\\1>',
+            flags: 'gi',
+            mode: 'fold',
+            replaceString: '',
+            trimStrings: [],
+            enabled: true,
+        },
+        {
+            id: 'rx_details',
+            groupId: 'grp_status',
+            name: '状态栏 / Details 块折叠',
+            pattern: '<details[\\s\\S]*?</details>',
+            flags: 'gi',
+            mode: 'fold',
+            replaceString: '',
+            trimStrings: [],
+            enabled: false,
+        },
+        {
+            id: 'rx_ooc_hide',
+            groupId: 'grp_clean',
+            name: '文末括号 OOC 备注隐藏',
+            pattern: '[（(]\\s*OOC[:：][\\s\\S]*?[)）]\\s*$',
+            flags: 'gi',
+            mode: 'hide',
+            replaceString: '',
+            trimStrings: [],
+            enabled: true,
+        },
+    ];
+
+    const DEFAULT_TEMPLATE_OPTIONS = {
+        mode: 'replace',
+        autoCapture: true,
+        replaceVars: true,
+    };
+
+    const DEFAULT_APPEARANCE = {
+        theme: 'follow-st',
+        lastDarkTheme: 'ink-dark',
+        lastLightTheme: 'parchment-light',
+        shelfViewMode: 'hall', // 'hall' (拟物藏书架网格) | 'split' (分栏目录)
+        readingMode: 'scroll', // 'scroll' (滚动) | 'paged' (左右翻页)
+        immersiveSidebarHidden: false,
+        fontSize: 16,
+        lineHeight: 1.9,
+        paragraphGap: 14,
+        fontFamily: 'follow',
+        sheetMaxWidth: 720,
+        paragraphIndent: true,
+        showModelColophon: true,
+        floatOpacity: 0.96,
+        useCustomColors: false,
+        customBg: '#191b21',
+        customText: '#dfdCD5',
+        useSTNativeRender: true,
+        exportCleanFolded: false,
+        exportIncludePrompt: true,
+        exportKeepRegexRender: true,
+        exportFormat: 'doc',
+    };
+
+    const stThemeSnapshot = {
+        isDark: true,
+        bg: '#141210',
+        sheetBg: '#1b1815',
+        text: '#e6ded3',
+        muted: '#9b9184',
+        border: '#38312a',
+        accent: '#d9b26f',
+    };
+
+    const state = {
+        captureEnabled: false,
+        activeTab: 'stories',
+        stories: [],
+        selectedStoryId: null,
+        hallReadingOpen: false,
+        editingStory: false,
+        editingPromptId: null,
+        editingTemplateId: null,
+        editingRegexId: null,
+        searchQuery: '',
+        selectedFilters: [], // ['__CURRENT__', '__FAV__', 'role::xxx', 'type::日常甜饼', ...]
+        filterLogic: 'OR', // 'OR' | 'AND'
+        filterDropdownOpen: false,
+        batchMode: false,
+        batchSelectedIds: new Set(),
+        taggingTargetIds: [],
+        viewingRegexGroupId: '__ALL__',
+        readerRegexOverride: '__ACTIVE__', // '__ACTIVE__' | '__OFF__' | groupId
+        applyRegexInReader: true,
+        lastCapturedHash: '',
+        dbReady: false,
+        exportCtx: null,
+        // 翻页与滚动状态
+        pagedState: { page: 0, total: 1, pageWidth: 600, gap: 48, resizeObs: null },
+        floatPagedState: { page: 0, total: 1, pageWidth: 380, gap: 36, resizeObs: null },
+        lastRenderedStoryId: null,
+        preserveScrollOnRerender: null,
+        resumeToastTimer: null,
+        // 自动平滑滚屏状态
+        autoScroll: {
+            active: false,
+            speed: 1, // 0.5, 1, 2, 3
+            rafId: null,
+            lastTs: 0,
+            carry: 0,
+            target: 'main', // 'main' | 'float'
+        },
+        // 悬浮阅读小窗状态
+        floatReader: {
+            open: false,
+            minimized: false,
+            storyId: null,
+        },
+        // Shadow DOM 隔离岛水合池
+        pendingShadowIslands: new Map(),
+        shadowSeq: 0,
+    };
+
+    function getCtx() {
+        return typeof SillyTavern !== 'undefined' && SillyTavern.getContext ? SillyTavern.getContext() : {};
+    }
+
+    function isMobileOrWebView() {
+        const ua = navigator.userAgent || '';
+        return /Android|iPhone|iPad|iPod|Mobile|wv|WebView/i.test(ua) || window.innerWidth <= 768;
+    }
+
+    // =========================================================================
+    // 1. 颜色采样与「跟随酒馆主题」实时同步引擎
+    // =========================================================================
+    function parseCssColor(colorStr) {
+        if (!colorStr || colorStr === 'transparent' || colorStr === 'none') return null;
+        const probe = document.createElement('span');
+        probe.style.color = colorStr.trim();
+        probe.style.display = 'none';
+        document.body.appendChild(probe);
+        const computed = getComputedStyle(probe).color;
+        document.body.removeChild(probe);
+        const m = computed.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return {
+            r: Math.round(Number(m[1])),
+            g: Math.round(Number(m[2])),
+            b: Math.round(Number(m[3])),
+            a: m[4] === undefined ? 1 : Number(m[4]),
+        };
+    }
+
+    function blendColor(fg, bg) {
+        const a = Math.max(0, Math.min(1, fg.a));
+        return {
+            r: Math.round(fg.r * a + bg.r * (1 - a)),
+            g: Math.round(fg.g * a + bg.g * (1 - a)),
+            b: Math.round(fg.b * a + bg.b * (1 - a)),
+            a: 1,
+        };
+    }
+
+    function shiftColor(c, delta) {
+        const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+        return { r: clamp(c.r + delta), g: clamp(c.g + delta), b: clamp(c.b + delta), a: 1 };
+    }
+
+    function mixColor(c1, c2, ratio) {
+        const t = Math.max(0, Math.min(1, ratio));
+        return {
+            r: Math.round(c1.r * (1 - t) + c2.r * t),
+            g: Math.round(c1.g * (1 - t) + c2.g * t),
+            b: Math.round(c1.b * (1 - t) + c2.b * t),
+            a: 1,
+        };
+    }
+
+    function toRgbStr(c) {
+        return `rgb(${c.r}, ${c.g}, ${c.b})`;
+    }
+
+    function toRgbaStr(c, alpha) {
+        return `rgba(${c.r}, ${c.g}, ${c.b}, ${alpha})`;
+    }
+
+    function getLuminance(c) {
+        return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
+    }
+
+    function readRootVar(varNames) {
+        const rootStyle = getComputedStyle(document.documentElement);
+        const bodyStyle = getComputedStyle(document.body);
+        for (const name of varNames) {
+            const v = (rootStyle.getPropertyValue(name) || bodyStyle.getPropertyValue(name) || '').trim();
+            if (v) {
+                const parsed = parseCssColor(v);
+                if (parsed) return parsed;
+            }
+        }
+        return null;
+    }
+
+    function computeSillyTavernPalette() {
+        const bodyBgRaw = parseCssColor(getComputedStyle(document.body).backgroundColor);
+        const chatEl = document.getElementById('chat');
+        const mesEl = document.querySelector('#chat .mes:not([is_user="true"])') || document.querySelector('#chat .mes');
+        const mesBgRaw = mesEl ? parseCssColor(getComputedStyle(mesEl).backgroundColor) : null;
+        const chatBgRaw = chatEl ? parseCssColor(getComputedStyle(chatEl).backgroundColor) : null;
+
+        const varText = readRootVar(['--SmartThemeBodyColor', '--text_color']) || parseCssColor(getComputedStyle(document.body).color);
+        const varBlur = readRootVar(['--SmartThemeBlurTintColor']);
+        const varChat = readRootVar(['--SmartThemeChatTintColor']);
+        const varBotMes = readRootVar(['--SmartThemeBotMesBlurTintColor']);
+        const varBorder = readRootVar(['--SmartThemeBorderColor']);
+        const varQuote = readRootVar(['--SmartThemeQuoteColor', '--SmartThemeEmColor']);
+
+        const fallbackDark = varText ? getLuminance(varText) > 0.45 : true;
+        const canvasBase =
+            bodyBgRaw && bodyBgRaw.a > 0.2
+                ? blendColor(bodyBgRaw, fallbackDark ? { r: 18, g: 18, b: 22, a: 1 } : { r: 244, g: 242, b: 238, a: 1 })
+                : fallbackDark
+                ? { r: 18, g: 18, b: 22, a: 1 }
+                : { r: 244, g: 242, b: 238, a: 1 };
+
+        const surfaceSource = varChat || varBlur || chatBgRaw || canvasBase;
+        const bg = blendColor(surfaceSource, canvasBase);
+        const isDark = getLuminance(bg) < 0.5;
+
+        const sheetSource =
+            (mesBgRaw && mesBgRaw.a > 0.08 ? mesBgRaw : null) ||
+            (varBotMes && varBotMes.a > 0.08 ? varBotMes : null) ||
+            (varBlur && varBlur.a > 0.08 ? varBlur : null);
+
+        const sheetBg = sheetSource ? blendColor(sheetSource, bg) : shiftColor(bg, isDark ? 6 : 4);
+        const headerBg = shiftColor(bg, isDark ? 5 : -5);
+        const cardBg = shiftColor(bg, isDark ? 8 : 5);
+        const cardActiveBg = shiftColor(cardBg, isDark ? 10 : -10);
+        const inputBg = shiftColor(bg, isDark ? -4 : 6);
+        const foldBg = shiftColor(sheetBg, isDark ? -4 : -5);
+
+        const text = varText ? blendColor(varText, bg) : isDark ? { r: 230, g: 228, b: 224, a: 1 } : { r: 34, g: 34, b: 38, a: 1 };
+        const textContent = mixColor(text, bg, 0.05);
+        const textMuted = mixColor(text, bg, 0.42);
+
+        const border = varBorder
+            ? blendColor({ ...varBorder, a: Math.max(0.28, varBorder.a) }, bg)
+            : mixColor(text, bg, 0.82);
+        const borderStrong = mixColor(border, text, 0.25);
+
+        let accent = isDark ? { r: 217, g: 178, b: 111, a: 1 } : { r: 140, g: 74, b: 39, a: 1 };
+        if (varQuote) {
+            const qBlended = blendColor(varQuote, bg);
+            if (Math.abs(getLuminance(qBlended) - getLuminance(bg)) > 0.22) {
+                accent = qBlended;
+            }
+        }
+        const accentText = getLuminance(accent) > 0.52 ? { r: 18, g: 18, b: 20, a: 1 } : { r: 250, g: 250, b: 250, a: 1 };
+
+        return {
+            isDark,
+            vars: {
+                '--ssb-bg': toRgbStr(bg),
+                '--ssb-bg-header': toRgbStr(headerBg),
+                '--ssb-bg-sidebar': toRgbStr(bg),
+                '--ssb-bg-card': toRgbStr(cardBg),
+                '--ssb-bg-card-active': toRgbStr(cardActiveBg),
+                '--ssb-bg-input': toRgbStr(inputBg),
+                '--ssb-bg-reader': toRgbStr(bg),
+                '--ssb-bg-sheet': toRgbStr(sheetBg),
+                '--ssb-bg-fold': toRgbStr(foldBg),
+                '--ssb-border': toRgbStr(border),
+                '--ssb-border-strong': toRgbStr(borderStrong),
+                '--ssb-text': toRgbStr(text),
+                '--ssb-text-content': toRgbStr(textContent),
+                '--ssb-text-muted': toRgbStr(textMuted),
+                '--ssb-accent': toRgbStr(accent),
+                '--ssb-accent-soft': toRgbaStr(accent, 0.15),
+                '--ssb-accent-text': toRgbStr(accentText),
+            },
+            snapshot: {
+                isDark,
+                bg: toRgbStr(bg),
+                sheetBg: toRgbStr(sheetBg),
+                text: toRgbStr(textContent),
+                muted: toRgbStr(textMuted),
+                border: toRgbStr(border),
+                accent: toRgbStr(accent),
+            },
+        };
+    }
+
+    const FOLLOW_VAR_KEYS = [
+        '--ssb-bg',
+        '--ssb-bg-header',
+        '--ssb-bg-sidebar',
+        '--ssb-bg-card',
+        '--ssb-bg-card-active',
+        '--ssb-bg-input',
+        '--ssb-bg-reader',
+        '--ssb-bg-sheet',
+        '--ssb-bg-fold',
+        '--ssb-border',
+        '--ssb-border-strong',
+        '--ssb-text',
+        '--ssb-text-content',
+        '--ssb-text-muted',
+        '--ssb-accent',
+        '--ssb-accent-soft',
+        '--ssb-accent-text',
+    ];
+
+    // =========================================================================
+    // 2. 指纹哈希（与安卓/iOS FanwaiLu 100% 同源）与全局 IndexedDB 持久化层
+    // =========================================================================
+    function computeContentHash(text) {
+        const normalized = String(text ?? '').replace(/\r\n/g, '\n').trim();
+        let h1 = 0x811c9dc5;
+        let h2 = 0x01000193;
+        for (let i = 0; i < normalized.length; i++) {
+            const ch = normalized.charCodeAt(i);
+            h1 ^= ch;
+            h1 = Math.imul(h1, 0x01000193);
+            h2 ^= ch + (i & 0xff);
+            h2 = Math.imul(h2, 0x85ebca6b);
+        }
+        const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
+        const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
+        return `${hex1}${hex2}_${normalized.length}`;
+    }
+
+    function countWords(text) {
+        const s = String(text ?? '');
+        if (!s) return 0;
+        const cjk = (s.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g) || []).length;
+        const nonCjk = (s.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, ' ').match(/[A-Za-z0-9_]+/g) || []).length;
+        return cjk + nonCjk;
+    }
+
+    function extractCleanExcerpt(rawContent, maxLen = 58) {
+        const cleaned = String(rawContent ?? '')
+            .replace(/<(think|thinking|thought|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+            .replace(/```[\s\S]*?```/g, '')
+            .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+            .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '')
+            .replace(/:::[\s\S]*?:::/g, '')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        if (!cleaned) return '（含富文本卡片或折叠内容，点击展卷阅览）';
+        return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}…` : cleaned;
+    }
+
+    function normalizeStoryRecord(s) {
+        if (!s || typeof s !== 'object') return null;
+        return {
+            ...s,
+            id: s.id || `ss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            title: s.title || '未命名番外',
+            character: s.character || '未命名角色',
+            tags: Array.isArray(s.tags) ? s.tags : [],
+            model: typeof s.model === 'string' ? s.model : '',
+            scrollProgress: typeof s.scrollProgress === 'number' && Number.isFinite(s.scrollProgress) ? Math.max(0, Math.min(1, s.scrollProgress)) : 0,
+            content: String(s.content ?? s.rawContent ?? ''),
+            promptTitle: s.promptTitle || '',
+            promptText: String(s.promptText ?? s.prompt ?? ''),
+            favorite: Boolean(s.favorite),
+            createdAt: s.createdAt ? String(s.createdAt) : formatTimestamp(s.timestamp || Date.now()),
+            timestamp: typeof s.timestamp === 'number' ? s.timestamp : Date.now(),
+            hash: s.hash || computeContentHash(s.content ?? s.rawContent ?? ''),
+        };
+    }
+
+    let dbPromise = null;
+
+    function openDB() {
+        if (dbPromise) return dbPromise;
+        dbPromise = new Promise((resolve, reject) => {
+            const req = indexedDB.open(DB_NAME, DB_VERSION);
+            req.onupgradeneeded = (e) => {
+                const db = e.target.result;
+                if (!db.objectStoreNames.contains(STORE_NAME)) {
+                    const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+                    store.createIndex('timestamp', 'timestamp', { unique: false });
+                    store.createIndex('character', 'character', { unique: false });
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        return dbPromise;
+    }
+
+    async function dbGetAllStories() {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readonly');
+            const req = tx.objectStore(STORE_NAME).getAll();
+            req.onsuccess = () => {
+                const rawList = Array.isArray(req.result) ? req.result : [];
+                const list = rawList.map(normalizeStoryRecord).filter(Boolean);
+                list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+                resolve(list);
+            };
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function dbPutStory(story) {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            tx.objectStore(STORE_NAME).put(story);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+        });
+    }
+
+    async function dbDeleteStory(id) {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            tx.objectStore(STORE_NAME).delete(id);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+        });
+    }
+
+    async function dbBulkDeleteStories(ids) {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            const store = tx.objectStore(STORE_NAME);
+            for (const id of ids) store.delete(id);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+        });
+    }
+
+    async function loadGlobalShelf() {
+        try {
+            state.stories = await dbGetAllStories();
+            state.dbReady = true;
+        } catch (err) {
+            console.error('[番外录] 读取全局书架失败:', err);
+            notify('error', '读取全局书架数据库失败，请检查浏览器存储权限');
+        }
+    }
+
+    // =========================================================================
+    // 3. 插件全局设置与平滑数据迁移 (v2 -> v3 无损升级)
+    // =========================================================================
+    function getSettings() {
+        const ctx = getCtx();
+        if (!ctx.extensionSettings) ctx.extensionSettings = {};
+        if (!ctx.extensionSettings[MODULE_NAME]) {
+            ctx.extensionSettings[MODULE_NAME] = {};
+        }
+        const cfg = ctx.extensionSettings[MODULE_NAME];
+
+        if (!Array.isArray(cfg.templates)) cfg.templates = [];
+        if (!cfg.templateOptions || typeof cfg.templateOptions !== 'object') {
+            cfg.templateOptions = { ...DEFAULT_TEMPLATE_OPTIONS };
+        } else {
+            cfg.templateOptions = { ...DEFAULT_TEMPLATE_OPTIONS, ...cfg.templateOptions };
+        }
+
+        if (!Array.isArray(cfg.prompts)) cfg.prompts = [];
+        if (typeof cfg.activePromptId === 'undefined') cfg.activePromptId = null;
+
+        // 三段式指令组合器配置
+        if (!cfg.composer || typeof cfg.composer !== 'object') {
+            cfg.composer = JSON.parse(JSON.stringify(DEFAULT_COMPOSER));
+        } else {
+            if (!Array.isArray(cfg.composer.prefixBlocks)) {
+                cfg.composer.prefixBlocks = JSON.parse(JSON.stringify(DEFAULT_COMPOSER.prefixBlocks));
+            }
+            if (!Array.isArray(cfg.composer.suffixBlocks)) {
+                cfg.composer.suffixBlocks = JSON.parse(JSON.stringify(DEFAULT_COMPOSER.suffixBlocks));
+            }
+            if (typeof cfg.composer.enablePrefix !== 'boolean') cfg.composer.enablePrefix = true;
+            if (typeof cfg.composer.enableSuffix !== 'boolean') cfg.composer.enableSuffix = true;
+            if (typeof cfg.composer.draftPrefix !== 'string') cfg.composer.draftPrefix = DEFAULT_COMPOSER.draftPrefix;
+            if (typeof cfg.composer.draftCore !== 'string') cfg.composer.draftCore = '';
+            if (typeof cfg.composer.draftSuffix !== 'string') cfg.composer.draftSuffix = DEFAULT_COMPOSER.draftSuffix;
+        }
+
+        // 多维分类与自定义分组标签配置
+        if (!Array.isArray(cfg.tagCategories) || !cfg.tagCategories.length) {
+            cfg.tagCategories = JSON.parse(JSON.stringify(DEFAULT_TAG_CATEGORIES));
+        } else {
+            cfg.tagCategories.forEach((cat) => {
+                if (!Array.isArray(cat.options)) cat.options = [];
+                if (!cat.icon) cat.icon = '🏷';
+            });
+        }
+        if (!Array.isArray(cfg.captureDefaultTags)) cfg.captureDefaultTags = [];
+
+        // 正则分组与规则配置
+        if (!Array.isArray(cfg.regexGroups) || !cfg.regexGroups.length) {
+            cfg.regexGroups = JSON.parse(JSON.stringify(DEFAULT_REGEX_GROUPS));
+        }
+        const validGroupIds = new Set(cfg.regexGroups.map((g) => g.id));
+        const fallbackGrpId = cfg.regexGroups[0].id;
+
+        if (!Array.isArray(cfg.regexRules)) {
+            cfg.regexRules = DEFAULT_REGEX_RULES.map((r) => ({ ...r }));
+        } else {
+            cfg.regexRules.forEach((r) => {
+                if (typeof r.replaceString !== 'string') r.replaceString = '';
+                if (!Array.isArray(r.trimStrings)) r.trimStrings = [];
+                if (!r.groupId || !validGroupIds.has(r.groupId)) {
+                    r.groupId = fallbackGrpId;
+                }
+            });
+        }
+
+        if (!cfg.appearance || typeof cfg.appearance !== 'object') {
+            cfg.appearance = { ...DEFAULT_APPEARANCE };
+        } else {
+            cfg.appearance = { ...DEFAULT_APPEARANCE, ...cfg.appearance };
+        }
+        return cfg;
+    }
+
+    function saveGlobalSettings() {
+        const ctx = getCtx();
+        if (typeof ctx.saveSettingsDebounced === 'function') {
+            ctx.saveSettingsDebounced();
+        }
+    }
+
+    // =========================================================================
+    // 4. 通用工具与多源 AI 执笔模型名称抓取
+    // =========================================================================
+    function escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function formatTimestamp(ts) {
+        const d = new Date(ts || Date.now());
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function formatNow() {
+        return formatTimestamp(Date.now());
+    }
+
+    function sanitizeFilename(name) {
+        return String(name || '番外').replace(/[\\/:*?"<>|]/g, '_').slice(0, 68);
+    }
+
+    async function copyText(text) {
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(text);
+                return true;
+            }
+        } catch (_) {
+            // fallback
+        }
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'readonly');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, ta.value.length);
+        let ok = false;
+        try {
+            ok = document.execCommand('copy');
+        } catch (_) {
+            ok = false;
+        }
+        document.body.removeChild(ta);
+        return ok;
+    }
+
+    function downloadViaBlob(filename, content, mime) {
+        const blob = new Blob(['\uFEFF', content], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.rel = 'noopener';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }, 2500);
+    }
+
+    function downloadViaDataUrl(filename, content, mime) {
+        const bytes = new TextEncoder().encode('\uFEFF' + content);
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        const base64 = btoa(binary);
+        const cleanMime = String(mime || 'application/octet-stream').split(';')[0];
+        const a = document.createElement('a');
+        a.href = `data:${cleanMime};base64,${base64}`;
+        a.download = filename;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => document.body.removeChild(a), 1500);
+    }
+
+    async function shareFileNative(filename, content, mime, title) {
+        if (typeof navigator.share !== 'function') {
+            return { ok: false, reason: 'unsupported' };
+        }
+        try {
+            const file = new File(['\uFEFF', content], filename, { type: mime.split(';')[0] });
+            if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+                await navigator.share({ title: title || filename, files: [file] });
+                return { ok: true, mode: 'file' };
+            }
+            await navigator.share({ title: title || filename, text: content });
+            return { ok: true, mode: 'text' };
+        } catch (err) {
+            if (err && err.name === 'AbortError') {
+                return { ok: false, reason: 'cancelled' };
+            }
+            return { ok: false, reason: 'error', err };
+        }
+    }
+
+    async function triggerSmartDownloadOrShare(filename, content, mime, title) {
+        if (isMobileOrWebView() && typeof navigator.share === 'function') {
+            const res = await shareFileNative(filename, content, mime, title);
+            if (res.ok) {
+                notify('success', '已调起系统分享保存');
+                return;
+            }
+            if (res.reason === 'cancelled') return;
+        }
+        try {
+            downloadViaBlob(filename, content, mime);
+            notify('success', `已导出：${filename}`);
+        } catch (_) {
+            downloadViaDataUrl(filename, content, mime);
+            notify('info', `已使用兼容模式导出：${filename}`);
+        }
+    }
+
+    function notify(type, msg) {
+        if (window.toastr && typeof window.toastr[type] === 'function') {
+            window.toastr[type](msg, '番外录');
+        } else {
+            console.log(`[番外录][${type}] ${msg}`);
+        }
+    }
+
+    function stripHtmlToPlainText(html) {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = String(html ?? '');
+        tpl.content.querySelectorAll('style, script').forEach((el) => el.remove());
+        return (tpl.content.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    /** 精准抓取生成该楼层使用的 AI 模型名称 */
+    function detectMessageModel(msg) {
+        if (msg && msg.extra) {
+            if (typeof msg.extra.model === 'string' && msg.extra.model.trim()) {
+                return msg.extra.model.trim();
+            }
+        }
+        const ctx = getCtx();
+        const oai = ctx.chatCompletionSettings || window.oai_settings || {};
+        const src = String(oai.chat_completion_source || '').toLowerCase();
+        const sourceModelMap = {
+            openai: oai.openai_model,
+            claude: oai.claude_model,
+            makersuite: oai.google_model,
+            vertexai: oai.vertexai_model || oai.google_model,
+            openrouter: oai.openrouter_model,
+            custom: oai.custom_model,
+            deepseek: oai.deepseek_model,
+            mistralai: oai.mistralai_model,
+            cohere: oai.cohere_model,
+            perplexity: oai.perplexity_model,
+            groq: oai.groq_model,
+            xai: oai.grok_model,
+            ai21: oai.ai21_model,
+             zerooneai: oai.zerooneai_model,
+        };
+        if (src && sourceModelMap[src]) {
+            return String(sourceModelMap[src]).trim();
+        }
+        if (typeof ctx.getChatCompletionModel === 'function') {
+            try {
+                const m = ctx.getChatCompletionModel();
+                if (m) return String(m).trim();
+            } catch (_) {
+                // ignore
+            }
+        }
+        if (msg?.extra?.api) {
+            return String(msg.extra.api).trim();
+        }
+        return '';
+    }
+
+    // =========================================================================
+    // 5. v3.0 核心渲染引擎：HTML 保护岛 + Shadow DOM 隔离 + 智能中文段落缩进归一化
+    // =========================================================================
+    function buildSafeRegex(pattern, flags) {
+        const cleanFlags = String(flags || 'gi').replace(/[^gimsuy]/g, '');
+        const finalFlags = cleanFlags.includes('g') ? cleanFlags : `${cleanFlags}g`;
+        return new RegExp(pattern, finalFlags);
+    }
+
+    function parseRegexLiteral(rawPattern, fallbackFlags = 'gi') {
+        const str = String(rawPattern ?? '').trim();
+        if (!str) return { pattern: '', flags: fallbackFlags };
+        if (str.startsWith('/')) {
+            const lastSlash = str.lastIndexOf('/');
+            if (lastSlash > 0) {
+                const candidateFlags = str.slice(lastSlash + 1);
+                if (/^[gimsuy]*$/.test(candidateFlags)) {
+                    const body = str.slice(1, lastSlash).replace(/\\\//g, '/');
+                    return { pattern: body, flags: candidateFlags || fallbackFlags };
+                }
+            }
+        }
+        return { pattern: str, flags: fallbackFlags };
+    }
+
+    function runSingleRegexRule(text, pattern, flags, replaceTemplate, trimStrings = []) {
+        const rx = buildSafeRegex(pattern, flags);
+        const trims = Array.isArray(trimStrings) ? trimStrings.filter((t) => typeof t === 'string' && t.length > 0) : [];
+
+        return String(text ?? '').replace(rx, (...args) => {
+            const rawMatch = args[0];
+            if (rawMatch === undefined) return rawMatch;
+
+            let groups = undefined;
+            let tailIdx = args.length - 1;
+            if (typeof args[tailIdx] === 'object' && args[tailIdx] !== null) {
+                groups = args[tailIdx];
+                tailIdx -= 1;
+            }
+            const fullStr = args[tailIdx];
+            const offset = args[tailIdx - 1];
+            const captures = args.slice(1, tailIdx - 1);
+
+            let filteredMatch = rawMatch;
+            for (const tr of trims) {
+                filteredMatch = filteredMatch.split(tr).join('');
+            }
+
+            const tpl = String(replaceTemplate ?? '').replace(/\{\{match\}\}/gi, () => filteredMatch.replace(/\$/g, '$$$$'));
+            return tpl.replace(/\$(\$|&|`|'|\d{1,2}|<[^>]+>)/g, (tok, key) => {
+                if (key === '$') return '$';
+                if (key === '&') return filteredMatch;
+                if (key === '`') return fullStr.slice(0, offset);
+                if (key === "'") return fullStr.slice(offset + rawMatch.length);
+                if (key.startsWith('<') && key.endsWith('>')) {
+                    const gName = key.slice(1, -1);
+                    return groups && groups[gName] !== undefined ? groups[gName] : '';
+                }
+                const num = Number(key);
+                if (num >= 1 && num <= captures.length) {
+                    let val = captures[num - 1] ?? '';
+                    for (const tr of trims) {
+                        val = val.split(tr).join('');
+                    }
+                    return val;
+                }
+                return tok;
+            });
+        });
+    }
+
+    /** 获取当前生效的独立正则规则（支持正则分组开关 & 阅读器临时分组独享覆盖） */
+    function getEffectiveRegexRules() {
+        const cfg = getSettings();
+        if (state.readerRegexOverride === '__OFF__') return [];
+        const enabledGroups = new Set(
+            cfg.regexGroups.filter((g) => g.enabled !== false).map((g) => g.id)
+        );
+        return cfg.regexRules.filter((r) => {
+            if (!r.enabled || !r.pattern) return false;
+            if (state.readerRegexOverride && state.readerRegexOverride !== '__ACTIVE__') {
+                return r.groupId === state.readerRegexOverride;
+            }
+            return enabledGroups.has(r.groupId);
+        });
+    }
+
+    function collectSillyTavernRegexScripts(storyCharName, includeGlobalAndPreset = true) {
+        const ctx = getCtx();
+        const collected = [];
+        const pushScripts = (arr) => {
+            if (!Array.isArray(arr)) return;
+            for (const item of arr) {
+                if (!item || item.disabled === true) continue;
+                if (typeof item.findRegex !== 'string' || !item.findRegex.trim()) continue;
+                if (Array.isArray(item.placement) && item.placement.length > 0 && !item.placement.includes(2)) {
+                    continue;
+                }
+                if (item.promptOnly === true) continue;
+                collected.push(item);
+            }
+        };
+
+        if (includeGlobalAndPreset) {
+            pushScripts(ctx.extensionSettings?.regex);
+            pushScripts(ctx.chatCompletionSettings?.extensions?.regex_scripts);
+        }
+
+        if (Array.isArray(ctx.characters) && storyCharName) {
+            const targetChar = ctx.characters.find((c) => c && c.name === storyCharName);
+            pushScripts(targetChar?.data?.extensions?.regex_scripts);
+        }
+        return collected;
+    }
+
+    function applySillyTavernRegexList(text, scripts) {
+        let out = String(text ?? '');
+        for (const sc of scripts) {
+            try {
+                const { pattern, flags } = parseRegexLiteral(sc.findRegex, 'gi');
+                if (!pattern) continue;
+                out = runSingleRegexRule(out, pattern, flags, sc.replaceString || '', sc.trimStrings || []);
+            } catch (err) {
+                console.warn(`[番外录] 酒馆正则 "${sc.scriptName || ''}" 执行跳过:`, err);
+            }
+        }
+        return out;
+    }
+
+    function sanitizeRenderedHtml(html, allowStyleTag = true) {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = String(html ?? '');
+
+        const blockedTags = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'APPLET', 'META', 'LINK', 'BASE', 'FORM']);
+        const urlAttrs = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'poster']);
+
+        const walk = (root) => {
+            const children = Array.from(root.children || []);
+            for (const el of children) {
+                const tag = el.tagName ? el.tagName.toUpperCase() : '';
+                if (blockedTags.has(tag) || (!allowStyleTag && tag === 'STYLE')) {
+                    el.remove();
+                    continue;
+                }
+                if (tag === 'STYLE') {
+                    let cssText = el.textContent || '';
+                    cssText = cssText
+                        .replace(/@import[\s\S]*?;/gi, '')
+                        .replace(/expression\s*\(/gi, '/*blocked*/(')
+                        .replace(/javascript\s*:/gi, '');
+                    el.textContent = cssText;
+                    continue;
+                }
+                for (const attr of Array.from(el.attributes || [])) {
+                    const name = attr.name.toLowerCase();
+                    const val = (attr.value || '').trim();
+                    if (name.startsWith('on')) {
+                        el.removeAttribute(attr.name);
+                        continue;
+                    }
+                    if (urlAttrs.has(name) && /^(javascript|vbscript|data:text\/html)/i.test(val.replace(/\s+/g, ''))) {
+                        el.removeAttribute(attr.name);
+                        continue;
+                    }
+                    if (name === 'style' && /(expression\s*\(|javascript\s*:)/i.test(val)) {
+                        el.removeAttribute(attr.name);
+                    }
+                }
+                walk(el);
+            }
+        };
+
+        walk(tpl.content);
+        const wrapper = document.createElement('div');
+        wrapper.appendChild(tpl.content.cloneNode(true));
+        return wrapper.innerHTML;
+    }
+
+    function renderNewspaperCardHtml(inner) {
+        const raw = stripHtmlToPlainText(inner).replace(/\s+/g, ' ').trim();
+        if (!raw) return '';
+        let poetic = '';
+        let mainPart = raw;
+        const starIdx = mainPart.indexOf('✦');
+        if (starIdx !== -1) {
+            poetic = mainPart.slice(starIdx + 1).trim();
+            mainPart = mainPart.slice(0, starIdx).trim();
+        }
+        const hashParts = mainPart.split('#').map((s) => s.trim()).filter(Boolean);
+        const firstSeg = hashParts[0] || '';
+        let dateStr = firstSeg;
+        let author = '';
+        const slashIdx = firstSeg.indexOf('/');
+        if (slashIdx !== -1) {
+            dateStr = firstSeg.slice(0, slashIdx).trim();
+            author = firstSeg.slice(slashIdx + 1).trim();
+        }
+        dateStr = dateStr.replace(/\s*\|\s*/g, ' · ');
+        const title = hashParts[1] || '';
+        const quote = hashParts[2] || '';
+        const location = hashParts[3] || '';
+
+        if (hashParts.length <= 1 && !starIdx) {
+            return `<div class="ssb-newspaper-card"><div class="ssb-np-date">📰 邸报轶闻</div><div class="ssb-np-quote">${escapeHtml(raw)}</div></div>`;
+        }
+
+        return `
+            <div class="ssb-newspaper-card">
+                ${dateStr ? `<div class="ssb-np-date">${escapeHtml(dateStr)}</div>` : ''}
+                ${title ? `<div class="ssb-np-title">${escapeHtml(title)}</div>` : ''}
+                ${location ? `<div class="ssb-np-loc">${escapeHtml(location)}</div>` : ''}
+                ${quote ? `<div class="ssb-np-quote">${escapeHtml(quote)}</div>` : ''}
+                ${
+                    author || poetic
+                        ? `<div class="ssb-np-footer">
+                               ${author ? `<div>${escapeHtml(author)}</div>` : ''}
+                               ${poetic ? `<div>${escapeHtml(poetic)}</div>` : ''}
+                           </div>`
+                        : ''
+                }
+            </div>
+        `;
+    }
+
+    /**
+     * 扫描并保护顶层完整多行块级 HTML（如 <div>...</div> / <details>...</details> / <table>...</table>），
+     * 防止后续换行分段器按单行 \n 将多行 HTML 劈碎，或被 Markdown 将 4 空格缩进转成代码块！
+     */
+    function extractBalancedTopLevelHtmlBlocks(input, registerInlineIsland, registerShadowIsland) {
+        const blockTagRx = /<(div|section|article|table|details|aside|header|footer|figure|svg)\b[^>]*>/gi;
+        let result = '';
+        let cursor = 0;
+        let match;
+
+        while ((match = blockTagRx.exec(input)) !== null) {
+            if (match.index < cursor) continue;
+            const tagName = match[1].toLowerCase();
+            const startIdx = match.index;
+
+            // 用栈寻找匹配的闭合标签
+            const stepRx = new RegExp(`<(\\/)?${tagName}\\b[^>]*>`, 'gi');
+            stepRx.lastIndex = startIdx;
+            let depth = 0;
+            let endIdx = -1;
+            let sub;
+            while ((sub = stepRx.exec(input)) !== null) {
+                const fullTok = sub[0];
+                const isSelfClosing = /\/>\s*$/.test(fullTok);
+                if (sub[1] === '/') {
+                    depth -= 1;
+                    if (depth === 0) {
+                        endIdx = sub.index + fullTok.length;
+                        break;
+                    }
+                } else if (!isSelfClosing) {
+                    depth += 1;
+                } else if (depth === 0) {
+                    endIdx = sub.index + fullTok.length;
+                    break;
+                }
+            }
+
+            if (endIdx !== -1) {
+                result += input.slice(cursor, startIdx);
+                const htmlChunk = input.slice(startIdx, endIdx);
+                if (/<style\b/i.test(htmlChunk)) {
+                    result += registerShadowIsland(htmlChunk);
+                } else {
+                    result += registerInlineIsland(htmlChunk);
+                }
+                cursor = endIdx;
+                blockTagRx.lastIndex = cursor;
+            }
+        }
+        result += input.slice(cursor);
+        return result;
+    }
+
+    /**
+     * 智能中文叙事文本分段与缩进归一化：
+     * 1. 保留占位 Token 为独立顶层块；
+     * 2. 支持基础行内 Markdown（粗体、斜体、行内代码、引用块、分割线、标题）；
+     * 3. 剥离段首多余的全角空格 \u3000 / 半角空格，交由 CSS .ssb-para 统一控制精准 2 字符缩进与段距！
+     */
+    function formatInlineMarkdown(escapedLine) {
+        return escapedLine
+            .replace(/`([^`]+)`/g, '<code>$1</code>')
+            .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+            .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+    }
+
+    function cleanParagraphLeadingSpaces(str) {
+        return String(str ?? '')
+            .replace(/^(\u3000|\s|&nbsp;|&#12288;)+/gi, '')
+            .trim();
+    }
+
+    function narrativeTextToNormalizedHtml(text) {
+        const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n');
+        const out = [];
+
+        for (const rawLine of lines) {
+            const trimmed = rawLine.trim();
+            if (!trimmed) continue;
+
+            if (/^@@SSB_(?:ISLAND|FOLD)_\d+@@$/.test(trimmed)) {
+                out.push(trimmed);
+                continue;
+            }
+            if (/^[-*_]{3,}$/.test(trimmed)) {
+                out.push('<hr />');
+                continue;
+            }
+            const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+            if (headingMatch) {
+                const lv = Math.min(4, headingMatch[1].length + 1);
+                out.push(`<h${lv} style="text-indent:0;margin:1.1em 0 0.5em;">${formatInlineMarkdown(escapeHtml(headingMatch[2].trim()))}</h${lv}>`);
+                continue;
+            }
+            if (trimmed.startsWith('>')) {
+                const quoteBody = cleanParagraphLeadingSpaces(trimmed.replace(/^>\s?/, ''));
+                if (quoteBody) {
+                    out.push(`<blockquote><p>${formatInlineMarkdown(escapeHtml(quoteBody))}</p></blockquote>`);
+                }
+                continue;
+            }
+            const cleanPara = cleanParagraphLeadingSpaces(trimmed);
+            if (cleanPara) {
+                out.push(`<p class="ssb-para">${formatInlineMarkdown(escapeHtml(cleanPara))}</p>`);
+            }
+        }
+        return out.join('\n');
+    }
+
+    /**
+     * 对酒馆原生 messageFormatting 输出的 HTML 进行段落与缩进归一化修复：
+     * - 将 <p>第一段<br>第二段</p> 拆分为独立的 <p class="ssb-para">，解决首段后无缩进、无段距的 Bug；
+     * - 剥离每个 <p> 开头自带的 　　 全角空格，防止 2em + 　　 双重四字缩进；
+     * - 清除空 <p> 与多余 <br>。
+     */
+    function normalizeSTFormattedHtml(rawHtml) {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = String(rawHtml ?? '');
+
+        const paragraphs = Array.from(tpl.content.querySelectorAll('p'));
+        for (const p of paragraphs) {
+            // 若 <p> 处于 blockquote/div/details/table/li 内，不标记为正文缩进段
+            const insideContainer = p.parentElement && p.parentElement !== tpl.content;
+            if (insideContainer) continue;
+
+            const inner = p.innerHTML;
+            if (/<br\s*\/?>/i.test(inner)) {
+                const segments = inner
+                    .split(/(?:<br\s*\/?>\s*)+/i)
+                    .map((seg) => seg.replace(/^(\u3000|\s|&nbsp;|&#12288;)+/gi, '').trim())
+                    .filter(Boolean);
+
+                if (!segments.length) {
+                    p.remove();
+                    continue;
+                }
+                const frag = document.createDocumentFragment();
+                for (const seg of segments) {
+                    if (/^@@SSB_(?:ISLAND|FOLD)_\d+@@$/.test(seg)) {
+                        const holder = document.createTextNode(`\n${seg}\n`);
+                        frag.appendChild(holder);
+                    } else {
+                        const newP = document.createElement('p');
+                        newP.className = 'ssb-para';
+                        newP.innerHTML = seg;
+                        frag.appendChild(newP);
+                    }
+                }
+                p.replaceWith(frag);
+            } else {
+                const cleaned = inner.replace(/^(\u3000|\s|&nbsp;|&#12288;)+/gi, '').trim();
+                if (!cleaned) {
+                    p.remove();
+                } else if (/^@@SSB_(?:ISLAND|FOLD)_\d+@@$/.test(cleaned)) {
+                    p.replaceWith(document.createTextNode(`\n${cleaned}\n`));
+                } else {
+                    p.classList.add('ssb-para');
+                    p.innerHTML = cleaned;
+                }
+            }
+        }
+
+        const wrapper = document.createElement('div');
+        wrapper.appendChild(tpl.content.cloneNode(true));
+        return wrapper.innerHTML;
+    }
+
+    function renderStoryContent(rawText, useRegex, storyCharName = '', forStaticExport = false) {
+        const source = String(rawText ?? '').replace(/\r\n/g, '\n');
+        if (!source.trim()) return '<p class="ssb-para">（空白内容）</p>';
+
+        if (!useRegex || state.readerRegexOverride === '__OFF__') {
+            return source
+                .split(/\n+/)
+                .map((p) => cleanParagraphLeadingSpaces(p))
+                .filter(Boolean)
+                .map((p) => `<p class="ssb-para">${escapeHtml(p)}</p>`)
+                .join('\n');
+        }
+
+        const cfg = getSettings();
+        const useSTNative = cfg.appearance.useSTNativeRender !== false;
+        const activeRules = getEffectiveRegexRules();
+        const foldTokens = [];
+        const htmlIslands = [];
+
+        const registerInlineIsland = (htmlStr) => {
+            const idx = htmlIslands.length;
+            htmlIslands.push({ kind: 'inline', html: sanitizeRenderedHtml(htmlStr, true) });
+            return `\n\n@@SSB_ISLAND_${idx}@@\n\n`;
+        };
+
+        const registerShadowIsland = (htmlStr) => {
+            if (forStaticExport) {
+                return registerInlineIsland(htmlStr);
+            }
+            const shadowId = `ssb_sh_${++state.shadowSeq}`;
+            state.pendingShadowIslands.set(shadowId, sanitizeRenderedHtml(htmlStr, true));
+            const idx = htmlIslands.length;
+            htmlIslands.push({
+                kind: 'shadow',
+                html: `<div class="ssb-shadow-host" data-ssb-shadow-id="${shadowId}"></div>`,
+            });
+            return `\n\n@@SSB_ISLAND_${idx}@@\n\n`;
+        };
+
+        let working = source;
+
+        // 1. 执行折叠 / 隐藏规则
+        const foldAndHideRules = activeRules.filter((r) => r.mode === 'fold' || r.mode === 'hide');
+        for (const rule of foldAndHideRules) {
+            try {
+                const rx = buildSafeRegex(rule.pattern, rule.flags);
+                working = working.replace(rx, (match) => {
+                    if (!match) return match;
+                    if (rule.mode === 'hide') return '';
+                    const idx = foldTokens.length;
+                    foldTokens.push({ name: rule.name || '已折叠内容', raw: match });
+                    return `\n\n@@SSB_FOLD_${idx}@@\n\n`;
+                });
+            } catch (err) {
+                console.warn(`[番外录] 折叠/隐藏正则 "${rule.name}" 无效:`, err);
+            }
+        }
+
+        // 2. 执行番外录独立 HTML 渲染正则，并立即保护其产出的 HTML 块不被后续劈碎
+        const customRenderRules = activeRules.filter((r) => r.mode === 'render');
+        for (const rule of customRenderRules) {
+            try {
+                const rx = buildSafeRegex(rule.pattern, rule.flags);
+                working = working.replace(rx, (fullMatch) => {
+                    const rendered = runSingleRegexRule(fullMatch, rule.pattern, rule.flags, rule.replaceString, rule.trimStrings);
+                    if (!/<[a-z][\s\S]*>/i.test(rendered)) return rendered;
+                    return /<style\b/i.test(rendered) ? registerShadowIsland(rendered) : registerInlineIsland(rendered);
+                });
+            } catch (err) {
+                console.warn(`[番外录] 渲染正则 "${rule.name}" 无效:`, err);
+            }
+        }
+
+        // 3. 若启用酒馆原生正则联动，先执行酒馆脚本使产出的 HTML 进入统一隔离保护
+        if (useSTNative) {
+            const stScripts = collectSillyTavernRegexScripts(storyCharName, true);
+            if (stScripts.length) {
+                working = applySillyTavernRegexList(working, stScripts);
+            }
+        }
+
+        // 4. 提取 ```html / ```svg 代码块为 Shadow DOM 隔离渲染卡片（对齐安卓/iOS版体验）
+        working = working.replace(/```(?:html|svg)\s*\n([\s\S]*?)```/gi, (_, codeBody) => {
+            const trimmed = String(codeBody ?? '').trim();
+            if (!trimmed) return '';
+            return registerShadowIsland(trimmed);
+        });
+
+        // 5. 提取 <style>...</style> 紧邻 HTML 块的美化状态栏为 Shadow DOM 隔离岛
+        working = working.replace(/<html\b[^>]*>[\s\S]*?<\/html>/gi, (fullDoc) => registerShadowIsland(fullDoc));
+        working = working.replace(
+            /(?:<style\b[^>]*>[\s\S]*?<\/style>\s*)+(?:<(?:div|section|article|table|details|header|main|aside|svg)\b[\s\S]*?<\/(?:div|section|article|table|details|header|main|aside|svg)>\s*)+/gi,
+            (styledChunk) => registerShadowIsland(styledChunk)
+        );
+
+        // 6. 提取 :::newspaper 自定义邸报容器为保护岛
+        if (/:::newspaper/i.test(working)) {
+            working = working.replace(/:::newspaper\s*([\s\S]*?)\s*:::/gi, (_, inner) => {
+                const card = renderNewspaperCardHtml(inner);
+                return card ? registerInlineIsland(card) : '';
+            });
+        }
+
+        // 7. 扫描并保护剩余的所有顶层多行块级 HTML，杜绝被换行切碎或被 4 空格缩进转代码块
+        working = extractBalancedTopLevelHtmlBlocks(working, registerInlineIsland, registerShadowIsland);
+
+        // 8. 叙事正文格式化与中文段落/缩进归一化
+        let htmlOut = '';
+        const ctx = getCtx();
+        if (useSTNative && typeof ctx.messageFormatting === 'function') {
+            try {
+                // 此处 working 已完成酒馆正则与 HTML 岛保护，传入空角色名避免重复执行第2遍角色正则
+                const formatted = ctx.messageFormatting(working, '', false, false);
+                htmlOut = normalizeSTFormattedHtml(sanitizeRenderedHtml(formatted, false));
+            } catch (err) {
+                console.warn('[番外录] messageFormatting 降级为内置分段渲染:', err);
+                htmlOut = narrativeTextToNormalizedHtml(working);
+            }
+        } else {
+            htmlOut = narrativeTextToNormalizedHtml(working);
+        }
+
+        // 9. 还原 HTML 隔离岛与折叠块
+        if (htmlIslands.length) {
+            const buildIsland = (idx) => {
+                const item = htmlIslands[idx];
+                if (!item) return '';
+                return item.kind === 'shadow' ? item.html : `<div class="ssb-html-island">${item.html}</div>`;
+            };
+            htmlOut = htmlOut.replace(/<p[^>]*>\s*@@SSB_ISLAND_(\d+)@@\s*<\/p>/gi, (_, i) => buildIsland(Number(i)));
+            htmlOut = htmlOut.replace(/@@SSB_ISLAND_(\d+)@@/g, (_, i) => buildIsland(Number(i)));
+        }
+
+        if (foldTokens.length) {
+            const buildFold = (idx) => {
+                const tok = foldTokens[idx];
+                if (!tok) return '';
+                return `
+                    <details class="ssb-regex-fold">
+                        <summary>
+                            <span class="ssb-fold-summary-left">
+                                <span class="ssb-fold-arrow">▶</span>
+                                <span>${escapeHtml(tok.name)}</span>
+                            </span>
+                            <span class="ssb-fold-meta">点击展开 · ${tok.raw.length} 字</span>
+                        </summary>
+                        <pre>${escapeHtml(tok.raw)}</pre>
+                    </details>
+                `;
+            };
+            htmlOut = htmlOut.replace(/<p[^>]*>\s*@@SSB_FOLD_(\d+)@@\s*<\/p>/gi, (_, i) => buildFold(Number(i)));
+            htmlOut = htmlOut.replace(/@@SSB_FOLD_(\d+)@@/g, (_, i) => buildFold(Number(i)));
+        }
+
+        return htmlOut.trim() || '<p class="ssb-para">（内容已按正则规则隐藏）</p>';
+    }
+
+    /** 将页面内所有待水合的 Shadow DOM 隔离卡片挂载真实 ShadowRoot，彻底隔离样式污染 */
+    function hydrateShadowIslands(containerEl) {
+        if (!containerEl) return;
+        const hosts = containerEl.querySelectorAll('[data-ssb-shadow-id]');
+        if (!hosts.length) return;
+
+        const scopeEl = document.getElementById('ssb-modal') || document.body;
+        const cs = getComputedStyle(scopeEl);
+        const textCol = cs.getPropertyValue('--ssb-text-content').trim() || '#e4e4e7';
+        const surfaceCol = cs.getPropertyValue('--ssb-bg-fold').trim() || '#181a20';
+        const borderCol = cs.getPropertyValue('--ssb-border').trim() || 'rgba(128,128,128,0.25)';
+        const accentCol = cs.getPropertyValue('--ssb-accent').trim() || '#d9b26f';
+        const fontSize = cs.getPropertyValue('--ssb-font-size').trim() || '15px';
+
+        const baseResetCss = `
+            :host {
+                display: block;
+                color: ${textCol};
+                font-size: ${fontSize};
+                line-height: 1.62;
+                text-indent: 0;
+                box-sizing: border-box;
+            }
+            *, *::before, *::after { box-sizing: border-box; max-width: 100%; }
+            img, svg, canvas, table { max-width: 100%; }
+            details {
+                border: 1px solid ${borderCol};
+                border-radius: 8px;
+                padding: 8px 12px;
+                background: ${surfaceCol};
+                margin: 6px 0;
+            }
+            summary { cursor: pointer; font-weight: 600; color: ${accentCol}; }
+        `;
+
+        hosts.forEach((host) => {
+            const id = host.getAttribute('data-ssb-shadow-id');
+            const rawHtml = state.pendingShadowIslands.get(id);
+            if (!rawHtml) return;
+            state.pendingShadowIslands.delete(id);
+
+            try {
+                const shadow = host.shadowRoot || host.attachShadow({ mode: 'open' });
+                shadow.innerHTML = '';
+                const baseStyle = document.createElement('style');
+                baseStyle.textContent = baseResetCss;
+                shadow.appendChild(baseStyle);
+
+                const rootWrap = document.createElement('div');
+                rootWrap.className = 'ssb-shadow-card-root';
+                rootWrap.innerHTML = rawHtml;
+                shadow.appendChild(rootWrap);
+            } catch (err) {
+                console.warn('[番外录] Shadow DOM 挂载降级:', err);
+                host.innerHTML = rawHtml;
+            }
+        });
+    }
+
+    function stripFoldedForExport(rawText) {
+        let out = String(rawText ?? '').replace(/\r\n/g, '\n');
+        const rules = getEffectiveRegexRules();
+        for (const rule of rules) {
+            try {
+                if (rule.mode === 'render') {
+                    out = runSingleRegexRule(out, rule.pattern, rule.flags, rule.replaceString, rule.trimStrings);
+                    out = stripHtmlToPlainText(out);
+                } else {
+                    const rx = buildSafeRegex(rule.pattern, rule.flags);
+                    out = out.replace(rx, '');
+                }
+            } catch (_) {
+                // ignore
+            }
+        }
+        return out.replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    function parseImportedRegexRules(rawJsonText, targetGroupId = 'grp_default') {
+        const parsed = JSON.parse(rawJsonText);
+        let rawList = [];
+
+        if (Array.isArray(parsed)) {
+            rawList = parsed;
+        } else if (parsed && Array.isArray(parsed.regexRules)) {
+            rawList = parsed.regexRules;
+        } else if (parsed && Array.isArray(parsed.regex_scripts)) {
+            rawList = parsed.regex_scripts;
+        } else if (parsed && typeof parsed === 'object') {
+            rawList = [parsed];
+        }
+
+        const converted = [];
+        for (const item of rawList) {
+            if (!item || typeof item !== 'object') continue;
+
+            if (typeof item.findRegex === 'string' && item.findRegex.trim()) {
+                const { pattern, flags } = parseRegexLiteral(item.findRegex, item.flags || 'gi');
+                if (!pattern) continue;
+                const replaceStr = typeof item.replaceString === 'string' ? item.replaceString : '';
+                let inferredMode = 'render';
+                if (item.simpleAction === 'collapse' || item.mode === 'fold') inferredMode = 'fold';
+                else if (item.simpleAction === 'hide' || item.mode === 'hide' || !replaceStr.trim()) inferredMode = 'hide';
+
+                converted.push({
+                    id: `rx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                    groupId: item.groupId || targetGroupId,
+                    name: String(item.scriptName || item.name || '导入酒馆正则').trim(),
+                    pattern,
+                    flags,
+                    mode: ['fold', 'hide', 'render'].includes(inferredMode) ? inferredMode : 'render',
+                    replaceString: replaceStr,
+                    trimStrings: Array.isArray(item.trimStrings) ? item.trimStrings : [],
+                    enabled: item.disabled === true ? false : true,
+                });
+                continue;
+            }
+
+            if (typeof item.pattern === 'string' && item.pattern.trim()) {
+                const { pattern, flags } = parseRegexLiteral(item.pattern, item.flags || 'gi');
+                converted.push({
+                    id: `rx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                    groupId: item.groupId || targetGroupId,
+                    name: String(item.name || '导入正则规则').trim(),
+                    pattern,
+                    flags,
+                    mode: ['fold', 'hide', 'render'].includes(item.mode) ? item.mode : 'fold',
+                    replaceString: typeof item.replaceString === 'string' ? item.replaceString : '',
+                    trimStrings: Array.isArray(item.trimStrings) ? item.trimStrings : [],
+                    enabled: item.enabled !== false,
+                });
+            }
+        }
+        return converted;
+    }
+
+    // =========================================================================
+    // 6. 模板与三段式指令组合器填入引擎
+    // =========================================================================
+    function buildComposedPromptText() {
+        const cfg = getSettings();
+        const comp = cfg.composer;
+        const parts = [];
+        if (comp.enablePrefix && comp.draftPrefix && comp.draftPrefix.trim()) {
+            parts.push(comp.draftPrefix.trim());
+        }
+        if (comp.draftCore && comp.draftCore.trim()) {
+            parts.push(comp.draftCore.trim());
+        }
+        if (comp.enableSuffix && comp.draftSuffix && comp.draftSuffix.trim()) {
+            parts.push(comp.draftSuffix.trim());
+        }
+        return parts.join('\n\n');
+    }
+
+    function sendPromptObjectToChatInput(tplTitle, tplContent, promptId = null) {
+        const $ta = $('#send_textarea');
+        if (!$ta.length) {
+            notify('warning', '未找到酒馆聊天输入框，已改用剪贴板复制');
+            copyText(tplContent);
+            return;
+        }
+
+        const cfg = getSettings();
+        const opts = cfg.templateOptions;
+        const ctx = getCtx();
+
+        let text = String(tplContent || '');
+        if (opts.replaceVars) {
+            const charName = ctx.name2 || '';
+            const userName = ctx.name1 || '';
+            if (charName) text = text.replace(/\{\{char\}\}/gi, charName);
+            if (userName) text = text.replace(/\{\{user\}\}/gi, userName);
+        }
+
+        const cursorMarker = '{{cursor}}';
+        const cursorOffsetInText = text.indexOf(cursorMarker);
+        if (cursorOffsetInText !== -1) {
+            text = text.replace(cursorMarker, '');
+        }
+
+        let finalValue = '';
+        let finalCursorPos = null;
+
+        if (opts.mode === 'append') {
+            const existing = String($ta.val() || '');
+            const sep = existing.trim() ? '\n\n' : '';
+            finalValue = existing + sep + text;
+            finalCursorPos =
+                cursorOffsetInText !== -1 ? existing.length + sep.length + cursorOffsetInText : finalValue.length;
+        } else {
+            finalValue = text;
+            finalCursorPos = cursorOffsetInText !== -1 ? cursorOffsetInText : finalValue.length;
+        }
+
+        $ta.val(finalValue).trigger('input').trigger('change');
+        if (promptId) {
+            cfg.activePromptId = promptId;
+            saveGlobalSettings();
+        }
+
+        if (opts.autoCapture && !state.captureEnabled) {
+            setCaptureEnabled(true);
+        }
+
+        closeModal();
+
+        setTimeout(() => {
+            const el = $ta[0];
+            if (!el) return;
+            el.focus();
+            if (typeof finalCursorPos === 'number' && typeof el.setSelectionRange === 'function') {
+                el.setSelectionRange(finalCursorPos, finalCursorPos);
+            }
+        }, 60);
+
+        notify(
+            'success',
+            opts.autoCapture
+                ? `已填入「${tplTitle}」（番外抓取已就绪）`
+                : `已填入「${tplTitle}」`
+        );
+    }
+
+    function applyTemplateToChatInput(tpl) {
+        sendPromptObjectToChatInput(tpl.title || '番外模板', tpl.content || '', tpl.id || null);
+    }
+
+    function insertTextAtTextareaCursor($ta, snippet) {
+        const el = $ta[0];
+        if (!el) return;
+        const start = el.selectionStart ?? el.value.length;
+        const end = el.selectionEnd ?? el.value.length;
+        el.value = el.value.slice(0, start) + snippet + el.value.slice(end);
+        $(el).trigger('input');
+        el.focus();
+        const pos = start + snippet.length;
+        if (typeof el.setSelectionRange === 'function') {
+            el.setSelectionRange(pos, pos);
+        }
+    }
+
+    // =========================================================================
+    // 7. 多格式文档构建器 + 指令集导出/导入 + 安卓/iOS (FanwaiLu) 双向互通引擎
+    // =========================================================================
+    function formatTagDisplay(tagKey) {
+        const s = String(tagKey || '');
+        const sep = s.indexOf('::');
+        if (sep === -1) return s;
+        return s.slice(sep + 2);
+    }
+
+    function getProcessedBody(story, cleanFolded) {
+        return cleanFolded ? stripFoldedForExport(story.content) : String(story.content ?? '');
+    }
+
+    function splitParagraphs(text) {
+        return String(text ?? '')
+            .replace(/\r\n/g, '\n')
+            .split(/\n+/)
+            .map((p) => cleanParagraphLeadingSpaces(p))
+            .filter(Boolean);
+    }
+
+    function buildStoryMetaLine(story, wordLen) {
+        const parts = [story.character || '未知角色', story.createdAt || '', `${wordLen} 字`];
+        if (Array.isArray(story.tags) && story.tags.length) {
+            parts.push(story.tags.map(formatTagDisplay).join(' / '));
+        }
+        if (story.model) {
+            parts.push(`模型：${story.model}`);
+        }
+        return parts.filter(Boolean).join(' · ');
+    }
+
+    function buildWordDocDocument(stories, docTitle, options) {
+        const indentCss = options.indent ? 'text-indent: 2em;' : 'text-indent: 0;';
+        const isCollection = stories.length > 1;
+
+        const tocHtml = isCollection
+            ? `
+                <div style="margin-bottom:24pt;padding:12pt 14pt;border:1pt solid #d8d0c0;background:#faf7f0;">
+                    <p style="font-size:13pt;font-weight:bold;margin:0 0 8pt;text-indent:0;">目录（共 ${stories.length} 卷）</p>
+                    ${stories
+                        .map(
+                            (s, idx) =>
+                                `<p style="font-size:10.5pt;margin:3pt 0;text-indent:0;color:#4a4338;">${idx + 1}. ${escapeHtml(s.title)} <span style="color:#888;">（${escapeHtml(s.character || '未知')} · ${escapeHtml(s.createdAt || '')}）</span></p>`
+                        )
+                        .join('')}
+                </div>
+                <br clear="all" style="page-break-before:always;" />
+            `
+            : '';
+
+        const sectionsHtml = stories
+            .map((story, idx) => {
+                const bodyText = getProcessedBody(story, options.cleanFolded);
+                const paras = splitParagraphs(bodyText)
+                    .map((p) => `<p class="body-p">${escapeHtml(p)}</p>`)
+                    .join('\n');
+
+                const promptBlock =
+                    options.includePrompt && story.promptText
+                        ? `<div class="prompt-box"><div class="prompt-title">【番外指令】${story.promptTitle ? ` ${escapeHtml(story.promptTitle)}` : ''}</div><div class="prompt-text">${escapeHtml(story.promptText).replace(/\n/g, '<br/>')}</div></div>`
+                        : '';
+
+                const colophon = story.model
+                    ? `<p style="margin-top:18pt;padding-top:8pt;border-top:1pt dashed #cccccc;font-size:9.5pt;color:#777777;text-align:right;text-indent:0;">✦ 执笔模型：${escapeHtml(story.model)}</p>`
+                    : '';
+
+                const pageBreak = idx > 0 ? '<br clear="all" style="page-break-before:always;" />' : '';
+                return `
+                    ${pageBreak}
+                    <div class="chapter">
+                        <h1>${escapeHtml(story.title)}</h1>
+                        <p class="meta">${escapeHtml(buildStoryMetaLine(story, bodyText.length))}</p>
+                        ${promptBlock}
+                        ${paras || '<p class="body-p">（空白正文）</p>'}
+                        ${colophon}
+                    </div>
+                `;
+            })
+            .join('\n');
+
+        return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office"
+      xmlns:w="urn:schemas-microsoft-com:office:word"
+      xmlns="http://www.w3.org/TR/REC-html40" lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(docTitle)}</title>
+<style>
+@page { size: A4; margin: 2.2cm 2.4cm; }
+body { font-family: "Songti SC", "SimSun", "STSong", "Noto Serif SC", serif; color: #222222; font-size: 12pt; line-height: 1.85; }
+h1 { text-align: center; font-size: 18pt; font-weight: bold; letter-spacing: 1.5pt; margin: 0 0 6pt; color: #111111; }
+.meta { text-align: center; font-size: 9.5pt; color: #666666; margin: 0 0 16pt; padding-bottom: 10pt; border-bottom: 1pt solid #cccccc; text-indent: 0; }
+.prompt-box { margin: 0 0 16pt; padding: 9pt 12pt; background: #f6f4ee; border-left: 3pt solid #8a7e6b; font-size: 10pt; color: #444444; line-height: 1.6; }
+.prompt-title { font-weight: bold; margin-bottom: 4pt; color: #2c261f; }
+.body-p { margin: 0 0 9pt; ${indentCss} text-align: justify; }
+</style>
+</head>
+<body>
+${isCollection ? `<h1 style="font-size:22pt;margin-bottom:8pt;">${escapeHtml(docTitle)}</h1><p class="meta">导出于 ${escapeHtml(formatNow())} · 共收录 ${stories.length} 篇番外</p>` : ''}
+${tocHtml}
+${sectionsHtml}
+</body>
+</html>`;
+    }
+
+    function buildStandaloneHtmlDocument(stories, docTitle, options) {
+        const app = getSettings().appearance;
+        const isFollow = app.theme === 'follow-st';
+        const themeMeta = THEMES.find((t) => t.id === app.theme) || THEMES[0];
+
+        const bg = app.useCustomColors ? app.customBg : isFollow ? stThemeSnapshot.sheetBg : themeMeta.bg;
+        const fg = app.useCustomColors ? app.customText : isFollow ? stThemeSnapshot.text : themeMeta.fg;
+        const isDark = isFollow ? stThemeSnapshot.isDark : themeMeta.mode === 'dark' && !app.useCustomColors;
+        const pageBg = isFollow ? stThemeSnapshot.bg : isDark ? '#0e0f13' : '#e8e2d5';
+        const foldBg = isDark ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.04)';
+        const borderCol = isFollow ? stThemeSnapshot.border : isDark ? '#2d313b' : '#d5cbb8';
+        const mutedCol = isFollow ? stThemeSnapshot.muted : isDark ? '#989da8' : '#746958';
+        const accentCol = isFollow ? stThemeSnapshot.accent : themeMeta.accent;
+        const fontFam = FONT_FAMILIES[app.fontFamily] || FONT_FAMILIES.serif;
+        const indentCss = options.indent ? 'text-indent: 2em;' : 'text-indent: 0;';
+
+        const articlesHtml = stories
+            .map((story) => {
+                let innerContentHtml = '';
+                let wordCount = story.content.length;
+
+                if (options.keepRegexRender) {
+                    innerContentHtml = renderStoryContent(story.content, true, story.character, true);
+                    if (options.cleanFolded) {
+                        const tmp = document.createElement('template');
+                        tmp.innerHTML = innerContentHtml;
+                        tmp.content.querySelectorAll('.ssb-regex-fold').forEach((el) => el.remove());
+                        const w = document.createElement('div');
+                        w.appendChild(tmp.content);
+                        innerContentHtml = w.innerHTML;
+                    }
+                } else {
+                    const bodyText = getProcessedBody(story, options.cleanFolded);
+                    wordCount = bodyText.length;
+                    innerContentHtml =
+                        splitParagraphs(bodyText)
+                            .map((p) => `<p class="ssb-para">${escapeHtml(p)}</p>`)
+                            .join('\n') || '<p class="ssb-para">（空白正文）</p>';
+                }
+
+                const promptHtml =
+                    options.includePrompt && story.promptText
+                        ? `<details class="prompt"><summary>查看番外指令${story.promptTitle ? ` · ${escapeHtml(story.promptTitle)}` : ''}</summary><pre>${escapeHtml(story.promptText)}</pre></details>`
+                        : '';
+
+                const colophonHtml = story.model
+                    ? `<footer class="colophon"><span>✦ 执笔模型：${escapeHtml(story.model)}</span><span>${escapeHtml(story.createdAt || '')}</span></footer>`
+                    : '';
+
+                return `
+                    <article class="sheet">
+                        <header>
+                            <h2>${escapeHtml(story.title)}</h2>
+                            <div class="sub">${escapeHtml(buildStoryMetaLine(story, wordCount))}</div>
+                        </header>
+                        ${promptHtml}
+                        <div class="content">${innerContentHtml}</div>
+                        ${colophonHtml}
+                    </article>
+                `;
+            })
+            .join('\n');
+
+        return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>${escapeHtml(docTitle)}</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px 14px 48px; background: ${pageBg}; color: ${fg}; font-family: ${fontFam}; }
+.wrap { max-width: ${app.sheetMaxWidth}px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+.cover { text-align: center; padding: 10px 0 4px; color: ${mutedCol}; font-size: 13px; }
+.cover h1 { margin: 0 0 6px; font-size: 24px; color: ${fg}; letter-spacing: 2px; }
+.sheet { background: ${bg}; border: 1px solid ${borderCol}; border-radius: 10px; padding: 30px 34px; }
+.sheet header { text-align: center; padding-bottom: 14px; margin-bottom: 18px; border-bottom: 3px double ${borderCol}; }
+.sheet h2 { margin: 0 0 6px; font-size: ${app.fontSize + 5}px; letter-spacing: 1.5px; }
+.sub { font-size: 12px; color: ${mutedCol}; }
+.prompt, .ssb-regex-fold {
+    margin: 14px 0; padding: 8px 12px; border: 1px solid ${borderCol}; border-radius: 8px;
+    background: ${foldBg}; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    font-size: 12.5px; color: ${mutedCol};
+}
+.prompt summary, .ssb-regex-fold summary { cursor: pointer; display: flex; justify-content: space-between; list-style: none; font-weight: 600; }
+.prompt pre, .ssb-regex-fold pre { margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; color: ${fg}; line-height: 1.6; font-family: inherit; }
+.content { font-size: ${app.fontSize}px; line-height: ${app.lineHeight}; letter-spacing: 0.35px; }
+.content p.ssb-para, .content > p { margin: 0 0 ${app.paragraphGap || 14}px; ${indentCss} text-align: justify; }
+.content div p, .content blockquote p, .ssb-html-island { text-indent: 0 !important; }
+.colophon { margin-top: 24px; padding-top: 12px; border-top: 1px dashed ${borderCol}; display: flex; justify-content: space-between; font-size: 12px; color: ${accentCol}; }
+@media (max-width: 640px) { body { padding: 10px 8px 32px; } .sheet { padding: 18px 16px; } }
+@media print { body { background: #ffffff; color: #111111; padding: 0; } .sheet { border: none; page-break-after: always; padding: 12px 0; background: #ffffff; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+${stories.length > 1 ? `<div class="cover"><h1>${escapeHtml(docTitle)}</h1><div>共 ${stories.length} 卷 · 导出于 ${escapeHtml(formatNow())}</div></div>` : ''}
+${articlesHtml}
+</div>
+</body>
+</html>`;
+    }
+
+    function buildMarkdownDocument(stories, docTitle, options) {
+        const blocks = stories.map((story) => {
+            const body = getProcessedBody(story, options.cleanFolded);
+            const lines = [
+                `# ${story.title}`,
+                '',
+                `- **角色**：${story.character || '未知'}`,
+                `- **收录时间**：${story.createdAt || ''}`,
+            ];
+            if (Array.isArray(story.tags) && story.tags.length) {
+                lines.push(`- **分类标签**：${story.tags.map(formatTagDisplay).join('、')}`);
+            }
+            if (story.model) {
+                lines.push(`- **执笔模型**：\`${story.model}\``);
+            }
+            if (options.includePrompt && story.promptText) {
+                lines.push('', '## 番外指令', '', '```text', story.promptText, '```');
+            }
+            lines.push('', '## 正文', '', body, '');
+            if (story.model) {
+                lines.push(`> ✦ 本篇由 \`${story.model}\` 执笔`, '');
+            }
+            return lines.join('\n');
+        });
+
+        if (stories.length > 1) {
+            return `# ${docTitle}\n\n> 共收录 ${stories.length} 篇 · 导出于 ${formatNow()}\n\n---\n\n${blocks.join('\n---\n\n')}`;
+        }
+        return blocks[0] || '';
+    }
+
+    function buildPlainTextDocument(stories, docTitle, options) {
+        const blocks = stories.map((story) => {
+            const body = getProcessedBody(story, options.cleanFolded);
+            const parts = [
+                story.title,
+                buildStoryMetaLine(story, body.length),
+                '----------------------------------------',
+            ];
+            if (options.includePrompt && story.promptText) {
+                parts.push('【番外指令】', story.promptText, '----------------------------------------');
+            }
+            parts.push(body);
+            if (story.model) {
+                parts.push('----------------------------------------', `✦ 执笔模型：${story.model}`);
+            }
+            return parts.join('\n');
+        });
+
+        if (stories.length > 1) {
+            return `${docTitle}\n共 ${stories.length} 篇 · 导出于 ${formatNow()}\n========================================\n\n${blocks.join('\n\n========================================\n\n')}`;
+        }
+        return blocks[0] || '';
+    }
+
+    function buildExportPayload(formatId) {
+        const ctx = state.exportCtx;
+        if (!ctx) return null;
+
+        const app = getSettings().appearance;
+        const options = {
+            cleanFolded: Boolean(app.exportCleanFolded),
+            includePrompt: Boolean(app.exportIncludePrompt),
+            keepRegexRender: Boolean(app.exportKeepRegexRender),
+            indent: Boolean(app.paragraphIndent),
+        };
+
+        let stories = [];
+        let baseTitle = '番外';
+
+        if (ctx.scope === 'single' && ctx.story) {
+            stories = [ctx.story];
+            baseTitle = ctx.story.title || '番外';
+        } else if (ctx.scope === 'batch' && Array.isArray(ctx.stories)) {
+            stories = [...ctx.stories];
+            baseTitle = `选定番外合集_${stories.length}篇`;
+        } else {
+            stories = [...getFilteredStories()].reverse();
+            baseTitle = state.selectedFilters.length ? '筛选番外合集' : '全局番外合集';
+        }
+
+        if (!stories.length) return null;
+
+        const fmt = EXPORT_FORMATS.find((f) => f.id === formatId) || EXPORT_FORMATS[0];
+        let content = '';
+        if (fmt.id === 'doc') {
+            content = buildWordDocDocument(stories, baseTitle, options);
+        } else if (fmt.id === 'html') {
+            content = buildStandaloneHtmlDocument(stories, baseTitle, options);
+        } else if (fmt.id === 'txt') {
+            content = buildPlainTextDocument(stories, baseTitle, options);
+        } else {
+            content = buildMarkdownDocument(stories, baseTitle, options);
+        }
+
+        return {
+            filename: `${sanitizeFilename(baseTitle)}.${fmt.ext}`,
+            mime: fmt.mime,
+            title: baseTitle,
+            count: stories.length,
+            content,
+            plainText: buildPlainTextDocument(stories, baseTitle, options),
+        };
+    }
+
+    /** 构建指令集导出（支持 JSON 跨端互通 / Markdown 提示词分享手册 / TXT） */
+    function buildPromptsExportPayload(scope, format) {
+        const cfg = getSettings();
+        const templates = scope === 'prompts' ? [] : cfg.templates;
+        const prompts = scope === 'templates' ? [] : cfg.prompts;
+        const includeComposer = scope === 'all';
+
+        if (!templates.length && !prompts.length && !includeComposer) {
+            return null;
+        }
+
+        const stamp = formatNow().replace(/[: ]/g, '-');
+        if (format === 'json') {
+            // 同时携带 FanwaiLu 移动端兼容的 Unified Templates 数组
+            const fanwaiTemplates = [
+                ...templates.map((t, i) => ({
+                    id: t.id,
+                    type: 'common',
+                    title: t.title,
+                    content: t.content,
+                    createdAt: Date.now() - i * 100,
+                })),
+                ...prompts.map((p, i) => ({
+                    id: p.id,
+                    type: 'special',
+                    title: p.title,
+                    content: p.content,
+                    createdAt: Date.now() - i * 100,
+                })),
+            ];
+            const payload = {
+                type: 'SideStoryBox_Prompts',
+                version: '3.0.0',
+                exportedAt: formatNow(),
+                templates,
+                prompts,
+                fanwaiLuTemplates: fanwaiTemplates,
+                ...(includeComposer
+                    ? {
+                          composerBlocks: {
+                              prefixBlocks: cfg.composer.prefixBlocks,
+                              suffixBlocks: cfg.composer.suffixBlocks,
+                          },
+                      }
+                    : {}),
+            };
+            return {
+                filename: `番外录指令集_${stamp}.json`,
+                mime: 'application/json;charset=utf-8',
+                content: JSON.stringify(payload, null, 2),
+            };
+        }
+
+        if (format === 'md') {
+            const lines = [`# 番外录提示词指令集`, '', `> 导出时间：${formatNow()}`, ''];
+            if (templates.length) {
+                lines.push(`## 一、 番外通用模板（${templates.length} 条）`, '');
+                templates.forEach((t, i) => {
+                    lines.push(`### ${i + 1}. ${t.title}`, '', '```text', t.content, '```', '');
+                });
+            }
+            if (prompts.length) {
+                lines.push(`## 二、 专项提示词指令（${prompts.length} 条）`, '');
+                prompts.forEach((p, i) => {
+                    lines.push(`### ${i + 1}. ${p.title}`, '', '```text', p.content, '```', '');
+                });
+            }
+            if (includeComposer) {
+                lines.push(`## 三、 指令组合积木（前段约束 / 后段约束）`, '');
+                cfg.composer.prefixBlocks.forEach((b) => {
+                    lines.push(`- **[前段约束] ${b.title}**`, '  ```text', `  ${b.content.replace(/\n/g, '\n  ')}`, '  ```');
+                });
+                cfg.composer.suffixBlocks.forEach((b) => {
+                    lines.push(`- **[后段约束] ${b.title}**`, '  ```text', `  ${b.content.replace(/\n/g, '\n  ')}`, '  ```');
+                });
+            }
+            return {
+                filename: `番外录指令手册_${stamp}.md`,
+                mime: 'text/markdown;charset=utf-8',
+                content: lines.join('\n'),
+            };
+        }
+
+        // TXT
+        const txtParts = [`番外录提示词指令集（导出于 ${formatNow()}）`, '========================================'];
+        templates.forEach((t, i) => {
+            txtParts.push(`\n[通用模板 ${i + 1}] ${t.title}\n----------------------------------------\n${t.content}`);
+        });
+        prompts.forEach((p, i) => {
+            txtParts.push(`\n[专项指令 ${i + 1}] ${p.title}\n----------------------------------------\n${p.content}`);
+        });
+        return {
+            filename: `番外录指令集_${stamp}.txt`,
+            mime: 'text/plain;charset=utf-8',
+            content: txtParts.join('\n'),
+        };
+    }
+
+    function importPromptsJsonText(rawText) {
+        const data = JSON.parse(rawText);
+        const cfg = getSettings();
+        let addedTpl = 0;
+        let addedPr = 0;
+
+        const hasTplContent = (c) => cfg.templates.some((t) => t.content.trim() === String(c).trim());
+        const hasPrContent = (c) => cfg.prompts.some((p) => p.content.trim() === String(c).trim());
+
+        if (Array.isArray(data.templates)) {
+            for (const item of data.templates) {
+                if (!item || !item.content) continue;
+                // 兼容 FanwaiLu 的 templates(type: 'common' | 'special')
+                if (item.type === 'special') {
+                    if (!hasPrContent(item.content)) {
+                        cfg.prompts.push({
+                            id: item.id || `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                            title: item.title || '导入专项指令',
+                            content: item.content,
+                        });
+                        addedPr++;
+                    }
+                } else if (!hasTplContent(item.content)) {
+                    cfg.templates.push({
+                        id: item.id || `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                        title: item.title || '导入通用模板',
+                        content: item.content,
+                    });
+                    addedTpl++;
+                }
+            }
+        }
+
+        if (Array.isArray(data.prompts)) {
+            for (const p of data.prompts) {
+                if (p && p.content && !hasPrContent(p.content)) {
+                    cfg.prompts.push({
+                        id: p.id || `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                        title: p.title || '导入专项指令',
+                        content: p.content,
+                    });
+                    addedPr++;
+                }
+            }
+        }
+
+        if (data.composerBlocks) {
+            if (Array.isArray(data.composerBlocks.prefixBlocks)) {
+                for (const b of data.composerBlocks.prefixBlocks) {
+                    if (b?.content && !cfg.composer.prefixBlocks.some((x) => x.content === b.content)) {
+                        cfg.composer.prefixBlocks.push(b);
+                    }
+                }
+            }
+            if (Array.isArray(data.composerBlocks.suffixBlocks)) {
+                for (const b of data.composerBlocks.suffixBlocks) {
+                    if (b?.content && !cfg.composer.suffixBlocks.some((x) => x.content === b.content)) {
+                        cfg.composer.suffixBlocks.push(b);
+                    }
+                }
+            }
+        }
+
+        saveGlobalSettings();
+        return { addedTpl, addedPr };
+    }
+
+    /**
+     * 导出与安卓/iOS 独立版「番外录 (FanwaiLuDB)」100% 协议兼容的互通 JSON 备份包
+     */
+    function buildMobileFanwaiLuBackupJson() {
+        const cfg = getSettings();
+        const ctx = getCtx();
+        const userName = ctx.name1 || '旅人';
+
+        const shelvesMap = new Map();
+        shelvesMap.set('shelf_default', {
+            id: 'shelf_default',
+            name: '默认书架',
+            keywords: [],
+            variables: { user: userName, char: ctx.name2 || 'TA' },
+            defaultPreset: 'ST',
+        });
+
+        const charToShelfId = (charName) => {
+            const clean = String(charName || '').trim();
+            if (!clean || clean === '未命名角色') return 'shelf_default';
+            const sid = `shelf_char_${computeContentHash(clean).slice(0, 8)}`;
+            if (!shelvesMap.has(sid)) {
+                shelvesMap.set(sid, {
+                    id: sid,
+                    name: clean,
+                    keywords: [clean],
+                    variables: { user: userName, char: clean },
+                    defaultPreset: 'ST',
+                });
+            }
+            return sid;
+        };
+
+        const entries = state.stories.map((s) => {
+            const shelfId = s.shelfId || charToShelfId(s.character);
+            const ts = s.timestamp || Date.now();
+            return {
+                id: s.id,
+                title: s.title,
+                shelfId,
+                rawContent: s.content,
+                prompt: s.promptText || '',
+                wordCount: countWords(s.content),
+                hash: s.hash || computeContentHash(s.content),
+                renderPresetOverride: '',
+                scrollProgress: typeof s.scrollProgress === 'number' ? s.scrollProgress : 0,
+                createdAt: ts,
+                updatedAt: ts,
+                // 扩展互通元数据（供升级后的移动端或回导酒馆时无损还原）
+                character: s.character || '',
+                model: s.model || '',
+                tags: Array.isArray(s.tags) ? s.tags : [],
+                favorite: Boolean(s.favorite),
+            };
+        });
+
+        const templates = [
+            ...cfg.templates.map((t, idx) => ({
+                id: t.id,
+                type: 'common',
+                title: t.title,
+                content: t.content,
+                createdAt: Date.now() - idx * 100,
+            })),
+            ...cfg.prompts.map((p, idx) => ({
+                id: p.id,
+                type: 'special',
+                title: p.title,
+                content: p.content,
+                createdAt: Date.now() - idx * 100,
+            })),
+        ];
+
+        const regexRules = cfg.regexRules.map((r, idx) => ({
+            id: r.id,
+            name: r.name,
+            findRegex: r.pattern,
+            flags: r.flags || 'gi',
+            replaceString:
+                r.mode === 'render'
+                    ? r.replaceString || ''
+                    : r.mode === 'fold'
+                    ? `<details class="fw-status-collapse"><summary>📌 ${escapeHtml(r.name)}（点击展开）</summary><div class="fw-status-body">$&</div></details>`
+                    : '',
+            trimStrings: Array.isArray(r.trimStrings) ? r.trimStrings : [],
+            mode: r.mode === 'render' ? 'expert' : 'simple',
+            simpleAction: r.mode === 'hide' ? 'hide' : r.mode === 'fold' ? 'collapse' : 'card',
+            scope: 'global',
+            stripOnPurify: r.mode !== 'render',
+            disabled: !r.enabled,
+            order: (idx + 1) * 10,
+            groupId: r.groupId || 'grp_default',
+        }));
+
+        const payload = {
+            app: 'FanwaiLu',
+            version: 1,
+            exportedAt: Date.now(),
+            entries,
+            shelves: Array.from(shelvesMap.values()),
+            templates,
+            regexRules,
+            settings: null,
+            // 附带酒馆侧扩展配置以便双向往返不丢分组和标签定义
+            sideStoryBoxExt: {
+                version: '3.0.0',
+                tagCategories: cfg.tagCategories,
+                regexGroups: cfg.regexGroups,
+                composer: cfg.composer,
+            },
+        };
+
+        return JSON.stringify(payload, null, 2);
+    }
+
+    function buildFullBackupJsonString() {
+        const cfg = getSettings();
+        return JSON.stringify(
+            {
+                app: 'SideStoryBox',
+                version: '3.0.0',
+                exportedAt: formatNow(),
+                stories: state.stories,
+                tagCategories: cfg.tagCategories,
+                templates: cfg.templates,
+                templateOptions: cfg.templateOptions,
+                prompts: cfg.prompts,
+                composer: cfg.composer,
+                regexGroups: cfg.regexGroups,
+                regexRules: cfg.regexRules,
+                appearance: cfg.appearance,
+            },
+            null,
+            2
+        );
+    }
+
+    /** 双协议自适应导入：同时支持酒馆 SideStoryBox 备份包 与 安卓/iOS FanwaiLu 备份包 */
+    async function importJsonBackupText(text) {
+        try {
+            const data = JSON.parse(text);
+            const cfg = getSettings();
+            let addedStories = 0;
+
+            const existingIds = new Set(state.stories.map((s) => s.id));
+            const existingHashes = new Set(state.stories.map((s) => s.hash || computeContentHash(s.content)));
+
+            // A. 识别安卓/iOS 版 FanwaiLu 备份格式 (entries + shelves)
+            if (Array.isArray(data.entries)) {
+                const shelfMap = new Map();
+                if (Array.isArray(data.shelves)) {
+                    for (const sh of data.shelves) {
+                        if (sh && sh.id) shelfMap.set(sh.id, sh);
+                    }
+                }
+                for (const entry of data.entries) {
+                    if (!entry || !entry.rawContent) continue;
+                    if (entry.id === 'entry_sample_guide') continue; // 跳过移动端内置体验指南样本
+                    const hash = entry.hash || computeContentHash(entry.rawContent);
+                    if (existingIds.has(entry.id) || existingHashes.has(hash)) continue;
+
+                    const shelf = shelfMap.get(entry.shelfId);
+                    let charName = entry.character || '';
+                    const autoTags = Array.isArray(entry.tags) ? [...entry.tags] : [];
+
+                    if (!charName && shelf) {
+                        if (shelf.variables?.char && shelf.variables.char !== 'TA') {
+                            charName = shelf.variables.char;
+                        } else if (shelf.id !== 'shelf_default') {
+                            charName = shelf.name;
+                        }
+                    }
+                    const ts = typeof entry.createdAt === 'number' ? entry.createdAt : Date.now();
+                    const migrated = normalizeStoryRecord({
+                        id: entry.id,
+                        title: entry.title || '移动端导入番外',
+                        character: charName || '移动端导入',
+                        tags: autoTags,
+                        shelfId: entry.shelfId || '',
+                        model: entry.model || '',
+                        scrollProgress: entry.scrollProgress || 0,
+                        content: entry.rawContent,
+                        promptText: entry.prompt || '',
+                        favorite: Boolean(entry.favorite),
+                        createdAt: formatTimestamp(ts),
+                        timestamp: ts,
+                        hash,
+                    });
+                    await dbPutStory(migrated);
+                    existingIds.add(migrated.id);
+                    existingHashes.add(hash);
+                    addedStories++;
+                }
+            }
+
+            // B. 识别酒馆版 SideStoryBox 备份格式 (stories)
+            if (Array.isArray(data.stories)) {
+                for (const item of data.stories) {
+                    if (!item || (!item.content && !item.rawContent)) continue;
+                    const norm = normalizeStoryRecord(item);
+                    if (!existingIds.has(norm.id) && !existingHashes.has(norm.hash)) {
+                        await dbPutStory(norm);
+                        existingIds.add(norm.id);
+                        existingHashes.add(norm.hash);
+                        addedStories++;
+                    }
+                }
+            }
+
+            if (addedStories > 0) {
+                await loadGlobalShelf();
+            }
+
+            // 合并分类定义、正则分组、模板、指令与拼装积木
+            const extBlock = data.sideStoryBoxExt || data;
+            if (Array.isArray(extBlock.tagCategories)) {
+                for (const cat of extBlock.tagCategories) {
+                    if (!cat || !cat.id || !cat.name) continue;
+                    const existCat = cfg.tagCategories.find((c) => c.id === cat.id);
+                    if (existCat) {
+                        for (const opt of cat.options || []) {
+                            if (!existCat.options.includes(opt)) existCat.options.push(opt);
+                        }
+                    } else {
+                        cfg.tagCategories.push(cat);
+                    }
+                }
+            }
+
+            if (Array.isArray(extBlock.regexGroups)) {
+                const existGrpIds = new Set(cfg.regexGroups.map((g) => g.id));
+                for (const g of extBlock.regexGroups) {
+                    if (g && g.id && g.name && !existGrpIds.has(g.id)) {
+                        cfg.regexGroups.push(g);
+                        existGrpIds.add(g.id);
+                    }
+                }
+            }
+
+            if (Array.isArray(data.templates) || Array.isArray(data.prompts)) {
+                importPromptsJsonText(JSON.stringify(data));
+            }
+
+            if (extBlock.composer && typeof extBlock.composer === 'object') {
+                importPromptsJsonText(JSON.stringify({ composerBlocks: extBlock.composer }));
+            }
+
+            if (Array.isArray(data.regexRules)) {
+                const convertedRules = parseImportedRegexRules(JSON.stringify(data.regexRules), cfg.regexGroups[0].id);
+                const existRxSigs = new Set(cfg.regexRules.map((r) => `${r.name}::${r.pattern}`));
+                for (const r of convertedRules) {
+                    const sig = `${r.name}::${r.pattern}`;
+                    if (!existRxSigs.has(sig)) {
+                        cfg.regexRules.push(r);
+                        existRxSigs.add(sig);
+                    }
+                }
+            }
+
+            saveGlobalSettings();
+            renderAll();
+            notify(
+                'success',
+                data.app === 'FanwaiLu'
+                    ? `已成功导入安卓/iOS番外录互通包（新增 ${addedStories} 篇番外）`
+                    : `备份恢复完成（新增 ${addedStories} 篇番外）`
+            );
+            return true;
+        } catch (err) {
+            console.error('[番外录] 导入备份失败:', err);
+            notify('error', '导入失败：JSON 格式不正确');
+            return false;
+        }
+    }
+
+    // =========================================================================
+    // 8. 外观、12 款主题应用（主窗口与悬浮阅读小窗同步渲染）
+    // =========================================================================
+    function applyThemeVarsToScope(el, app, palette, resolvedFont) {
+        if (!el) return;
+        const isFollow = app.theme === 'follow-st';
+        FOLLOW_VAR_KEYS.forEach((k) => el.style.removeProperty(k));
+
+        let isDarkNow = true;
+        if (isFollow && palette) {
+            isDarkNow = palette.isDark;
+            el.setAttribute('data-theme', 'follow-st');
+            Object.entries(palette.vars).forEach(([k, v]) => el.style.setProperty(k, v));
+        } else {
+            el.setAttribute('data-theme', app.theme);
+            const curTheme = THEMES.find((t) => t.id === app.theme) || THEMES[6];
+            isDarkNow = curTheme.mode === 'dark';
+        }
+        el.setAttribute('data-mode', isDarkNow ? 'dark' : 'light');
+
+        el.style.setProperty('--ssb-font-size', `${app.fontSize}px`);
+        el.style.setProperty('--ssb-line-height', String(app.lineHeight));
+        el.style.setProperty('--ssb-para-gap', `${app.paragraphGap || 14}px`);
+        el.style.setProperty('--ssb-font-family', resolvedFont);
+        el.style.setProperty('--ssb-sheet-max-width', `${app.sheetMaxWidth}px`);
+
+        if (app.useCustomColors) {
+            el.style.setProperty('--ssb-bg-sheet', app.customBg);
+            el.style.setProperty('--ssb-text-content', app.customText);
+        }
+        return isDarkNow;
+    }
+
+    function applyAppearance() {
+        const app = getSettings().appearance;
+        const modalEl = document.getElementById('ssb-modal');
+        const floatEl = document.getElementById('ssb-float-reader');
+        const miniEl = document.getElementById('ssb-float-mini-pill');
+
+        const isFollow = app.theme === 'follow-st';
+        let palette = null;
+        if (isFollow) {
+            palette = computeSillyTavernPalette();
+            Object.assign(stThemeSnapshot, palette.snapshot);
+            $('#ssb-follow-st-dot').css({
+                background: palette.snapshot.sheetBg,
+                boxShadow: `inset 0 0 0 3px ${palette.snapshot.accent}`,
+            });
+        }
+
+        const stMesEl = document.querySelector('#chat .mes_text') || document.body;
+        const stStyle = getComputedStyle(stMesEl);
+        const resolvedFont =
+            app.fontFamily === 'follow'
+                ? stStyle.fontFamily || FONT_FAMILIES.sans
+                : FONT_FAMILIES[app.fontFamily] || FONT_FAMILIES.serif;
+
+        const isDarkNow = applyThemeVarsToScope(modalEl, app, palette, resolvedFont);
+        applyThemeVarsToScope(floatEl, app, palette, resolvedFont);
+        applyThemeVarsToScope(miniEl, app, palette, resolvedFont);
+
+        if (floatEl) {
+            floatEl.style.opacity = String(app.floatOpacity ?? 0.96);
+        }
+
+        $('.ssb-book-content').toggleClass('no-indent', !app.paragraphIndent);
+
+        $('#ssb-daynight-btn').html(isDarkNow ? '☀ 日间' : '☾ 夜间');
+        $('#ssb-follow-st-card').toggleClass('active', isFollow);
+        $('#ssb-follow-st-status').text(isFollow ? '使用中' : '点击启用');
+
+        $('.ssb-theme-swatch').removeClass('active');
+        if (!isFollow) {
+            $(`.ssb-theme-swatch[data-theme-id="${app.theme}"]`).addClass('active');
+        }
+        $('#ssb-opt-fontsize').val(app.fontSize);
+        $('#ssb-val-fontsize').text(`${app.fontSize}px`);
+        $('#ssb-opt-lineheight').val(app.lineHeight);
+        $('#ssb-val-lineheight').text(Number(app.lineHeight).toFixed(2));
+        $('#ssb-opt-paragap').val(app.paragraphGap || 14);
+        $('#ssb-val-paragap').text(`${app.paragraphGap || 14}px`);
+        $('#ssb-opt-width').val(app.sheetMaxWidth);
+        $('#ssb-val-width').text(`${app.sheetMaxWidth}px`);
+
+        $('.ssb-font-btn').removeClass('active');
+        $(`.ssb-font-btn[data-font="${app.fontFamily}"]`).addClass('active');
+        $('.ssb-readmode-btn').removeClass('active');
+        $(`.ssb-readmode-btn[data-rmode="${app.readingMode || 'scroll'}"]`).addClass('active');
+
+        $('#ssb-opt-indent').prop('checked', Boolean(app.paragraphIndent));
+        $('#ssb-opt-colophon').prop('checked', app.showModelColophon !== false);
+        $('#ssb-opt-custom-color').prop('checked', Boolean(app.useCustomColors));
+        $('#ssb-opt-custom-bg').val(app.customBg);
+        $('#ssb-opt-custom-text').val(app.customText);
+        $('#ssb-opt-export-clean').prop('checked', Boolean(app.exportCleanFolded));
+        $('#ssb-opt-st-native-render').prop('checked', app.useSTNativeRender !== false);
+
+        $('.ssb-view-pill').removeClass('active');
+        $(`.ssb-view-pill[data-vmode="${app.shelfViewMode || 'hall'}"]`).addClass('active');
+    }
+
+    function toggleDayNight() {
+        const cfg = getSettings();
+        const app = cfg.appearance;
+        const currentlyDark =
+            app.theme === 'follow-st'
+                ? stThemeSnapshot.isDark
+                : (THEMES.find((t) => t.id === app.theme)?.mode || 'dark') === 'dark';
+
+        if (currentlyDark) {
+            app.lastDarkTheme = app.theme;
+            app.theme = app.lastLightTheme || 'parchment-light';
+        } else {
+            app.lastLightTheme = app.theme;
+            app.theme = app.lastDarkTheme || 'ink-dark';
+        }
+        saveGlobalSettings();
+        applyAppearance();
+    }
+
+    function syncVisualViewportHeight() {
+        const $modal = $('#ssb-modal');
+        if (!$modal.length) return;
+        if (window.innerWidth <= 768 && window.visualViewport) {
+            const h = Math.round(window.visualViewport.height);
+            $modal.css({ height: `${h}px`, maxHeight: `${h}px` });
+        } else {
+            $modal.css({ height: '', maxHeight: '' });
+        }
+    }
+
+    // =========================================================================
+    // 9. 自动/手动抓取最新 AI 回复（含执笔模型抓取与默认标签绑定）
+    // =========================================================================
+    async function captureLatestAssistantMessage(isManual = false) {
+        const ctx = getCtx();
+        const chat = ctx.chat;
+        if (!Array.isArray(chat) || chat.length === 0) {
+            if (isManual) notify('warning', '当前聊天没有可抓取的楼层');
+            return;
+        }
+
+        let targetIdx = -1;
+        for (let i = chat.length - 1; i >= 0; i--) {
+            const m = chat[i];
+            if (m && !m.is_user && !m.is_system && m.mes && m.mes.trim()) {
+                targetIdx = i;
+                break;
+            }
+        }
+
+        if (targetIdx === -1) {
+            if (isManual) notify('warning', '未找到有效的 AI 回复楼层');
+            return;
+        }
+
+        const msg = chat[targetIdx];
+        const content = msg.mes.trim();
+        const dedupSig = `${ctx.chatId || ''}::${targetIdx}::${content.length}::${content.slice(0, 60)}::${content.slice(-40)}`;
+
+        if (!isManual && dedupSig === state.lastCapturedHash) {
+            return;
+        }
+        state.lastCapturedHash = dedupSig;
+
+        const cfg = getSettings();
+        const activePrompt =
+            cfg.prompts.find((p) => p.id === cfg.activePromptId) ||
+            cfg.templates.find((t) => t.id === cfg.activePromptId);
+
+        let promptTitle = '';
+        let promptText = '';
+
+        if (targetIdx > 0 && chat[targetIdx - 1]?.is_user && chat[targetIdx - 1]?.mes) {
+            promptTitle = activePrompt ? activePrompt.title : '上一楼发送指令';
+            promptText = chat[targetIdx - 1].mes.trim();
+        } else if (activePrompt) {
+            promptTitle = activePrompt.title;
+            promptText = activePrompt.content;
+        }
+
+        const charName = ctx.name2 || '未命名角色';
+        const modelName = detectMessageModel(msg);
+        const sameCharCount = state.stories.filter((s) => s.character === charName).length;
+
+        const newStory = normalizeStoryRecord({
+            id: `ss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            title:
+                promptTitle && promptTitle !== '上一楼发送指令'
+                    ? `${promptTitle} · 卷${sameCharCount + 1}`
+                    : `${charName}番外 · 卷${sameCharCount + 1}`,
+            character: charName,
+            tags: Array.isArray(cfg.captureDefaultTags) ? [...cfg.captureDefaultTags] : [],
+            model: modelName,
+            scrollProgress: 0,
+            chatId: ctx.chatId || '',
+            promptTitle,
+            promptText,
+            content,
+            favorite: false,
+            createdAt: formatNow(),
+            timestamp: Date.now(),
+            hash: computeContentHash(content),
+        });
+
+        try {
+            await dbPutStory(newStory);
+            state.stories.unshift(newStory);
+            state.selectedStoryId = newStory.id;
+            state.editingStory = false;
+            notify(
+                'success',
+                modelName
+                    ? `已收录至书架（模型：${modelName}），可安全删除原楼层`
+                    : '已收录至全局书架，可手动删除原楼层'
+            );
+            if ($('#ssb-modal-overlay').hasClass('open')) {
+                renderAll();
+            }
+            if (state.floatReader.open && !state.floatReader.storyId) {
+                state.floatReader.storyId = newStory.id;
+                renderFloatingReader();
+            }
+        } catch (err) {
+            console.error('[番外录] 保存番外失败:', err);
+            notify('error', '保存到全局书架失败');
+        }
+    }
+
+    function setCaptureEnabled(flag) {
+        state.captureEnabled = Boolean(flag);
+        state.lastCapturedHash = '';
+        syncCaptureUI();
+        notify('info', state.captureEnabled ? '番外自动抓取已开启' : '番外自动抓取已关闭');
+    }
+
+    function syncCaptureUI() {
+        const on = state.captureEnabled;
+        $('#ssb-capture-badge').toggleClass('active', on);
+        $('#ssb-modal-capture-switch')
+            .toggleClass('on', on)
+            .find('.ssb-switch-text')
+            .html(
+                on
+                    ? '<span class="ssb-switch-text-full">自动</span>抓取：开'
+                    : '<span class="ssb-switch-text-full">自动</span>抓取：关'
+            );
+        $('#ssb-ext-capture-toggle').prop('checked', on);
+    }
+
+    // =========================================================================
+    // 10. 多维分类筛选器（角色 / 番外类型 / 世界观 / 文风 / 自定义类型多选）
+    // =========================================================================
+    function getAllCharacterCounts() {
+        const charCounts = new Map();
+        for (const s of state.stories) {
+            const c = s.character || '未命名角色';
+            charCounts.set(c, (charCounts.get(c) || 0) + 1);
+        }
+        return charCounts;
+    }
+
+    function describeFilterKey(key) {
+        if (key === '__CURRENT__') return `当前角色：${getCtx().name2 || '无'}`;
+        if (key === '__FAV__') return '★ 星标收藏';
+        if (key.startsWith('role::')) return `👤 ${key.slice(6)}`;
+        const sep = key.indexOf('::');
+        if (sep !== -1) {
+            const catId = key.slice(0, sep);
+            const val = key.slice(sep + 2);
+            const cat = getSettings().tagCategories.find((c) => c.id === catId);
+            return `${cat?.icon || '🏷'} ${val}`;
+        }
+        return key;
+    }
+
+    function storyMatchesSingleFilter(story, key, curChar) {
+        if (key === '__CURRENT__') return Boolean(curChar && story.character === curChar);
+        if (key === '__FAV__') return Boolean(story.favorite);
+        if (key.startsWith('role::')) {
+            const targetRole = key.slice(6);
+            return story.character === targetRole || (Array.isArray(story.tags) && story.tags.includes(key));
+        }
+        return Array.isArray(story.tags) && story.tags.includes(key);
+    }
+
+    function getFilteredStories() {
+        const curChar = getCtx().name2 || '';
+        const q = state.searchQuery.trim().toLowerCase();
+        const filters = state.selectedFilters;
+
+        return state.stories.filter((s) => {
+            if (filters.length > 0) {
+                if (state.filterLogic === 'AND') {
+                    const allHit = filters.every((fk) => storyMatchesSingleFilter(s, fk, curChar));
+                    if (!allHit) return false;
+                } else {
+                    const anyHit = filters.some((fk) => storyMatchesSingleFilter(s, fk, curChar));
+                    if (!anyHit) return false;
+                }
+            }
+            if (!q) return true;
+            const tagsStr = Array.isArray(s.tags) ? s.tags.join(' ').toLowerCase() : '';
+            return (
+                (s.title || '').toLowerCase().includes(q) ||
+                (s.character || '').toLowerCase().includes(q) ||
+                (s.model || '').toLowerCase().includes(q) ||
+                tagsStr.includes(q) ||
+                (s.content || '').toLowerCase().includes(q) ||
+                (s.promptText || '').toLowerCase().includes(q)
+            );
+        });
+    }
+
+    function toggleFilterSelection(filterKey) {
+        const idx = state.selectedFilters.indexOf(filterKey);
+        if (idx === -1) {
+            state.selectedFilters.push(filterKey);
+        } else {
+            state.selectedFilters.splice(idx, 1);
+        }
+        renderStoriesPanel();
+    }
+
+    // =========================================================================
+    // 11. 阅读进度记忆与自动回滚 + 自动平滑滚屏 + 左右平滑翻页引擎
+    // =========================================================================
+    let scrollSaveTimer = null;
+
+    function persistStoryProgressDebounced(story, progress) {
+        if (!story) return;
+        const clamped = Math.max(0, Math.min(1, Number(progress.toFixed(4))));
+        story.scrollProgress = clamped;
+        $(`.ssb-book-progress-bar[data-sid="${story.id}"]`).css('width', `${Math.round(clamped * 100)}%`);
+        if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
+        scrollSaveTimer = setTimeout(() => {
+            dbPutStory(story).catch(() => {});
+        }, 380);
+    }
+
+    function stopAutoScroll() {
+        if (state.autoScroll.rafId) {
+            cancelAnimationFrame(state.autoScroll.rafId);
+            state.autoScroll.rafId = null;
+        }
+        state.autoScroll.active = false;
+        state.autoScroll.lastTs = 0;
+        state.autoScroll.carry = 0;
+        $('#ssb-autoscroll-bar').hide();
+        $('#ssb-btn-autoscroll, #ssb-float-btn-autoscroll').removeClass('ssb-btn-primary').text('▶ 自动阅读');
+    }
+
+    function startAutoScroll(target = 'main') {
+        const app = getSettings().appearance;
+        if (app.readingMode === 'paged') {
+            app.readingMode = 'scroll';
+            saveGlobalSettings();
+            applyAppearance();
+            if (target === 'float') renderFloatingReader();
+            else renderStoriesPanel();
+        }
+
+        state.autoScroll.target = target;
+        state.autoScroll.active = true;
+        state.autoScroll.lastTs = 0;
+        state.autoScroll.carry = 0;
+
+        if (target === 'main') {
+            $('#ssb-autoscroll-bar').css('display', 'flex');
+            $('#ssb-btn-autoscroll').addClass('ssb-btn-primary').text('⏸ 滚屏中');
+        } else {
+            $('#ssb-float-btn-autoscroll').addClass('ssb-btn-primary').text('⏸ 暂停');
+        }
+
+        const step = (ts) => {
+            if (!state.autoScroll.active) return;
+            if (!state.autoScroll.lastTs) state.autoScroll.lastTs = ts;
+            const dt = Math.min(64, ts - state.autoScroll.lastTs);
+            state.autoScroll.lastTs = ts;
+
+            const scrollEl =
+                state.autoScroll.target === 'float'
+                    ? document.querySelector('#ssb-float-reader .ssb-float-body')
+                    : document.querySelector('#ssb-story-reader .ssb-scroll-view');
+
+            if (!scrollEl) {
+                stopAutoScroll();
+                return;
+            }
+
+            // 基准速度 34 px/s * 倍率
+            const pxPerSec = 34 * (state.autoScroll.speed || 1);
+            state.autoScroll.carry += (pxPerSec * dt) / 1000;
+            if (state.autoScroll.carry >= 1) {
+                const whole = Math.floor(state.autoScroll.carry);
+                state.autoScroll.carry -= whole;
+                scrollEl.scrollTop += whole;
+
+                if (scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2) {
+                    stopAutoScroll();
+                    notify('info', '已自动阅读至本卷末尾');
+                    return;
+                }
+            }
+            state.autoScroll.rafId = requestAnimationFrame(step);
+        };
+
+        if (state.autoScroll.rafId) cancelAnimationFrame(state.autoScroll.rafId);
+        state.autoScroll.rafId = requestAnimationFrame(step);
+    }
+
+    function bindScrollModeProgressAndResume($scrollView, story, isFirstOpenOfStory, isFloat = false) {
+        const el = $scrollView[0];
+        if (!el || !story) return;
+
+        // 绑定用户上滑或触屏时自动暂停滚屏，以及实时记录进度
+        $scrollView.on('wheel', (e) => {
+            if (state.autoScroll.active && e.originalEvent && e.originalEvent.deltaY < 0) {
+                stopAutoScroll();
+            }
+        });
+        $scrollView.on('touchstart', () => {
+            if (state.autoScroll.active) stopAutoScroll();
+        });
+
+        $scrollView.on('scroll', () => {
+            const maxScroll = el.scrollHeight - el.clientHeight;
+            const ratio = maxScroll > 4 ? el.scrollTop / maxScroll : 0;
+            persistStoryProgressDebounced(story, ratio);
+            const pctText = `${Math.round(ratio * 100)}%`;
+            if (isFloat) {
+                $('#ssb-float-progress-label').text(`进度 ${pctText}`);
+            } else {
+                $('#ssb-reader-progress-label').text(`阅读进度 ${pctText}`);
+            }
+        });
+
+        // 延迟一帧等待 DOM 与 Shadow DOM 完成布局后恢复滚动位置
+        requestAnimationFrame(() => {
+            const maxScroll = el.scrollHeight - el.clientHeight;
+            if (!isFloat && typeof state.preserveScrollOnRerender === 'number') {
+                el.scrollTop = state.preserveScrollOnRerender;
+                state.preserveScrollOnRerender = null;
+                return;
+            }
+            if (maxScroll > 20 && story.scrollProgress > 0.02) {
+                el.scrollTop = Math.round(story.scrollProgress * maxScroll);
+                const pct = Math.round(story.scrollProgress * 100);
+                if (!isFloat) {
+                    $('#ssb-reader-progress-label').text(`阅读进度 ${pct}%`);
+                    if (isFirstOpenOfStory) {
+                        showResumeToast(el, story, pct);
+                    }
+                } else {
+                    $('#ssb-float-progress-label').text(`进度 ${pct}%`);
+                }
+            }
+        });
+    }
+
+    function showResumeToast(scrollEl, story, pct) {
+        $('#ssb-resume-toast').remove();
+        if (state.resumeToastTimer) clearTimeout(state.resumeToastTimer);
+
+        const $toast = $(`
+            <div class="ssb-resume-toast" id="ssb-resume-toast">
+                <span>📖 已自动回滚至上次阅读位置（${pct}%）</span>
+                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-toast-backtop">↑ 回到顶部</button>
+            </div>
+        `);
+        $('#ssb-story-reader').append($toast);
+
+        $toast.find('#ssb-toast-backtop').on('click', () => {
+            scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
+            persistStoryProgressDebounced(story, 0);
+            $toast.remove();
+        });
+
+        state.resumeToastTimer = setTimeout(() => {
+            $toast.fadeOut(200, () => $toast.remove());
+        }, 4200);
+    }
+
+    /** 初始化 CSS 多列左右平滑翻页引擎 */
+    function setupPagedReaderEngine($container, story, isFloat = false) {
+        const pState = isFloat ? state.floatPagedState : state.pagedState;
+        if (pState.resizeObs) {
+            pState.resizeObs.disconnect();
+            pState.resizeObs = null;
+        }
+
+        const viewportEl = $container.find('.ssb-paged-viewport')[0];
+        const colsEl = $container.find('.ssb-paged-columns')[0];
+        if (!viewportEl || !colsEl) return;
+
+        const gap = isFloat ? 32 : 48;
+        pState.gap = gap;
+
+        const recalcAndApply = (restoreFromProgress = false) => {
+            const vw = Math.max(200, Math.floor(viewportEl.clientWidth));
+            const vh = Math.max(160, Math.floor(viewportEl.clientHeight));
+            pState.pageWidth = vw;
+            colsEl.style.columnWidth = `${vw}px`;
+            colsEl.style.columnGap = `${gap}px`;
+            colsEl.style.height = `${vh}px`;
+
+            const totalW = colsEl.scrollWidth;
+            const totalPages = Math.max(1, Math.round((totalW + gap) / (vw + gap)));
+            pState.total = totalPages;
+
+            if (restoreFromProgress && story.scrollProgress > 0) {
+                pState.page = Math.min(totalPages - 1, Math.max(0, Math.round(story.scrollProgress * (totalPages - 1))));
+            } else {
+                pState.page = Math.min(totalPages - 1, Math.max(0, pState.page));
+            }
+            applyPageTransform(false);
+        };
+
+        const applyPageTransform = (saveProgress = true) => {
+            const offset = pState.page * (pState.pageWidth + pState.gap);
+            colsEl.style.transform = `translateX(-${offset}px)`;
+            const ratio = pState.total > 1 ? pState.page / (pState.total - 1) : 0;
+            const labelText = `第 ${pState.page + 1} / ${pState.total} 页 (${Math.round(ratio * 100)}%)`;
+
+            if (isFloat) {
+                $('#ssb-float-progress-label').text(labelText);
+                $('#ssb-float-page-prev').prop('disabled', pState.page <= 0);
+                $('#ssb-float-page-next').prop('disabled', pState.page >= pState.total - 1);
+            } else {
+                $('#ssb-reader-progress-label').text(labelText);
+                $('#ssb-page-prev-btn').prop('disabled', pState.page <= 0);
+                $('#ssb-page-next-btn').prop('disabled', pState.page >= pState.total - 1);
+            }
+
+            if (saveProgress) {
+                persistStoryProgressDebounced(story, ratio);
+            }
+        };
+
+        const goDelta = (delta) => {
+            const next = pState.page + delta;
+            if (next < 0) {
+                notify('info', '已是本卷第一页');
+                return;
+            }
+            if (next >= pState.total) {
+                notify('info', '已达本卷末页，可点击「下一卷」继续阅读');
+                return;
+            }
+            pState.page = next;
+            applyPageTransform(true);
+        };
+
+        $container.find('.ssb-page-tap-zone.prev').on('click', () => goDelta(-1));
+        $container.find('.ssb-page-tap-zone.next').on('click', () => goDelta(1));
+
+        if (isFloat) {
+            $('#ssb-float-page-prev').off('click').on('click', () => goDelta(-1));
+            $('#ssb-float-page-next').off('click').on('click', () => goDelta(1));
+        } else {
+            $('#ssb-page-prev-btn').off('click').on('click', () => goDelta(-1));
+            $('#ssb-page-next-btn').off('click').on('click', () => goDelta(1));
+            $('#ssb-btn-backtop').off('click').on('click', () => {
+                pState.page = 0;
+                applyPageTransform(true);
+            });
+        }
+
+        // 手机端触摸左右滑动翻页手势
+        let touchStartX = 0;
+        let touchStartY = 0;
+        viewportEl.addEventListener(
+            'touchstart',
+            (e) => {
+                if (e.touches.length === 1) {
+                    touchStartX = e.touches[0].clientX;
+                    touchStartY = e.touches[0].clientY;
+                }
+            },
+            { passive: true }
+        );
+        viewportEl.addEventListener(
+            'touchend',
+            (e) => {
+                if (!e.changedTouches.length) return;
+                const dx = e.changedTouches[0].clientX - touchStartX;
+                const dy = e.changedTouches[0].clientY - touchStartY;
+                if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+                    goDelta(dx < 0 ? 1 : -1);
+                }
+            },
+            { passive: true }
+        );
+
+        requestAnimationFrame(() => {
+            recalcAndApply(true);
+            setTimeout(() => recalcAndApply(true), 120);
+        });
+
+        if (typeof ResizeObserver !== 'undefined') {
+            pState.resizeObs = new ResizeObserver(() => recalcAndApply(false));
+            pState.resizeObs.observe(viewportEl);
+        }
+
+        pState.goDelta = goDelta;
+    }
+
+    // =========================================================================
+    // 12. 界面渲染：多维筛选下拉、藏书阁书架、沉浸阅读器、抓取指令一键入库
+    // =========================================================================
+    function renderMultiFilterUI() {
+        const cfg = getSettings();
+        const curChar = getCtx().name2 || '';
+        const charCounts = getAllCharacterCounts();
+        const favCount = state.stories.filter((s) => s.favorite).length;
+        const curCharCount = curChar ? charCounts.get(curChar) || 0 : 0;
+
+        // 更新触发按钮摘要文字
+        const selCount = state.selectedFilters.length;
+        $('#ssb-filter-trigger-label').text(
+            selCount === 0
+                ? `📚 全部藏书筛选（共 ${state.stories.length} 卷）`
+                : `🏷 已选 ${selCount} 项条件（${state.filterLogic === 'AND' ? '同时满足' : '满足任一'}）`
+        );
+
+        const $dd = $('#ssb-multifilter-dropdown').empty();
+        $dd.toggleClass('open', state.filterDropdownOpen);
+
+        const topBar = $(`
+            <div class="ssb-filter-top-bar">
+                <div class="ssb-mini-seg" title="多选条件组合逻辑">
+                    <button type="button" class="${state.filterLogic === 'OR' ? 'active' : ''}" data-flogic="OR">满足任一 (OR)</button>
+                    <button type="button" class="${state.filterLogic === 'AND' ? 'active' : ''}" data-flogic="AND">同时满足 (AND)</button>
+                </div>
+                <div style="display:flex;gap:5px;">
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-manage-cats">⚙ 自定义分组/类型</button>
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-clear-all">重置</button>
+                </div>
+            </div>
+        `);
+        topBar.on('click', '[data-flogic]', function (e) {
+            e.stopPropagation();
+            state.filterLogic = $(this).data('flogic');
+            renderStoriesPanel();
+        });
+        topBar.on('click', '#ssb-filter-clear-all', (e) => {
+            e.stopPropagation();
+            state.selectedFilters = [];
+            renderStoriesPanel();
+        });
+        topBar.on('click', '#ssb-filter-manage-cats', (e) => {
+            e.stopPropagation();
+            state.filterDropdownOpen = false;
+            openCategoryManagerModal();
+        });
+        $dd.append(topBar);
+
+        // 1. 快捷与角色分组
+        const sortedChars = [...charCounts.keys()].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+        const roleChipsHtml = [
+            `<span class="ssb-filter-chip ${state.selectedFilters.includes('__CURRENT__') ? 'selected' : ''}" data-fkey="__CURRENT__">当前：${escapeHtml(curChar || '无')} (${curCharCount})</span>`,
+            `<span class="ssb-filter-chip ${state.selectedFilters.includes('__FAV__') ? 'selected' : ''}" data-fkey="__FAV__">★ 收藏 (${favCount})</span>`,
+            ...sortedChars.map((c) => {
+                const fk = `role::${c}`;
+                const active = state.selectedFilters.includes(fk) ? 'selected' : '';
+                return `<span class="ssb-filter-chip ${active}" data-fkey="${escapeHtml(fk)}">${escapeHtml(c)} (${charCounts.get(c)})</span>`;
+            }),
+        ].join('');
+
+        $dd.append(`
+            <div class="ssb-filter-group">
+                <div class="ssb-filter-group-head"><span>👤 角色与收藏（支持多选）</span></div>
+                <div class="ssb-filter-chips">${roleChipsHtml}</div>
+            </div>
+        `);
+
+        // 2. 番外类型 / 世界观 / 文风 / 用户自定义分组
+        for (const cat of cfg.tagCategories) {
+            const chips = (cat.options || [])
+                .map((opt) => {
+                    const fk = `${cat.id}::${opt}`;
+                    const active = state.selectedFilters.includes(fk) ? 'selected' : '';
+                    return `<span class="ssb-filter-chip ${active}" data-fkey="${escapeHtml(fk)}">${escapeHtml(opt)}</span>`;
+                })
+                .join('');
+
+            const $grp = $(`
+                <div class="ssb-filter-group">
+                    <div class="ssb-filter-group-head">
+                        <span>${escapeHtml(cat.icon || '🏷')} ${escapeHtml(cat.name)}</span>
+                        <button type="button" class="ssb-btn ssb-btn-sm" data-quick-add-cat="${escapeHtml(cat.id)}">+ 自定义</button>
+                    </div>
+                    <div class="ssb-filter-chips">${chips || '<span style="font-size:11px;opacity:0.65;">暂无标签，点击右上角添加</span>'}</div>
+                </div>
+            `);
+            $dd.append($grp);
+        }
+
+        $dd.off('click', '.ssb-filter-chip').on('click', '.ssb-filter-chip', function (e) {
+            e.stopPropagation();
+            const fk = $(this).attr('data-fkey');
+            if (fk) toggleFilterSelection(fk);
+        });
+
+        $dd.off('click', '[data-quick-add-cat]').on('click', '[data-quick-add-cat]', function (e) {
+            e.stopPropagation();
+            const catId = $(this).attr('data-quick-add-cat');
+            const targetCat = cfg.tagCategories.find((c) => c.id === catId);
+            if (!targetCat) return;
+            const val = prompt(`在「${targetCat.name}」下新增自定义类型标签：`);
+            if (val && val.trim()) {
+                const clean = val.trim();
+                if (!targetCat.options.includes(clean)) {
+                    targetCat.options.push(clean);
+                    saveGlobalSettings();
+                    renderMultiFilterUI();
+                    notify('success', `已添加类型「${clean}」`);
+                }
+            }
+        });
+
+        // 渲染已激活筛选胶囊栏
+        const $activeBar = $('#ssb-active-filters').empty();
+        if (state.selectedFilters.length > 0) {
+            state.selectedFilters.forEach((fk) => {
+                const $pill = $(`<span class="ssb-active-tag" title="点击移除此筛选条件">${escapeHtml(describeFilterKey(fk))} ×</span>`);
+                $pill.on('click', () => toggleFilterSelection(fk));
+                $activeBar.append($pill);
+            });
+            $activeBar.show();
+        } else {
+            $activeBar.hide();
+        }
+    }
+
+    /** 一键将阅读器中抓取到的指令入库 */
+    function saveCapturedPromptToLibrary(story, targetType = 'prompt') {
+        if (!story || !story.promptText || !story.promptText.trim()) {
+            notify('warning', '该篇番外没有关联的抓取指令');
+            return;
+        }
+        const cfg = getSettings();
+        const content = story.promptText.trim();
+        const defaultName =
+            story.promptTitle && story.promptTitle !== '上一楼发送指令' && story.promptTitle !== '来自上一楼指令'
+                ? story.promptTitle
+                : `${story.title} · 指令`;
+
+        const customName = prompt(
+            targetType === 'template' ? '存入【番外通用模板】— 请确认模板标题：' : '存入【专项提示词指令库】— 请确认指令标题：',
+            defaultName
+        );
+        if (customName === null) return;
+        const finalTitle = customName.trim() || defaultName;
+
+        if (targetType === 'template') {
+            if (cfg.templates.some((t) => t.content.trim() === content)) {
+                notify('info', '通用模板中已存在相同内容的模板');
+                return;
+            }
+            cfg.templates.unshift({
+                id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                title: finalTitle,
+                content,
+            });
+            saveGlobalSettings();
+            notify('success', `已入库至通用模板：「${finalTitle}」`);
+        } else {
+            if (cfg.prompts.some((p) => p.content.trim() === content)) {
+                notify('info', '专项指令库中已存在相同内容的指令');
+                return;
+            }
+            cfg.prompts.unshift({
+                id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                title: finalTitle,
+                content,
+            });
+            saveGlobalSettings();
+            notify('success', `已入库至专项指令库：「${finalTitle}」`);
+        }
+    }
+
+    async function deleteStoryDirectly(story) {
+        if (!story) return;
+        if (!confirm(`确定要从全局书架删除《${story.title}》吗？此操作不可撤销。`)) return;
+        await dbDeleteStory(story.id);
+        state.stories = state.stories.filter((s) => s.id !== story.id);
+        state.batchSelectedIds.delete(story.id);
+        if (state.selectedStoryId === story.id) {
+            state.selectedStoryId = state.stories[0]?.id || null;
+            state.hallReadingOpen = false;
+            $('#ssb-panel-stories').removeClass('mobile-reading hall-reading');
+        }
+        if (state.floatReader.storyId === story.id) {
+            state.floatReader.storyId = state.stories[0]?.id || null;
+            if (state.floatReader.open) renderFloatingReader();
+        }
+        notify('info', `已删除《${story.title}》`);
+        renderAll();
+    }
+
+    function renderStoriesPanel() {
+        const cfg = getSettings();
+        const app = cfg.appearance;
+        const isHallMode = (app.shelfViewMode || 'hall') === 'hall';
+
+        const $panel = $('#ssb-panel-stories');
+        $panel.toggleClass('hall-mode', isHallMode);
+        $panel.toggleClass('hall-reading', isHallMode && state.hallReadingOpen);
+        $panel.toggleClass('immersive-reader', !isHallMode && Boolean(app.immersiveSidebarHidden));
+
+        renderMultiFilterUI();
+
+        // 批量管理栏状态
+        const $batchBar = $('#ssb-batch-bar');
+        if (state.batchMode) {
+            $batchBar.show();
+            $('#ssb-batch-count').text(`已选 ${state.batchSelectedIds.size} 卷`);
+        } else {
+            $batchBar.hide();
+        }
+        $('#ssb-toggle-batch').toggleClass('ssb-btn-soft', state.batchMode);
+
+        const filtered = getFilteredStories();
+        const $list = $('#ssb-story-list').empty();
+
+        if (!filtered.length) {
+            $list.html(`
+                <div class="ssb-empty">
+                    <div style="font-size:28px;">📚</div>
+                    <div>藏书阁暂无匹配番外</div>
+                    <div style="font-size:12px;opacity:0.75;">开启顶栏「抓取」后在酒馆生成番外，或点击「补抓末楼」立即收录。</div>
+                </div>
+            `);
+        } else {
+            filtered.forEach((story) => {
+                const isSelected = story.id === state.selectedStoryId;
+                const isChecked = state.batchSelectedIds.has(story.id);
+                const pct = Math.round((story.scrollProgress || 0) * 100);
+                const tagsHtml = (story.tags || [])
+                    .slice(0, 3)
+                    .map((t) => `<span class="ssb-mini-tag">${escapeHtml(formatTagDisplay(t))}</span>`)
+                    .join('');
+
+                if (isHallMode) {
+                    // 拟物立体书封网格卡片（右上角直接显示星标与删除按钮，无需点进正文）
+                    const $book = $(`
+                        <div class="ssb-book-card ${isSelected ? 'selected' : ''}">
+                            <div class="ssb-book-card-top">
+                                <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                                    ${state.batchMode ? `<input type="checkbox" class="ssb-batch-chk" ${isChecked ? 'checked' : ''} />` : ''}
+                                    <span class="ssb-book-char-band" title="${escapeHtml(story.character)}">${escapeHtml(story.character || '未知')}</span>
+                                </div>
+                                <div class="ssb-card-quick-ops">
+                                    <button type="button" class="ssb-quick-icon-btn" data-qact="tag" title="设置分类标签">🏷</button>
+                                    <button type="button" class="ssb-quick-icon-btn ${story.favorite ? 'is-fav' : ''}" data-qact="fav" title="星标收藏">${story.favorite ? '★' : '☆'}</button>
+                                    <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除此篇">🗑</button>
+                                </div>
+                            </div>
+                            <div class="ssb-book-cover-body">
+                                <div class="ssb-book-cover-title">${escapeHtml(story.title)}</div>
+                                <div class="ssb-book-cover-excerpt">${escapeHtml(extractCleanExcerpt(story.content, 54))}</div>
+                            </div>
+                            <div>
+                                ${tagsHtml ? `<div class="ssb-book-tags-row">${tagsHtml}</div>` : ''}
+                                <div class="ssb-book-card-foot">
+                                    <span>${story.content.length} 字${pct > 0 ? ` · 读至${pct}%` : ''}</span>
+                                    <span title="${escapeHtml(story.model || '')}">${story.model ? `✦ ${escapeHtml(story.model.slice(0, 14))}` : escapeHtml((story.createdAt || '').slice(5, 10))}</span>
+                                </div>
+                            </div>
+                            <div class="ssb-book-progress-track">
+                                <div class="ssb-book-progress-bar" data-sid="${escapeHtml(story.id)}" style="width:${pct}%;"></div>
+                            </div>
+                        </div>
+                    `);
+
+                    $book.on('click', (e) => {
+                        if ($(e.target).closest('.ssb-card-quick-ops').length) return;
+                        if (state.batchMode) {
+                            if (state.batchSelectedIds.has(story.id)) state.batchSelectedIds.delete(story.id);
+                            else state.batchSelectedIds.add(story.id);
+                            renderStoriesPanel();
+                            return;
+                        }
+                        stopAutoScroll();
+                        state.selectedStoryId = story.id;
+                        state.editingStory = false;
+                        state.hallReadingOpen = true;
+                        $panel.addClass('mobile-reading hall-reading');
+                        renderStoriesPanel();
+                    });
+
+                    $book.on('click', '[data-qact="fav"]', async (e) => {
+                        e.stopPropagation();
+                        story.favorite = !story.favorite;
+                        await dbPutStory(story);
+                        renderStoriesPanel();
+                    });
+                    $book.on('click', '[data-qact="tag"]', (e) => {
+                        e.stopPropagation();
+                        openStoryTaggingModal([story.id]);
+                    });
+                    $book.on('click', '[data-qact="del"]', (e) => {
+                        e.stopPropagation();
+                        deleteStoryDirectly(story);
+                    });
+
+                    $list.append($book);
+                } else {
+                    // 紧凑分栏目录列表项（右侧同样直接展示星标与直接删除按钮）
+                    const $item = $(`
+                        <div class="ssb-list-item ${isSelected ? 'selected' : ''}">
+                            <div class="ssb-item-head">
+                                <div class="ssb-item-title-wrap">
+                                    ${state.batchMode ? `<input type="checkbox" class="ssb-batch-chk" ${isChecked ? 'checked' : ''} />` : ''}
+                                    <div class="ssb-item-title">${escapeHtml(story.title)}</div>
+                                </div>
+                                <div class="ssb-card-quick-ops">
+                                    <button type="button" class="ssb-quick-icon-btn" data-qact="tag" title="分类标签">🏷</button>
+                                    <button type="button" class="ssb-quick-icon-btn ${story.favorite ? 'is-fav' : ''}" data-qact="fav" title="收藏">${story.favorite ? '★' : '☆'}</button>
+                                    <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除">🗑</button>
+                                </div>
+                            </div>
+                            <div class="ssb-item-meta">
+                                <span class="ssb-char-pill" title="${escapeHtml(story.character || '')}">${escapeHtml(story.character || '未知')}</span>
+                                <span>${story.content.length}字${pct > 0 ? ` · ${pct}%` : ''} · ${escapeHtml((story.createdAt || '').slice(5))}</span>
+                            </div>
+                            ${tagsHtml ? `<div class="ssb-book-tags-row" style="margin-top:5px;margin-bottom:0;">${tagsHtml}</div>` : ''}
+                            <div class="ssb-book-progress-track" style="left:0;">
+                                <div class="ssb-book-progress-bar" data-sid="${escapeHtml(story.id)}" style="width:${pct}%;"></div>
+                            </div>
+                        </div>
+                    `);
+
+                    $item.on('click', (e) => {
+                        if ($(e.target).closest('.ssb-card-quick-ops').length) return;
+                        if (state.batchMode) {
+                            if (state.batchSelectedIds.has(story.id)) state.batchSelectedIds.delete(story.id);
+                            else state.batchSelectedIds.add(story.id);
+                            renderStoriesPanel();
+                            return;
+                        }
+                        stopAutoScroll();
+                        state.selectedStoryId = story.id;
+                        state.editingStory = false;
+                        $panel.addClass('mobile-reading');
+                        renderStoriesPanel();
+                    });
+
+                    $item.on('click', '[data-qact="fav"]', async (e) => {
+                        e.stopPropagation();
+                        story.favorite = !story.favorite;
+                        await dbPutStory(story);
+                        renderStoriesPanel();
+                    });
+                    $item.on('click', '[data-qact="tag"]', (e) => {
+                        e.stopPropagation();
+                        openStoryTaggingModal([story.id]);
+                    });
+                    $item.on('click', '[data-qact="del"]', (e) => {
+                        e.stopPropagation();
+                        deleteStoryDirectly(story);
+                    });
+
+                    $list.append($item);
+                }
+            });
+        }
+
+        // 若处于藏书阁大厅网格且尚未点开某本书，无需重绘右侧阅读器
+        if (isHallMode && !state.hallReadingOpen) {
+            return;
+        }
+
+        const current = state.stories.find((s) => s.id === state.selectedStoryId) || filtered[0] || null;
+        if (current && !state.selectedStoryId) {
+            state.selectedStoryId = current.id;
+        }
+
+        const $reader = $('#ssb-story-reader').empty();
+        if (!current) {
+            $reader.html(`
+                <div class="ssb-empty">
+                    <div>选择篇目以展卷翻阅</div>
+                    <div style="font-size:12px;opacity:0.75;">全局书架独立保存，收录后可安心删除原楼层</div>
+                </div>
+            `);
+            return;
+        }
+
+        const isFirstOpenOfStory = state.lastRenderedStoryId !== current.id;
+        state.lastRenderedStoryId = current.id;
+
+        if (state.editingStory) {
+            $reader.html(`
+                <div class="ssb-reader-bar">
+                    <div class="ssb-reader-left-nav">
+                        <button type="button" class="ssb-btn" id="ssb-btn-cancel-edit">← 返回阅读</button>
+                    </div>
+                    <div class="ssb-reader-actions">
+                        <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-btn-save-edit">💾 保存修改</button>
+                    </div>
+                </div>
+                <div class="ssb-scroll-view">
+                    <div style="max-width:var(--ssb-sheet-max-width);margin:0 auto;display:flex;flex-direction:column;gap:10px;">
+                        <label class="ssb-form-label">番外标题</label>
+                        <input class="ssb-input" id="ssb-edit-title" value="${escapeHtml(current.title)}" />
+                        <div class="ssb-tool-row">
+                            <div class="ssb-flex-1">
+                                <label class="ssb-form-label">归属角色</label>
+                                <input class="ssb-input" id="ssb-edit-char" value="${escapeHtml(current.character || '')}" />
+                            </div>
+                            <div class="ssb-flex-1">
+                                <label class="ssb-form-label">执笔 AI 模型（显示于文末铭牌）</label>
+                                <input class="ssb-input" id="ssb-edit-model" placeholder="例如：claude-3-7-sonnet / gemini-2.5-pro" value="${escapeHtml(current.model || '')}" />
+                            </div>
+                        </div>
+                        <label class="ssb-form-label">关联指令（可选）</label>
+                        <textarea class="ssb-textarea" id="ssb-edit-prompt" rows="3">${escapeHtml(current.promptText || '')}</textarea>
+                        <label class="ssb-form-label">番外正文（原始无损文本）</label>
+                        <textarea class="ssb-textarea" id="ssb-edit-content" rows="15">${escapeHtml(current.content || '')}</textarea>
+                    </div>
+                </div>
+            `);
+
+            $('#ssb-btn-cancel-edit').on('click', () => {
+                state.editingStory = false;
+                renderStoriesPanel();
+            });
+            $('#ssb-btn-save-edit').on('click', async () => {
+                current.title = $('#ssb-edit-title').val().trim() || '未命名番外';
+                current.character = $('#ssb-edit-char').val().trim() || '未命名角色';
+                current.model = $('#ssb-edit-model').val().trim();
+                current.promptText = $('#ssb-edit-prompt').val().trim();
+                current.content = $('#ssb-edit-content').val();
+                current.hash = computeContentHash(current.content);
+                await dbPutStory(current);
+                state.editingStory = false;
+                notify('success', '番外修改已保存');
+                renderStoriesPanel();
+            });
+            return;
+        }
+
+        // 构建阅读器内快捷正则分组下拉菜单
+        const rxSelectOptions = [
+            `<option value="__ACTIVE__" ${state.readerRegexOverride === '__ACTIVE__' ? 'selected' : ''}>正则：按已启分组</option>`,
+            `<option value="__OFF__" ${state.readerRegexOverride === '__OFF__' ? 'selected' : ''}>原文（关闭正则）</option>`,
+            ...cfg.regexGroups.map(
+                (g) =>
+                    `<option value="${escapeHtml(g.id)}" ${state.readerRegexOverride === g.id ? 'selected' : ''}>仅：${escapeHtml(g.name)}</option>`
+            ),
+        ].join('');
+
+        // 抓取到的指令块 + 一键入库/复制按钮
+        const promptFoldHtml = current.promptText
+            ? `<details class="ssb-prompt-fold">
+                    <summary>
+                        <span class="ssb-fold-summary-left">
+                            <span class="ssb-fold-arrow">▶</span>
+                            <span>番外指令${current.promptTitle ? ` · ${escapeHtml(current.promptTitle)}` : ''}</span>
+                        </span>
+                        <span class="ssb-fold-ops">
+                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-btn-ingest-prompt" title="将该抓取到的指令存入专项指令库">📥 入库指令</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-ingest-tpl" title="存为通用快捷模板">+ 通用模板</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-copy-prompt">复制</button>
+                        </span>
+                    </summary>
+                    <pre>${escapeHtml(current.promptText)}</pre>
+               </details>`
+            : '';
+
+        const headerTagsHtml =
+            Array.isArray(current.tags) && current.tags.length
+                ? `<div class="ssb-book-header-tags">
+                       ${current.tags.map((t) => `<span class="ssb-story-tag-pill">${escapeHtml(describeFilterKey(t))}</span>`).join('')}
+                   </div>`
+                : '';
+
+        // 文章尾部执笔模型印章铭牌
+        const colophonHtml =
+            app.showModelColophon !== false
+                ? `<footer class="ssb-model-colophon">
+                       <span class="ssb-model-seal">✦ 执笔模型：${escapeHtml(current.model || '未记录（可在编辑中补充）')}</span>
+                       <span>${countWords(current.content)} 字 · 收录于 ${escapeHtml(current.createdAt || '')}</span>
+                   </footer>`
+                : '';
+
+        const indentClass = app.paragraphIndent ? '' : 'no-indent';
+        const isPaged = app.readingMode === 'paged';
+        const renderedBodyHtml = renderStoryContent(current.content, state.readerRegexOverride !== '__OFF__', current.character);
+
+        const curIdxInFiltered = filtered.findIndex((s) => s.id === current.id);
+        const prevStory = curIdxInFiltered > 0 ? filtered[curIdxInFiltered - 1] : null;
+        const nextStory = curIdxInFiltered !== -1 && curIdxInFiltered < filtered.length - 1 ? filtered[curIdxInFiltered + 1] : null;
+
+        const leftBackBtnHtml = isHallMode
+            ? `<button type="button" class="ssb-btn ssb-btn-soft" id="ssb-btn-back-shelf">← 返回书架</button>`
+            : `<button type="button" class="ssb-btn ssb-mobile-back" id="ssb-btn-mobile-back">← 书架</button>
+               <button type="button" class="ssb-btn" id="ssb-btn-toggle-immersive" title="折叠或展开左侧目录栏">${app.immersiveSidebarHidden ? '⇥ 目录' : '⇤ 展卷'}</button>`;
+
+        const mainArticleInner = `
+            <header class="ssb-book-header">
+                <h3 class="ssb-book-title">${escapeHtml(current.title)}</h3>
+                <div class="ssb-book-sub">
+                    <span>👤 ${escapeHtml(current.character || '未知角色')}</span>
+                    <span>·</span>
+                    <span>${escapeHtml(current.createdAt || '')}</span>
+                    <span>·</span>
+                    <span>${current.content.length} 字</span>
+                </div>
+                ${headerTagsHtml}
+            </header>
+            ${promptFoldHtml}
+            <div class="ssb-book-content mes_text ${indentClass}">${renderedBodyHtml}</div>
+            ${colophonHtml}
+        `;
+
+        $reader.html(`
+            <div class="ssb-reader-bar">
+                <div class="ssb-reader-left-nav">
+                    ${leftBackBtnHtml}
+                </div>
+                <div class="ssb-reader-actions">
+                    <button type="button" class="ssb-btn" id="ssb-btn-switch-readmode" title="在上下滚动与左右翻页之间切换">
+                        ${isPaged ? '📖 翻页中' : '📜 滚动中'}
+                    </button>
+                    ${!isPaged ? `<button type="button" class="ssb-btn ${state.autoScroll.active && state.autoScroll.target === 'main' ? 'ssb-btn-primary' : ''}" id="ssb-btn-autoscroll">${state.autoScroll.active ? '⏸ 滚屏中' : '▶ 自动阅读'}</button>` : ''}
+                    <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-btn-open-float" title="以悬浮小窗打开，边聊酒馆边看番外">🗗 悬浮窗</button>
+                    <select class="ssb-select ssb-reader-rx-select" id="ssb-reader-rx-select" title="一键切换正则分组或查看原文">${rxSelectOptions}</select>
+                    <button type="button" class="ssb-btn" id="ssb-btn-story-tags" title="编辑本篇分类标签">🏷 标签</button>
+                    <button type="button" class="ssb-btn" id="ssb-btn-fav">${current.favorite ? '★ 已藏' : '☆ 收藏'}</button>
+                    <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-btn-export-doc">导出</button>
+                    <button type="button" class="ssb-btn" id="ssb-btn-copy-story">复制</button>
+                    <button type="button" class="ssb-btn" id="ssb-btn-edit">编辑</button>
+                    <button type="button" class="ssb-btn ssb-btn-danger" id="ssb-btn-del-story">删除</button>
+                </div>
+            </div>
+
+            <div class="ssb-autoscroll-bar" id="ssb-autoscroll-bar" style="display:${state.autoScroll.active && state.autoScroll.target === 'main' ? 'flex' : 'none'};">
+                <span>自动平滑阅读速度：</span>
+                ${[0.5, 1, 2, 3]
+                    .map(
+                        (sp) =>
+                            `<button type="button" class="ssb-btn ssb-btn-sm ${state.autoScroll.speed === sp ? 'ssb-btn-primary' : ''}" data-aspeed="${sp}">${sp}x</button>`
+                    )
+                    .join('')}
+                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-autoscroll-stop">停止</button>
+            </div>
+
+            ${
+                isPaged
+                    ? `<div class="ssb-scroll-view is-paged-mode">
+                           <div class="ssb-paged-stage" id="ssb-main-paged-stage">
+                               <div class="ssb-page-tap-zone prev" title="点击翻至上一页"><span class="ssb-page-tap-hint">‹</span></div>
+                               <div class="ssb-page-tap-zone next" title="点击翻至下一页"><span class="ssb-page-tap-hint">›</span></div>
+                               <div class="ssb-paged-viewport">
+                                   <div class="ssb-paged-columns">${mainArticleInner}</div>
+                               </div>
+                           </div>
+                       </div>`
+                    : `<div class="ssb-scroll-view" id="ssb-main-scroll-view">
+                           <article class="ssb-book-sheet">${mainArticleInner}</article>
+                       </div>`
+            }
+
+            <div class="ssb-reader-footer">
+                <div class="ssb-footer-group">
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-prev-story-btn" ${prevStory ? '' : 'disabled'} title="${escapeHtml(prevStory?.title || '')}">⏮ 上一卷</button>
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-next-story-btn" ${nextStory ? '' : 'disabled'} title="${escapeHtml(nextStory?.title || '')}">下一卷 ⏭</button>
+                </div>
+                <div class="ssb-footer-group">
+                    ${
+                        isPaged
+                            ? `<button type="button" class="ssb-btn ssb-btn-sm" id="ssb-page-prev-btn">◀ 上一页</button>
+                               <span id="ssb-reader-progress-label">第 1 / 1 页</span>
+                               <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-page-next-btn">下一页 ▶</button>`
+                            : `<span id="ssb-reader-progress-label">阅读进度 ${Math.round((current.scrollProgress || 0) * 100)}%</span>`
+                    }
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-backtop" title="一键回滚到文章开头">↑ 回顶</button>
+                </div>
+            </div>
+        `);
+
+        // 挂载 Shadow DOM 样式隔离美化卡片
+        hydrateShadowIslands($reader[0]);
+
+        // 绑定滚动进度回滚或左右翻页引擎
+        if (isPaged) {
+            setupPagedReaderEngine($('#ssb-main-paged-stage'), current, false);
+        } else {
+            const $sv = $('#ssb-main-scroll-view');
+            bindScrollModeProgressAndResume($sv, current, isFirstOpenOfStory, false);
+            $('#ssb-btn-backtop').on('click', () => {
+                stopAutoScroll();
+                $sv[0]?.scrollTo({ top: 0, behavior: 'smooth' });
+                persistStoryProgressDebounced(current, 0);
+            });
+        }
+
+        // 阅读器控制事件
+        $('#ssb-btn-back-shelf').on('click', () => {
+            stopAutoScroll();
+            state.hallReadingOpen = false;
+            $panel.removeClass('hall-reading mobile-reading');
+            renderStoriesPanel();
+        });
+        $('#ssb-btn-mobile-back').on('click', () => {
+            stopAutoScroll();
+            $panel.removeClass('mobile-reading');
+        });
+        $('#ssb-btn-toggle-immersive').on('click', () => {
+            app.immersiveSidebarHidden = !app.immersiveSidebarHidden;
+            saveGlobalSettings();
+            renderStoriesPanel();
+        });
+
+        $('#ssb-btn-switch-readmode').on('click', () => {
+            stopAutoScroll();
+            app.readingMode = app.readingMode === 'paged' ? 'scroll' : 'paged';
+            saveGlobalSettings();
+            applyAppearance();
+            renderStoriesPanel();
+        });
+
+        $('#ssb-btn-autoscroll').on('click', () => {
+            if (state.autoScroll.active) stopAutoScroll();
+            else startAutoScroll('main');
+        });
+        $('#ssb-autoscroll-bar').on('click', '[data-aspeed]', function () {
+            state.autoScroll.speed = Number($(this).data('aspeed')) || 1;
+            $('#ssb-autoscroll-bar [data-aspeed]').removeClass('ssb-btn-primary');
+            $(this).addClass('ssb-btn-primary');
+        });
+        $('#ssb-autoscroll-stop').on('click', stopAutoScroll);
+
+        $('#ssb-btn-open-float').on('click', () => openFloatingReader(current.id));
+
+        $('#ssb-reader-rx-select').on('change', function () {
+            const sv = document.getElementById('ssb-main-scroll-view');
+            if (sv) state.preserveScrollOnRerender = sv.scrollTop;
+            state.readerRegexOverride = $(this).val();
+            renderStoriesPanel();
+        });
+
+        $('#ssb-btn-story-tags').on('click', () => openStoryTaggingModal([current.id]));
+
+        $('#ssb-btn-ingest-prompt').on('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            saveCapturedPromptToLibrary(current, 'prompt');
+        });
+        $('#ssb-btn-ingest-tpl').on('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            saveCapturedPromptToLibrary(current, 'template');
+        });
+        $('#ssb-btn-copy-prompt').on('click', async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const ok = await copyText(current.promptText || '');
+            notify(ok ? 'success' : 'error', ok ? '已复制该篇番外指令' : '复制失败');
+        });
+
+        $('#ssb-btn-fav').on('click', async () => {
+            const sv = document.getElementById('ssb-main-scroll-view');
+            if (sv) state.preserveScrollOnRerender = sv.scrollTop;
+            current.favorite = !current.favorite;
+            await dbPutStory(current);
+            renderStoriesPanel();
+        });
+
+        $('#ssb-btn-export-doc').on('click', () => openExportSheet('single', current));
+        $('#ssb-btn-edit').on('click', () => {
+            stopAutoScroll();
+            state.editingStory = true;
+            renderStoriesPanel();
+        });
+        $('#ssb-btn-copy-story').on('click', async () => {
+            const clean = Boolean(app.exportCleanFolded);
+            const ok = await copyText(getProcessedBody(current, clean));
+            notify(ok ? 'success' : 'error', ok ? '已复制正文到剪贴板' : '复制失败');
+        });
+        $('#ssb-btn-del-story').on('click', () => deleteStoryDirectly(current));
+
+        $('#ssb-prev-story-btn').on('click', () => {
+            if (!prevStory) return;
+            stopAutoScroll();
+            state.selectedStoryId = prevStory.id;
+            renderStoriesPanel();
+        });
+        $('#ssb-next-story-btn').on('click', () => {
+            if (!nextStory) return;
+            stopAutoScroll();
+            state.selectedStoryId = nextStory.id;
+            renderStoriesPanel();
+        });
+    }
+
+    // =========================================================================
+    // 13. PIP 独立悬浮窗阅读器（边聊酒馆边读番外 / 可拖拽 / 可缩放 / 迷你浮球）
+    // =========================================================================
+    function openFloatingReader(storyId) {
+        const targetId = storyId || state.selectedStoryId || state.stories[0]?.id || null;
+        if (!targetId) {
+            notify('warning', '书架暂无可阅读的番外');
+            return;
+        }
+        stopAutoScroll();
+        state.floatReader.storyId = targetId;
+        state.floatReader.open = true;
+        state.floatReader.minimized = false;
+
+        closeModal();
+        $('#ssb-float-mini-pill').removeClass('open');
+        $('#ssb-float-reader').addClass('open');
+        applyAppearance();
+        renderFloatingReader();
+    }
+
+    function minimizeFloatingReader() {
+        stopAutoScroll();
+        state.floatReader.minimized = true;
+        $('#ssb-float-reader').removeClass('open');
+        const cur = state.stories.find((s) => s.id === state.floatReader.storyId);
+        $('#ssb-float-mini-text').text(`📖 ${cur ? cur.title.slice(0, 12) : '悬浮阅读'}`);
+        $('#ssb-float-mini-pill').addClass('open');
+    }
+
+    function closeFloatingReader() {
+        stopAutoScroll();
+        state.floatReader.open = false;
+        state.floatReader.minimized = false;
+        $('#ssb-float-reader').removeClass('open');
+        $('#ssb-float-mini-pill').removeClass('open');
+    }
+
+    function renderFloatingReader() {
+        if (!state.floatReader.open || state.floatReader.minimized) return;
+        const app = getSettings().appearance;
+        const story = state.stories.find((s) => s.id === state.floatReader.storyId) || state.stories[0] || null;
+        const $body = $('#ssb-float-body').empty();
+
+        if (!story) {
+            $('#ssb-float-title').text('番外录 · 悬浮窗');
+            $body.html('<div class="ssb-empty">书架暂无篇目</div>');
+            return;
+        }
+
+        state.floatReader.storyId = story.id;
+        $('#ssb-float-title').text(`📖 ${story.title}`);
+        $('#ssb-float-mode-btn').text(app.readingMode === 'paged' ? '📖 翻页' : '📜 滚动');
+
+        const isPaged = app.readingMode === 'paged';
+        const indentClass = app.paragraphIndent ? '' : 'no-indent';
+        const htmlContent = renderStoryContent(story.content, state.readerRegexOverride !== '__OFF__', story.character);
+        const colophon =
+            app.showModelColophon !== false && story.model
+                ? `<div class="ssb-model-colophon"><span>✦ ${escapeHtml(story.model)}</span><span>${story.content.length}字</span></div>`
+                : '';
+
+        const inner = `
+            <div style="text-align:center;padding-bottom:10px;margin-bottom:12px;border-bottom:1px dashed var(--ssb-border-strong);">
+                <div style="font-weight:700;font-size:15px;">${escapeHtml(story.title)}</div>
+                <div style="font-size:11px;color:var(--ssb-text-muted);">${escapeHtml(story.character || '')} · ${story.content.length}字</div>
+            </div>
+            <div class="ssb-book-content mes_text ${indentClass}">${htmlContent}</div>
+            ${colophon}
+        `;
+
+        $body.toggleClass('is-paged-mode', isPaged);
+        if (isPaged) {
+            $body.html(`
+                <div class="ssb-paged-viewport" style="position:relative;flex:1;min-height:0;">
+                    <div class="ssb-page-tap-zone prev"><span class="ssb-page-tap-hint">‹</span></div>
+                    <div class="ssb-page-tap-zone next"><span class="ssb-page-tap-hint">›</span></div>
+                    <div class="ssb-paged-columns">${inner}</div>
+                </div>
+            `);
+            $('#ssb-float-pager-btns').show();
+            $('#ssb-float-btn-autoscroll').hide();
+            hydrateShadowIslands($body[0]);
+            setupPagedReaderEngine($body, story, true);
+        } else {
+            $body.html(inner);
+            $('#ssb-float-pager-btns').hide();
+            $('#ssb-float-btn-autoscroll').show();
+            hydrateShadowIslands($body[0]);
+            bindScrollModeProgressAndResume($body, story, false, true);
+        }
+    }
+
+    function setupFloatingWindowInteractions($floatWin, $miniPill) {
+        const winEl = $floatWin[0];
+        const headEl = $floatWin.find('.ssb-float-header')[0];
+        const resizerEl = $floatWin.find('.ssb-float-resizer')[0];
+
+        // 1. 顶栏拖拽移动悬浮窗
+        let dragging = false;
+        let sx = 0;
+        let sy = 0;
+        let sl = 0;
+        let st = 0;
+
+        const startDrag = (cx, cy, target) => {
+            if ($(target).closest('button, input, select').length) return;
+            const rect = winEl.getBoundingClientRect();
+            dragging = true;
+            sx = cx;
+            sy = cy;
+            sl = rect.left;
+            st = rect.top;
+        };
+        const moveDrag = (cx, cy) => {
+            if (!dragging) return;
+            const nl = Math.max(0, Math.min(window.innerWidth - 120, sl + (cx - sx)));
+            const nt = Math.max(0, Math.min(window.innerHeight - 60, st + (cy - sy)));
+            winEl.style.left = `${nl}px`;
+            winEl.style.top = `${nt}px`;
+            winEl.style.right = 'auto';
+            winEl.style.bottom = 'auto';
+        };
+        const endDrag = () => {
+            dragging = false;
+        };
+
+        headEl.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            startDrag(e.clientX, e.clientY, e.target);
+            const mm = (ev) => moveDrag(ev.clientX, ev.clientY);
+            const mu = () => {
+                window.removeEventListener('mousemove', mm);
+                window.removeEventListener('mouseup', mu);
+                endDrag();
+            };
+            window.addEventListener('mousemove', mm);
+            window.addEventListener('mouseup', mu);
+        });
+        headEl.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 1) startDrag(e.touches[0].clientX, e.touches[0].clientY, e.target);
+        }, { passive: true });
+        headEl.addEventListener('touchmove', (e) => {
+            if (dragging && e.touches.length === 1) {
+                moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+                e.preventDefault();
+            }
+        }, { passive: false });
+        headEl.addEventListener('touchend', endDrag);
+
+        // 2. 右下角自由缩放尺寸
+        let resizing = false;
+        let rx = 0;
+        let ry = 0;
+        let rw = 0;
+        let rh = 0;
+        const startResize = (cx, cy) => {
+            const rect = winEl.getBoundingClientRect();
+            resizing = true;
+            rx = cx;
+            ry = cy;
+            rw = rect.width;
+            rh = rect.height;
+        };
+        const moveResize = (cx, cy) => {
+            if (!resizing) return;
+            const nw = Math.max(290, Math.min(window.innerWidth - 16, rw + (cx - rx)));
+            const nh = Math.max(260, Math.min(window.innerHeight - 24, rh + (cy - ry)));
+            winEl.style.width = `${nw}px`;
+            winEl.style.height = `${nh}px`;
+        };
+        const endResize = () => {
+            resizing = false;
+        };
+
+        resizerEl.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            startResize(e.clientX, e.clientY);
+            const mm = (ev) => moveResize(ev.clientX, ev.clientY);
+            const mu = () => {
+                window.removeEventListener('mousemove', mm);
+                window.removeEventListener('mouseup', mu);
+                endResize();
+            };
+            window.addEventListener('mousemove', mm);
+            window.addEventListener('mouseup', mu);
+        });
+        resizerEl.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 1) {
+                e.stopPropagation();
+                startResize(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: true });
+        resizerEl.addEventListener('touchmove', (e) => {
+            if (resizing && e.touches.length === 1) {
+                moveResize(e.touches[0].clientX, e.touches[0].clientY);
+                e.preventDefault();
+            }
+        }, { passive: false });
+        resizerEl.addEventListener('touchend', endResize);
+
+        // 3. 迷你浮球可拖拽 + 点击恢复悬浮窗
+        setupDraggableBadge($miniPill, () => {
+            state.floatReader.minimized = false;
+            $miniPill.removeClass('open');
+            $floatWin.addClass('open');
+            renderFloatingReader();
+        });
+    }
+
+    // =========================================================================
+    // 14. 分类与自定义分组管理浮层 & 文章多选打标浮层
+    // =========================================================================
+    function openCategoryManagerModal() {
+        renderCategoryManagerModal();
+        $('#ssb-catmgr-backdrop').addClass('open');
+    }
+
+    function renderCategoryManagerModal() {
+        const cfg = getSettings();
+        const $wrap = $('#ssb-catmgr-body').empty();
+
+        cfg.tagCategories.forEach((cat) => {
+            const chips = (cat.options || [])
+                .map(
+                    (opt) => `
+                    <span class="ssb-slot-chip" data-cat="${escapeHtml(cat.id)}" data-opt="${escapeHtml(opt)}">
+                        <span>${escapeHtml(opt)}</span>
+                        <span class="ssb-slot-chip-del" title="移除此标签">×</span>
+                    </span>`
+                )
+                .join('');
+
+            const $card = $(`
+                <div class="ssb-card">
+                    <div class="ssb-card-head">
+                        <div class="ssb-card-title">
+                            <span>${escapeHtml(cat.icon || '🏷')} ${escapeHtml(cat.name)}</span>
+                            ${cat.builtin ? '<span class="ssb-badge-soft">内置分组</span>' : '<span class="ssb-badge-inline">自定义分组</span>'}
+                        </div>
+                        <div class="ssb-card-actions">
+                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" data-cact="add-opt">+ 新增类型</button>
+                            ${!cat.builtin ? `<button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-cact="del-cat">删除分组</button>` : ''}
+                        </div>
+                    </div>
+                    <div class="ssb-filter-chips">${chips || '<span style="font-size:12px;opacity:0.65;">暂无类型选项</span>'}</div>
+                </div>
+            `);
+
+            $card.on('click', '[data-cact="add-opt"]', () => {
+                const raw = prompt(`在「${cat.name}」中添加自定义类型（可用逗号分隔一次添加多个）：`);
+                if (!raw || !raw.trim()) return;
+                raw.split(/[,，]+/)
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+                    .forEach((item) => {
+                        if (!cat.options.includes(item)) cat.options.push(item);
+                    });
+                saveGlobalSettings();
+                renderCategoryManagerModal();
+                renderStoriesPanel();
+            });
+
+            $card.on('click', '[data-cact="del-cat"]', () => {
+                if (!confirm(`确定删除自定义分组「${cat.name}」吗？`)) return;
+                cfg.tagCategories = cfg.tagCategories.filter((c) => c.id !== cat.id);
+                saveGlobalSettings();
+                renderCategoryManagerModal();
+                renderStoriesPanel();
+            });
+
+            $card.on('click', '.ssb-slot-chip-del', function () {
+                const opt = $(this).closest('.ssb-slot-chip').attr('data-opt');
+                cat.options = cat.options.filter((o) => o !== opt);
+                saveGlobalSettings();
+                renderCategoryManagerModal();
+                renderStoriesPanel();
+            });
+
+            $wrap.append($card);
+        });
+    }
+
+    function openStoryTaggingModal(storyIds) {
+        if (!Array.isArray(storyIds) || !storyIds.length) return;
+        state.taggingTargetIds = storyIds;
+        renderStoryTaggingModal();
+        $('#ssb-tagging-backdrop').addClass('open');
+    }
+
+    function renderStoryTaggingModal() {
+        const cfg = getSettings();
+        const targets = state.stories.filter((s) => state.taggingTargetIds.includes(s.id));
+        if (!targets.length) return;
+
+        $('#ssb-tagging-title').text(
+            targets.length === 1 ? `分类标签 · 《${targets[0].title.slice(0, 18)}》` : `批量设置分类标签（共 ${targets.length} 卷）`
+        );
+
+        const commonTags = new Set(targets[0].tags || []);
+        const $body = $('#ssb-tagging-body').empty();
+
+        // 角色多关联支持 + 各维度分类标签多选
+        for (const cat of cfg.tagCategories) {
+            const chipsHtml = (cat.options || [])
+                .map((opt) => {
+                    const key = `${cat.id}::${opt}`;
+                    const on = commonTags.has(key) ? 'selected' : '';
+                    return `<span class="ssb-filter-chip ${on}" data-tkey="${escapeHtml(key)}">${escapeHtml(opt)}</span>`;
+                })
+                .join('');
+
+            const $sec = $(`
+                <div class="ssb-filter-group">
+                    <div class="ssb-filter-group-head">
+                        <span>${escapeHtml(cat.icon || '🏷')} ${escapeHtml(cat.name)}（点击多选）</span>
+                        <button type="button" class="ssb-btn ssb-btn-sm" data-tadd="${escapeHtml(cat.id)}">+ 自定义类型</button>
+                    </div>
+                    <div class="ssb-filter-chips">${chipsHtml}</div>
+                </div>
+            `);
+            $body.append($sec);
+        }
+
+        $body.off('click', '.ssb-filter-chip').on('click', '.ssb-filter-chip', async function () {
+            const key = $(this).attr('data-tkey');
+            if (!key) return;
+            const willAdd = !$(this).hasClass('selected');
+            for (const st of targets) {
+                if (!Array.isArray(st.tags)) st.tags = [];
+                if (willAdd && !st.tags.includes(key)) st.tags.push(key);
+                if (!willAdd) st.tags = st.tags.filter((k) => k !== key);
+                await dbPutStory(st);
+            }
+            renderStoryTaggingModal();
+            renderStoriesPanel();
+        });
+
+        $body.off('click', '[data-tadd]').on('click', '[data-tadd]', function () {
+            const catId = $(this).attr('data-tadd');
+            const cat = cfg.tagCategories.find((c) => c.id === catId);
+            if (!cat) return;
+            const val = prompt(`在「${cat.name}」下新增并勾选自定义类型：`);
+            if (val && val.trim()) {
+                const clean = val.trim();
+                if (!cat.options.includes(clean)) cat.options.push(clean);
+                const key = `${cat.id}::${clean}`;
+                targets.forEach((st) => {
+                    if (!Array.isArray(st.tags)) st.tags = [];
+                    if (!st.tags.includes(key)) st.tags.push(key);
+                    dbPutStory(st);
+                });
+                saveGlobalSettings();
+                renderStoryTaggingModal();
+                renderStoriesPanel();
+            }
+        });
+    }
+
+    // =========================================================================
+    // 15. 导出浮层、三段式指令组合台、指令导出/导入、正则分组与一键清空
+    // =========================================================================
+    function openExportSheet(scope, story = null, batchStories = null) {
+        if (scope === 'collection' && !getFilteredStories().length) {
+            notify('warning', '当前筛选条件下没有可导出的番外');
+            return;
+        }
+        if (scope === 'single' && !story) {
+            notify('warning', '请先选择一篇番外');
+            return;
+        }
+        state.exportCtx = { scope, story, stories: batchStories };
+        const app = getSettings().appearance;
+        const count =
+            scope === 'single' ? 1 : scope === 'batch' ? batchStories.length : getFilteredStories().length;
+
+        $('#ssb-export-sheet-title').text(
+            scope === 'single' ? `导出文档 · ${story.title}` : `导出合集文档（共 ${count} 卷）`
+        );
+        $('.ssb-format-opt').removeClass('active');
+        $(`.ssb-format-opt[data-fmt="${app.exportFormat || 'doc'}"]`).addClass('active');
+        $('#ssb-exp-opt-prompt').prop('checked', Boolean(app.exportIncludePrompt));
+        $('#ssb-exp-opt-clean').prop('checked', Boolean(app.exportCleanFolded));
+        $('#ssb-exp-opt-keep-render').prop('checked', Boolean(app.exportKeepRegexRender));
+
+        $('#ssb-exp-btn-share').toggle(typeof navigator.share === 'function');
+        $('#ssb-export-backdrop').addClass('open');
+    }
+
+    function closeExportSheet() {
+        $('#ssb-export-backdrop').removeClass('open');
+    }
+
+    function openTemplateModal(tpl = null) {
+        if (tpl) {
+            state.editingTemplateId = tpl.id;
+            $('#ssb-tpl-modal-title').text('编辑番外通用模板');
+            $('#ssb-tpl-title-input').val(tpl.title);
+            $('#ssb-tpl-content-input').val(tpl.content);
+        } else {
+            state.editingTemplateId = null;
+            $('#ssb-tpl-modal-title').text('新建番外通用模板');
+            $('#ssb-tpl-title-input').val('');
+            $('#ssb-tpl-content-input').val('');
+        }
+        $('#ssb-tpl-backdrop').addClass('open');
+    }
+
+    function renderTemplateDeck() {
+        const cfg = getSettings();
+        const opts = cfg.templateOptions;
+
+        $('.ssb-tpl-mode-btn').removeClass('active');
+        $(`.ssb-tpl-mode-btn[data-mode="${opts.mode}"]`).addClass('active');
+        $('#ssb-tpl-opt-autocap').prop('checked', Boolean(opts.autoCapture));
+        $('#ssb-tpl-opt-vars').prop('checked', Boolean(opts.replaceVars));
+
+        const $container = $('#ssb-template-grid-wrap').empty();
+        if (!cfg.templates.length) {
+            const $empty = $(`
+                <div class="ssb-export-tip" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+                    <span>还没有通用模板。放置常用番外框架后，点一下即可自动输入到酒馆聊天框。</span>
+                    <div style="display:flex;gap:6px;">
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-tpl-load-samples">载入示例模板</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-tpl-empty-add">+ 新建模板</button>
+                    </div>
+                </div>
+            `);
+            $empty.on('click', '#ssb-tpl-load-samples', () => {
+                cfg.templates = SAMPLE_TEMPLATES.map((t) => ({
+                    ...t,
+                    id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                }));
+                saveGlobalSettings();
+                renderPromptsPanel();
+                notify('success', '已载入 3 条示例通用模板');
+            });
+            $empty.on('click', '#ssb-tpl-empty-add', () => openTemplateModal(null));
+            $container.append($empty);
+            return;
+        }
+
+        const $grid = $('<div class="ssb-template-grid"></div>');
+        cfg.templates.forEach((tpl) => {
+            const $card = $(`
+                <div class="ssb-tpl-chip-card" title="点击立即自动输入到酒馆聊天框">
+                    <div class="ssb-tpl-head">
+                        <span class="ssb-tpl-name">${escapeHtml(tpl.title)}</span>
+                        <span class="ssb-tpl-ops">
+                            <button type="button" class="ssb-tpl-op-btn" data-op="tocomp" title="送入下方三段式指令拼装台">拼</button>
+                            <button type="button" class="ssb-tpl-op-btn" data-op="edit" title="编辑模板">编</button>
+                            <button type="button" class="ssb-tpl-op-btn" data-op="del" title="删除模板">删</button>
+                        </span>
+                    </div>
+                    <div class="ssb-tpl-preview">${escapeHtml(tpl.content)}</div>
+                </div>
+            `);
+
+            $card.on('click', (e) => {
+                if ($(e.target).closest('.ssb-tpl-ops').length) return;
+                applyTemplateToChatInput(tpl);
+            });
+            $card.on('click', '[data-op="tocomp"]', (e) => {
+                e.stopPropagation();
+                cfg.composer.draftCore = tpl.content;
+                saveGlobalSettings();
+                renderComposerSection();
+                notify('info', `已将「${tpl.title}」载入三段式拼装台中段`);
+            });
+            $card.on('click', '[data-op="edit"]', (e) => {
+                e.stopPropagation();
+                openTemplateModal(tpl);
+            });
+            $card.on('click', '[data-op="del"]', (e) => {
+                e.stopPropagation();
+                if (!confirm(`确定删除通用模板「${tpl.title}」吗？`)) return;
+                cfg.templates = cfg.templates.filter((item) => item.id !== tpl.id);
+                if (cfg.activePromptId === tpl.id) cfg.activePromptId = null;
+                saveGlobalSettings();
+                renderPromptsPanel();
+            });
+            $grid.append($card);
+        });
+        $container.append($grid);
+    }
+
+    /** 渲染三段式指令组合器：前段约束 + 核心番外内容 + 后段约束 */
+    function renderComposerSection() {
+        const cfg = getSettings();
+        const comp = cfg.composer;
+
+        $('#ssb-comp-chk-prefix').prop('checked', Boolean(comp.enablePrefix));
+        $('#ssb-comp-chk-suffix').prop('checked', Boolean(comp.enableSuffix));
+        $('#ssb-comp-prefix-text').val(comp.draftPrefix || '');
+        $('#ssb-comp-core-text').val(comp.draftCore || '');
+        $('#ssb-comp-suffix-text').val(comp.draftSuffix || '');
+
+        // 前段积木芯片
+        const $pChips = $('#ssb-comp-prefix-chips').empty();
+        comp.prefixBlocks.forEach((b) => {
+            const $c = $(`
+                <span class="ssb-slot-chip ${comp.draftPrefix.trim() === b.content.trim() ? 'active' : ''}">
+                    <span>${escapeHtml(b.title)}</span>
+                    <span class="ssb-slot-chip-del" title="删除此积木">×</span>
+                </span>
+            `);
+            $c.on('click', (e) => {
+                if ($(e.target).hasClass('ssb-slot-chip-del')) {
+                    comp.prefixBlocks = comp.prefixBlocks.filter((x) => x.id !== b.id);
+                    saveGlobalSettings();
+                    renderComposerSection();
+                    return;
+                }
+                comp.draftPrefix = b.content;
+                comp.enablePrefix = true;
+                saveGlobalSettings();
+                renderComposerSection();
+            });
+            $pChips.append($c);
+        });
+
+        // 中段快速从模板/专项指令引入下拉框
+        const $corePick = $('#ssb-comp-core-picker').empty();
+        $corePick.append('<option value="">从已有模板/指令载入正文…</option>');
+        cfg.templates.forEach((t) => $corePick.append(`<option value="tpl::${escapeHtml(t.id)}">[模板] ${escapeHtml(t.title)}</option>`));
+        cfg.prompts.forEach((p) => $corePick.append(`<option value="pr::${escapeHtml(p.id)}">[专项] ${escapeHtml(p.title)}</option>`));
+
+        // 后段积木芯片
+        const $sChips = $('#ssb-comp-suffix-chips').empty();
+        comp.suffixBlocks.forEach((b) => {
+            const $c = $(`
+                <span class="ssb-slot-chip ${comp.draftSuffix.trim() === b.content.trim() ? 'active' : ''}">
+                    <span>${escapeHtml(b.title)}</span>
+                    <span class="ssb-slot-chip-del" title="删除此积木">×</span>
+                </span>
+            `);
+            $c.on('click', (e) => {
+                if ($(e.target).hasClass('ssb-slot-chip-del')) {
+                    comp.suffixBlocks = comp.suffixBlocks.filter((x) => x.id !== b.id);
+                    saveGlobalSettings();
+                    renderComposerSection();
+                    return;
+                }
+                comp.draftSuffix = b.content;
+                comp.enableSuffix = true;
+                saveGlobalSettings();
+                renderComposerSection();
+            });
+            $sChips.append($c);
+        });
+    }
+
+    function renderPromptsPanel() {
+        renderTemplateDeck();
+        renderComposerSection();
+
+        const cfg = getSettings();
+        const $cards = $('#ssb-prompt-cards').empty();
+
+        if (state.editingPromptId) {
+            $('#ssb-prompt-save-btn').text('保存指令修改');
+            $('#ssb-prompt-cancel-btn').show();
+        } else {
+            $('#ssb-prompt-save-btn').text('添加到指令库');
+            $('#ssb-prompt-cancel-btn').hide();
+        }
+
+        if (!cfg.prompts.length) {
+            $cards.html(`<div class="ssb-empty">专项指令库为空<br/>可在阅读番外时点击「📥 入库指令」一键沉淀历史好指令，或在左侧粘贴新建。</div>`);
+            return;
+        }
+
+        cfg.prompts.forEach((p) => {
+            const isActive = cfg.activePromptId === p.id;
+            const $card = $(`
+                <div class="ssb-card ${isActive ? 'active-card' : ''}">
+                    <div class="ssb-card-head">
+                        <div class="ssb-card-title">
+                            <span>${escapeHtml(p.title)}</span>
+                            ${isActive ? '<span class="ssb-badge-inline">当前关联</span>' : ''}
+                        </div>
+                        <div class="ssb-card-actions">
+                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" data-act="fill">填入聊天框</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" data-act="tocomp">送入拼装台</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="copy">复制</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="exp-one" title="单独导出此条指令">导出</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="totpl">转模板</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="edit">编辑</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-act="delete">删除</button>
+                        </div>
+                    </div>
+                    <div class="ssb-card-code">${escapeHtml(p.content)}</div>
+                </div>
+            `);
+
+            $card.on('click', '[data-act="fill"]', () => applyTemplateToChatInput(p));
+            $card.on('click', '[data-act="tocomp"]', () => {
+                cfg.composer.draftCore = p.content;
+                saveGlobalSettings();
+                renderComposerSection();
+                notify('info', `已将「${p.title}」载入三段式拼装台中段`);
+            });
+            $card.on('click', '[data-act="copy"]', async () => {
+                const ok = await copyText(p.content);
+                cfg.activePromptId = p.id;
+                saveGlobalSettings();
+                renderPromptsPanel();
+                notify(ok ? 'success' : 'error', ok ? '已复制指令' : '复制失败');
+            });
+            $card.on('click', '[data-act="exp-one"]', () => {
+                const json = JSON.stringify({ type: 'SideStoryBox_Prompts', prompts: [p] }, null, 2);
+                triggerSmartDownloadOrShare(`指令_${sanitizeFilename(p.title)}.json`, json, 'application/json;charset=utf-8', p.title);
+            });
+            $card.on('click', '[data-act="totpl"]', () => {
+                cfg.templates.unshift({
+                    id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                    title: p.title,
+                    content: p.content,
+                });
+                saveGlobalSettings();
+                renderPromptsPanel();
+                notify('success', '已添加到上方「番外通用模板」');
+            });
+            $card.on('click', '[data-act="edit"]', () => {
+                state.editingPromptId = p.id;
+                $('#ssb-prompt-title-input').val(p.title);
+                $('#ssb-prompt-content-input').val(p.content);
+                renderPromptsPanel();
+            });
+            $card.on('click', '[data-act="delete"]', () => {
+                if (!confirm(`确定删除指令「${p.title}」吗？`)) return;
+                cfg.prompts = cfg.prompts.filter((item) => item.id !== p.id);
+                if (cfg.activePromptId === p.id) cfg.activePromptId = null;
+                if (state.editingPromptId === p.id) {
+                    state.editingPromptId = null;
+                    $('#ssb-prompt-title-input').val('');
+                    $('#ssb-prompt-content-input').val('');
+                }
+                saveGlobalSettings();
+                renderPromptsPanel();
+            });
+
+            $cards.append($card);
+        });
+    }
+
+    function syncRegexModeFields() {
+        const mode = $('#ssb-rx-mode').val();
+        $('#ssb-rx-replace-group').toggle(mode === 'render');
+    }
+
+    function renderRegexPanel() {
+        syncRegexModeFields();
+        const cfg = getSettings();
+        $('#ssb-opt-st-native-render').prop('checked', cfg.appearance.useSTNativeRender !== false);
+
+        // 填充左侧表单所属分组选择器
+        const $grpSelect = $('#ssb-rx-group-select').empty();
+        cfg.regexGroups.forEach((g) => {
+            $grpSelect.append(`<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`);
+        });
+        if (!state.editingRegexId && state.viewingRegexGroupId !== '__ALL__') {
+            $grpSelect.val(state.viewingRegexGroupId);
+        }
+
+        // 渲染右侧顶部「正则分组管理与一键切换面板」
+        const $groupTabs = $('#ssb-rx-group-tabs').empty();
+        const $allPill = $(`
+            <div class="ssb-rx-group-pill ${state.viewingRegexGroupId === '__ALL__' ? 'viewing' : ''} group-on">
+                <span>全部规则 (${cfg.regexRules.length})</span>
+            </div>
+        `);
+        $allPill.on('click', () => {
+            state.viewingRegexGroupId = '__ALL__';
+            renderRegexPanel();
+        });
+        $groupTabs.append($allPill);
+
+        cfg.regexGroups.forEach((grp) => {
+            const count = cfg.regexRules.filter((r) => r.groupId === grp.id).length;
+            const $pill = $(`
+                <div class="ssb-rx-group-pill ${state.viewingRegexGroupId === grp.id ? 'viewing' : ''} ${grp.enabled !== false ? 'group-on' : ''}" title="点击切换查看此分组；点击绿点启停整组">
+                    <span class="ssb-rx-group-dot" data-gact="toggle-grp" title="点击一键启停该组正则"></span>
+                    <span>${escapeHtml(grp.name)} (${count})</span>
+                </div>
+            `);
+            $pill.on('click', (e) => {
+                if ($(e.target).attr('data-gact') === 'toggle-grp') {
+                    grp.enabled = grp.enabled === false;
+                    saveGlobalSettings();
+                    renderRegexPanel();
+                    notify('info', `分组「${grp.name}」已${grp.enabled ? '开启' : '关闭'}`);
+                    return;
+                }
+                state.viewingRegexGroupId = grp.id;
+                renderRegexPanel();
+            });
+            $groupTabs.append($pill);
+        });
+
+        const viewingGrp = cfg.regexGroups.find((g) => g.id === state.viewingRegexGroupId) || null;
+        $('#ssb-rx-grp-solo-btn').toggle(Boolean(viewingGrp));
+        $('#ssb-rx-grp-del-btn').toggle(Boolean(viewingGrp && cfg.regexGroups.length > 1));
+
+        const $cards = $('#ssb-regex-cards').empty();
+
+        if (state.editingRegexId) {
+            $('#ssb-rx-save-btn').text('保存规则修改');
+            $('#ssb-rx-cancel-btn').show();
+        } else {
+            $('#ssb-rx-save-btn').text('添加正则规则');
+            $('#ssb-rx-cancel-btn').hide();
+        }
+
+        const visibleRules =
+            state.viewingRegexGroupId === '__ALL__'
+                ? cfg.regexRules
+                : cfg.regexRules.filter((r) => r.groupId === state.viewingRegexGroupId);
+
+        if (!visibleRules.length) {
+            $cards.html(`<div class="ssb-empty">当前分组暂无独立正则规则<br/>可在左侧添加规则、导入酒馆正则 JSON，或点击上方「↺ 恢复默认规则」。</div>`);
+            return;
+        }
+
+        const groupMap = new Map(cfg.regexGroups.map((g) => [g.id, g]));
+
+        visibleRules.forEach((rule) => {
+            const globalIdx = cfg.regexRules.indexOf(rule);
+            const grp = groupMap.get(rule.groupId);
+            const isEffectivelyOn = rule.enabled && grp?.enabled !== false;
+
+            const modeBadge =
+                rule.mode === 'render'
+                    ? '<span class="ssb-badge-render">HTML 隔离渲染</span>'
+                    : rule.mode === 'hide'
+                    ? '<span class="ssb-badge-soft">隐藏</span>'
+                    : '<span class="ssb-badge-soft">折叠</span>';
+
+            const replacePreview =
+                rule.mode === 'render' && rule.replaceString
+                    ? `<div class="ssb-form-label" style="margin-top:2px;">替换模板：</div><div class="ssb-card-code">${escapeHtml(rule.replaceString)}</div>`
+                    : '';
+
+            const $card = $(`
+                <div class="ssb-card ${isEffectivelyOn ? '' : 'disabled-card'}">
+                    <div class="ssb-card-head">
+                        <div class="ssb-card-title">
+                            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                <input type="checkbox" data-act="toggle" ${rule.enabled ? 'checked' : ''} />
+                                <span>${escapeHtml(rule.name)}</span>
+                            </label>
+                            <span class="ssb-badge-soft">📁 ${escapeHtml(grp?.name || '默认组')}${grp?.enabled === false ? '(组已关)' : ''}</span>
+                            ${modeBadge}
+                            <span class="ssb-badge-soft">/${escapeHtml(rule.flags || 'gi')}</span>
+                        </div>
+                        <div class="ssb-card-actions">
+                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="up" ${globalIdx <= 0 ? 'disabled' : ''}>↑</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="down" ${globalIdx >= cfg.regexRules.length - 1 ? 'disabled' : ''}>↓</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="edit">编辑</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-act="delete">删除</button>
+                        </div>
+                    </div>
+                    <div class="ssb-card-code">${escapeHtml(rule.pattern)}</div>
+                    ${replacePreview}
+                </div>
+            `);
+
+            $card.on('change', '[data-act="toggle"]', function () {
+                rule.enabled = $(this).is(':checked');
+                saveGlobalSettings();
+                renderRegexPanel();
+            });
+            $card.on('click', '[data-act="up"]', () => {
+                if (globalIdx <= 0) return;
+                [cfg.regexRules[globalIdx - 1], cfg.regexRules[globalIdx]] = [cfg.regexRules[globalIdx], cfg.regexRules[globalIdx - 1]];
+                saveGlobalSettings();
+                renderRegexPanel();
+            });
+            $card.on('click', '[data-act="down"]', () => {
+                if (globalIdx >= cfg.regexRules.length - 1) return;
+                [cfg.regexRules[globalIdx + 1], cfg.regexRules[globalIdx]] = [cfg.regexRules[globalIdx], cfg.regexRules[globalIdx + 1]];
+                saveGlobalSettings();
+                renderRegexPanel();
+            });
+            $card.on('click', '[data-act="edit"]', () => {
+                state.editingRegexId = rule.id;
+                $('#ssb-rx-name').val(rule.name);
+                $('#ssb-rx-group-select').val(rule.groupId);
+                $('#ssb-rx-pattern').val(rule.pattern);
+                $('#ssb-rx-flags').val(rule.flags || 'gi');
+                $('#ssb-rx-mode').val(rule.mode || 'fold');
+                $('#ssb-rx-replace').val(rule.replaceString || '');
+                renderRegexPanel();
+            });
+            $card.on('click', '[data-act="delete"]', () => {
+                if (!confirm(`确定删除正则规则「${rule.name}」吗？`)) return;
+                cfg.regexRules = cfg.regexRules.filter((r) => r.id !== rule.id);
+                if (state.editingRegexId === rule.id) {
+                    state.editingRegexId = null;
+                    resetRegexForm();
+                }
+                saveGlobalSettings();
+                renderRegexPanel();
+            });
+
+            $cards.append($card);
+        });
+    }
+
+    function resetRegexForm() {
+        $('#ssb-rx-name').val('');
+        $('#ssb-rx-pattern').val('');
+        $('#ssb-rx-flags').val('gi');
+        $('#ssb-rx-mode').val('fold');
+        $('#ssb-rx-replace').val('');
+        syncRegexModeFields();
+    }
+
+    function renderAll() {
+        $('#ssb-shelf-count').text(`藏书 · ${state.stories.length} 卷`);
+        syncCaptureUI();
+        applyAppearance();
+
+        $('.ssb-tab').removeClass('active');
+        $(`.ssb-tab[data-tab="${state.activeTab}"]`).addClass('active');
+        $('.ssb-panel').removeClass('active');
+        $(`#ssb-panel-${state.activeTab}`).addClass('active');
+        $('#ssb-shelf-view-pills').toggle(state.activeTab === 'stories');
+
+        if (state.activeTab === 'stories') {
+            renderStoriesPanel();
+        } else if (state.activeTab === 'prompts') {
+            renderPromptsPanel();
+        } else {
+            renderRegexPanel();
+        }
+    }
+
+    async function openModal(tab) {
+        if (tab) state.activeTab = tab;
+        if (!state.dbReady) await loadGlobalShelf();
+        $('body').addClass('ssb-lock-scroll');
+        $('#ssb-modal-overlay').addClass('open');
+        syncVisualViewportHeight();
+        renderAll();
+    }
+
+    function closeModal() {
+        stopAutoScroll();
+        state.filterDropdownOpen = false;
+        $('.ssb-subsheet-backdrop').removeClass('open');
+        $('#ssb-modal-overlay').removeClass('open');
+        $('body').removeClass('ssb-lock-scroll');
+    }
+
+    // =========================================================================
+    // 16. 可拖拽悬浮徽章与完整 DOM 挂载
+    // =========================================================================
+    function setupDraggableBadge($badge, onClickCallback) {
+        const el = $badge[0];
+        if (!el) return;
+        let startX = 0;
+        let startY = 0;
+        let origLeft = 0;
+        let origTop = 0;
+        let moved = false;
+        let dragging = false;
+
+        const onStart = (clientX, clientY) => {
+            const rect = el.getBoundingClientRect();
+            startX = clientX;
+            startY = clientY;
+            origLeft = rect.left;
+            origTop = rect.top;
+            moved = false;
+            dragging = true;
+        };
+
+        const onMove = (clientX, clientY) => {
+            if (!dragging) return;
+            const dx = clientX - startX;
+            const dy = clientY - startY;
+            if (!moved && Math.hypot(dx, dy) < 6) return;
+            moved = true;
+            $badge.addClass('dragging');
+            const w = el.offsetWidth;
+            const h = el.offsetHeight;
+            const nextLeft = Math.max(6, Math.min(window.innerWidth - w - 6, origLeft + dx));
+            const nextTop = Math.max(6, Math.min(window.innerHeight - h - 6, origTop + dy));
+            el.style.left = `${nextLeft}px`;
+            el.style.top = `${nextTop}px`;
+            el.style.right = 'auto';
+            el.style.bottom = 'auto';
+        };
+
+        const onEnd = () => {
+            if (!dragging) return;
+            dragging = false;
+            $badge.removeClass('dragging');
+            if (!moved && typeof onClickCallback === 'function') {
+                onClickCallback();
+            }
+        };
+
+        el.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 1) onStart(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
+        el.addEventListener('touchmove', (e) => {
+            if (!dragging || e.touches.length !== 1) return;
+            onMove(e.touches[0].clientX, e.touches[0].clientY);
+            if (moved) e.preventDefault();
+        }, { passive: false });
+        el.addEventListener('touchend', onEnd);
+        el.addEventListener('touchcancel', onEnd);
+
+        el.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            onStart(e.clientX, e.clientY);
+            const moveHandler = (ev) => onMove(ev.clientX, ev.clientY);
+            const upHandler = () => {
+                window.removeEventListener('mousemove', moveHandler);
+                window.removeEventListener('mouseup', upHandler);
+                onEnd();
+            };
+            window.addEventListener('mousemove', moveHandler);
+            window.addEventListener('mouseup', upHandler);
+        });
+    }
+
+    function mountEntranceButtons() {
+        if (!$('#ssb-ext-drawer').length && $('#extensions_settings').length) {
+            const $extDrawer = $(`
+                <div class="inline-drawer" id="ssb-ext-drawer">
+                    <div class="inline-drawer-toggle inline-drawer-header">
+                        <b>番外录 (SideStory Box v3.0)</b>
+                        <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                    </div>
+                    <div class="inline-drawer-content">
+                        <div class="ssb-ext-box">
+                            <label class="checkbox_label" for="ssb-ext-capture-toggle">
+                                <input type="checkbox" id="ssb-ext-capture-toggle" />
+                                <span>开启自动抓取（仅开启时自动收录 AI 回复与执笔模型到藏书阁）</span>
+                            </label>
+                            <div class="ssb-ext-row">
+                                <button class="menu_button" id="ssb-ext-open-stories">全局藏书阁</button>
+                                <button class="menu_button" id="ssb-ext-open-float">悬浮窗阅读</button>
+                                <button class="menu_button" id="ssb-ext-open-prompts">指令拼装与模板</button>
+                                <button class="menu_button" id="ssb-ext-open-regex">正则分组渲染</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `);
+            $('#extensions_settings').append($extDrawer);
+            $('#ssb-ext-capture-toggle').on('change', function () {
+                setCaptureEnabled($(this).is(':checked'));
+            });
+            $('#ssb-ext-open-stories').on('click', () => openModal('stories'));
+            $('#ssb-ext-open-float').on('click', () => openFloatingReader(null));
+            $('#ssb-ext-open-prompts').on('click', () => openModal('prompts'));
+            $('#ssb-ext-open-regex').on('click', () => openModal('regex'));
+        }
+
+        if (!$('#ssb-wand-menu-item').length && $('#extensionsMenu').length) {
+            const $menuItem = $(`
+                <div id="ssb-wand-menu-item" class="list-group-item flex-container flexGap5 interactable">
+                    <i class="fa-solid fa-book-open"></i>
+                    <span>番外录</span>
+                </div>
+            `).on('click', () => openModal('stories'));
+            $('#extensionsMenu').append($menuItem);
+        }
+    }
+
+    function mountUI() {
+        // 1. 抓取状态悬浮徽章
+        const $badge = $(`
+            <div id="ssb-capture-badge" title="点击打开番外录（可拖动调整位置）">
+                <span class="ssb-dot"></span>
+                <span>番外抓取中</span>
+            </div>
+        `);
+        $('body').append($badge);
+        setupDraggableBadge($badge, () => openModal('stories'));
+
+        // 2. PIP 独立悬浮阅读小窗 & 迷你书签浮球
+        const $floatWin = $(`
+            <div id="ssb-float-reader" class="ssb-theme-scope" data-theme="follow-st" data-mode="dark">
+                <div class="ssb-float-header" title="按住拖动悬浮窗位置">
+                    <span class="ssb-float-title" id="ssb-float-title">📖 番外录 · 悬浮阅读</span>
+                    <div style="display:flex;gap:4px;align-items:center;">
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-expand-modal" title="切回完整藏书阁大窗">⛶ 大窗</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-min-btn" title="收起为迷你书签浮球">—</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-float-close-btn" title="关闭悬浮窗">×</button>
+                    </div>
+                </div>
+                <div class="ssb-float-toolbar">
+                    <div style="display:flex;gap:4px;align-items:center;">
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-mode-btn">📜 滚动</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-btn-autoscroll">▶ 自动阅读</button>
+                        <span id="ssb-float-pager-btns" style="display:none;gap:3px;">
+                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-page-prev">◀</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-page-next">▶</button>
+                        </span>
+                    </div>
+                    <div style="display:flex;gap:5px;align-items:center;">
+                        <span style="font-size:10.5px;color:var(--ssb-text-muted);">透明度</span>
+                        <input type="range" id="ssb-float-opacity" min="0.65" max="1" step="0.03" value="0.96" style="width:58px;accent-color:var(--ssb-accent);" />
+                    </div>
+                </div>
+                <div class="ssb-float-body" id="ssb-float-body"></div>
+                <div class="ssb-float-footer">
+                    <div style="display:flex;gap:4px;">
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-prev-story">⏮ 上篇</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-next-story">下篇 ⏭</button>
+                    </div>
+                    <span id="ssb-float-progress-label">进度 0%</span>
+                </div>
+                <div class="ssb-float-resizer" title="拖拽缩放窗口大小"></div>
+            </div>
+        `);
+        const $miniPill = $(`
+            <div id="ssb-float-mini-pill" class="ssb-theme-scope" title="点击恢复悬浮阅读窗（可拖动）">
+                <span id="ssb-float-mini-text">📖 悬浮阅读</span>
+            </div>
+        `);
+        $('body').append($floatWin, $miniPill);
+        setupFloatingWindowInteractions($floatWin, $miniPill);
+
+        // 3. 12 款日夜主题网格
+        const lightThemesHtml = THEMES.filter((t) => t.mode === 'light')
+            .map(
+                (t) => `
+                <div class="ssb-theme-swatch" data-theme-id="${t.id}" style="background:${t.bg};color:${t.fg};">
+                    <span class="ssb-swatch-dot" style="background:${t.bg};box-shadow:inset 0 0 0 4px ${t.accent};"></span>
+                    <div class="ssb-swatch-info">
+                        <span>${t.name}</span>
+                        <span class="ssb-swatch-tag">${t.sub}</span>
+                    </div>
+                </div>`
+            )
+            .join('');
+
+        const darkThemesHtml = THEMES.filter((t) => t.mode === 'dark')
+            .map(
+                (t) => `
+                <div class="ssb-theme-swatch" data-theme-id="${t.id}" style="background:${t.bg};color:${t.fg};">
+                    <span class="ssb-swatch-dot" style="background:${t.bg};box-shadow:inset 0 0 0 4px ${t.accent};"></span>
+                    <div class="ssb-swatch-info">
+                        <span>${t.name}</span>
+                        <span class="ssb-swatch-tag">${t.sub}</span>
+                    </div>
+                </div>`
+            )
+            .join('');
+
+        const exportFormatsHtml = EXPORT_FORMATS.map(
+            (f) => `
+            <div class="ssb-format-opt" data-fmt="${f.id}">
+                <div class="ssb-format-name">${f.name}</div>
+                <div class="ssb-format-desc">${f.desc}</div>
+            </div>`
+        ).join('');
+
+        // 4. 主模态窗口
+        const $overlay = $(`
+            <div id="ssb-modal-overlay">
+                <div id="ssb-modal" class="ssb-theme-scope" data-theme="follow-st" data-mode="dark">
+                    <div class="ssb-header">
+                        <div class="ssb-title-wrap">
+                            <span class="ssb-brand-seal">藏</span>
+                            <span class="ssb-brand">番外录</span>
+                            <span class="ssb-shelf-count" id="ssb-shelf-count">藏书 · 0 卷</span>
+                        </div>
+                        <div class="ssb-header-actions">
+                            <button type="button" class="ssb-btn" id="ssb-header-float-btn" title="切换为悬浮小窗阅读">🗗 悬浮阅读</button>
+                            <button type="button" class="ssb-btn" id="ssb-daynight-btn" title="快速切换日间/夜间模式">☀ 日间</button>
+                            <button type="button" class="ssb-btn" id="ssb-appearance-btn" title="12款主题配色、翻页模式、字号、行距与段落间距">Aa 主题排版</button>
+                            <div class="ssb-switch-wrap" id="ssb-modal-capture-switch" title="开启后，AI 每次回复完毕自动收录并抓取执笔模型">
+                                <span class="ssb-switch-indicator"></span>
+                                <span class="ssb-switch-text"><span class="ssb-switch-text-full">自动</span>抓取：关</span>
+                            </div>
+                            <button type="button" class="ssb-close-btn" id="ssb-close-modal" title="关闭">×</button>
+                        </div>
+                    </div>
+
+                    <!-- 浮层 1：12款主题与阅读排版抽屉 -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-appearance-backdrop">
+                        <div class="ssb-subsheet-card ssb-appearance-card">
+                            <div class="ssb-subsheet-head">
+                                <span class="ssb-subsheet-title">主题美学与阅读器排版</span>
+                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-pop-close-btn">完成</button>
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-follow-st-card" id="ssb-follow-st-card">
+                                    <div class="ssb-follow-st-left">
+                                        <span class="ssb-swatch-dot" id="ssb-follow-st-dot" style="background:#211c17;box-shadow:inset 0 0 0 4px #d9b26f;"></span>
+                                        <div>
+                                            <div class="ssb-follow-st-title">跟随酒馆当前主题配色</div>
+                                            <div class="ssb-follow-st-sub">实时采样同步酒馆明暗底色与字体</div>
+                                        </div>
+                                    </div>
+                                    <span class="ssb-badge-soft" id="ssb-follow-st-status">使用中</span>
+                                </div>
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>☀️ 日间书卷主题（6 款）</span></div>
+                                <div class="ssb-theme-grid">${lightThemesHtml}</div>
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>🌙 夜间沉浸主题（6 款）</span></div>
+                                <div class="ssb-theme-grid">${darkThemesHtml}</div>
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>默认阅读翻阅方式</span></div>
+                                <div class="ssb-seg-group">
+                                    <button type="button" class="ssb-seg-btn ssb-readmode-btn" data-rmode="scroll">📜 上下滚动（支持自动滚屏）</button>
+                                    <button type="button" class="ssb-seg-btn ssb-readmode-btn" data-rmode="paged">📖 左右平滑翻页（支持键盘/滑动）</button>
+                                </div>
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>字号大小</span><span id="ssb-val-fontsize">16px</span></div>
+                                <input class="ssb-range" type="range" id="ssb-opt-fontsize" min="13" max="24" step="1" value="16" />
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>行距</span><span id="ssb-val-lineheight">1.90</span></div>
+                                <input class="ssb-range" type="range" id="ssb-opt-lineheight" min="1.4" max="2.4" step="0.05" value="1.9" />
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>段落间距</span><span id="ssb-val-paragap">14px</span></div>
+                                <input class="ssb-range" type="range" id="ssb-opt-paragap" min="4" max="28" step="2" value="14" />
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>书卷版面宽度</span><span id="ssb-val-width">720px</span></div>
+                                <input class="ssb-range" type="range" id="ssb-opt-width" min="540" max="960" step="20" value="720" />
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>正文字体</span></div>
+                                <div class="ssb-seg-group">
+                                    <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="follow">跟随酒馆</button>
+                                    <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="serif">宋体书卷</button>
+                                    <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="kaiti">楷体手书</button>
+                                    <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="sans">现代黑体</button>
+                                </div>
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <label class="ssb-custom-color-row">
+                                    <span>段首自动缩进两字符（智能防双倍空格）</span>
+                                    <input type="checkbox" id="ssb-opt-indent" checked />
+                                </label>
+                                <label class="ssb-custom-color-row">
+                                    <span>文章尾部显示 AI 执笔模型铭牌</span>
+                                    <input type="checkbox" id="ssb-opt-colophon" checked />
+                                </label>
+                                <label class="ssb-custom-color-row">
+                                    <span>导出/复制时剔除已折叠内容</span>
+                                    <input type="checkbox" id="ssb-opt-export-clean" />
+                                </label>
+                                <div class="ssb-custom-color-row">
+                                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                        <input type="checkbox" id="ssb-opt-custom-color" />
+                                        <span>自定义阅读纸色 / 字色</span>
+                                    </label>
+                                    <div class="ssb-color-pickers">
+                                        <input type="color" id="ssb-opt-custom-bg" title="纸面背景色" value="#191b21" />
+                                        <input type="color" id="ssb-opt-custom-text" title="正文文字色" value="#dfdcd5" />
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 浮层 2：导出文档面板 -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-export-backdrop">
+                        <div class="ssb-subsheet-card">
+                            <div class="ssb-subsheet-head">
+                                <span class="ssb-subsheet-title" id="ssb-export-sheet-title">导出文档</span>
+                                <button type="button" class="ssb-close-btn" id="ssb-export-close">×</button>
+                            </div>
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>选择文档格式</span></div>
+                                <div class="ssb-export-grid">${exportFormatsHtml}</div>
+                            </div>
+                            <div class="ssb-pop-section">
+                                <label class="ssb-custom-color-row">
+                                    <span>包含番外提示词指令</span>
+                                    <input type="checkbox" id="ssb-exp-opt-prompt" checked />
+                                </label>
+                                <label class="ssb-custom-color-row">
+                                    <span>剔除正则折叠 / 隐藏的内容</span>
+                                    <input type="checkbox" id="ssb-exp-opt-clean" />
+                                </label>
+                                <label class="ssb-custom-color-row">
+                                    <span>精装网页 (.html) 保留状态栏与正则美化</span>
+                                    <input type="checkbox" id="ssb-exp-opt-keep-render" checked />
+                                </label>
+                            </div>
+                            <div class="ssb-export-actions">
+                                <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-exp-btn-download">💾 下载文档到本地</button>
+                                <button type="button" class="ssb-btn" id="ssb-exp-btn-share">📤 手机系统分享 / 存至文件</button>
+                                <div class="ssb-tool-row">
+                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-exp-btn-dataurl">WebView 兼容下载</button>
+                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-exp-btn-copy">复制全文</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 浮层 3：备份恢复 & 安卓/iOS 番外录双向互通面板 -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-restore-backdrop">
+                        <div class="ssb-subsheet-card ssb-wide-subsheet">
+                            <div class="ssb-subsheet-head">
+                                <span class="ssb-subsheet-title">数据备份 & 安卓/iOS 番外录双向互通</span>
+                                <button type="button" class="ssb-close-btn" id="ssb-restore-close">×</button>
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>1. 酒馆番外录全量备份（含标签分组、拼装积木与全部藏书）</span></div>
+                                <div class="ssb-tool-row">
+                                    <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-bk-download">💾 导出酒馆全量备份 (.json)</button>
+                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-bk-copy-json">📋 复制全量 JSON</button>
+                                </div>
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>2. 📱 与安卓 / iOS 独立版「番外录 (FanwaiLu)」互通导出</span></div>
+                                <div class="ssb-export-tip">
+                                    自动转换全部番外、阅读进度、角色书架、通用/专项模板与正则规则为移动端 <code>FanwaiLu</code> 标准备份格式，手机 App 点击「恢复备份」即可直接导入。
+                                </div>
+                                <div class="ssb-tool-row">
+                                    <button type="button" class="ssb-btn ssb-btn-soft ssb-flex-1" id="ssb-bk-export-mobile">📱 导出安卓/iOS互通包 (.json)</button>
+                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-bk-copy-mobile">📋 复制互通 JSON</button>
+                                </div>
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>3. 智能恢复 / 导入（自动识别酒馆备份包 & 安卓/iOS 备份包，指纹防重复）</span></div>
+                                <button type="button" class="ssb-btn" id="ssb-bk-pick-file">📂 选择备份文件 (.json) 导入合并</button>
+                                <input type="file" id="ssb-backup-file-input" accept=".json,application/json,text/plain,*/*" style="display:none;" />
+                                <textarea class="ssb-textarea" id="ssb-bk-paste-input" rows="4" placeholder="或直接在此粘贴来自酒馆版 / 安卓版 / iOS版的备份 JSON 文本…"></textarea>
+                                <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-bk-paste-import">解析并合并恢复</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 浮层 4：自定义分类分组与标签管理 -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-catmgr-backdrop">
+                        <div class="ssb-subsheet-card ssb-wide-subsheet">
+                            <div class="ssb-subsheet-head">
+                                <span class="ssb-subsheet-title">管理分类维度与自定义类型</span>
+                                <button type="button" class="ssb-close-btn" id="ssb-catmgr-close">×</button>
+                            </div>
+                            <div class="ssb-tool-row">
+                                <input class="ssb-input ssb-flex-1" id="ssb-new-cat-name" placeholder="新建自定义维度分组名称（如：CP组合 / 时间线 / 设定集）" />
+                                <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-new-cat-btn">+ 新建分组维度</button>
+                            </div>
+                            <div id="ssb-catmgr-body" style="display:flex;flex-direction:column;gap:10px;"></div>
+                        </div>
+                    </div>
+
+                    <!-- 浮层 5：为单篇或批量番外多选打标签 -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-tagging-backdrop">
+                        <div class="ssb-subsheet-card">
+                            <div class="ssb-subsheet-head">
+                                <span class="ssb-subsheet-title" id="ssb-tagging-title">设置分类标签</span>
+                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-tagging-close">完成</button>
+                            </div>
+                            <div id="ssb-tagging-body" style="display:flex;flex-direction:column;gap:12px;"></div>
+                        </div>
+                    </div>
+
+                    <!-- 浮层 6：新建/编辑通用模板 -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-tpl-backdrop">
+                        <div class="ssb-subsheet-card">
+                            <div class="ssb-subsheet-head">
+                                <span class="ssb-subsheet-title" id="ssb-tpl-modal-title">新建番外通用模板</span>
+                                <button type="button" class="ssb-close-btn" id="ssb-tpl-close">×</button>
+                            </div>
+                            <div class="ssb-pop-section">
+                                <label class="ssb-form-label">模板名称</label>
+                                <input class="ssb-input" id="ssb-tpl-title-input" placeholder="例如：日常番外 / 古风信笺 / 角色独白" />
+                            </div>
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>模板正文（点击快捷插入占位符）</span></div>
+                                <div class="ssb-var-chips">
+                                    <span class="ssb-var-chip" data-var="{{char}}">+ {{char}} 角色名</span>
+                                    <span class="ssb-var-chip" data-var="{{user}}">+ {{user}} 用户名</span>
+                                    <span class="ssb-var-chip" data-var="{{cursor}}">+ {{cursor}} 光标定位</span>
+                                </div>
+                                <textarea class="ssb-textarea" id="ssb-tpl-content-input" rows="7" placeholder="输入通用番外指令框架..."></textarea>
+                            </div>
+                            <div class="ssb-tool-row">
+                                <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-tpl-save-btn">保存通用模板</button>
+                                <button type="button" class="ssb-btn" id="ssb-tpl-cancel-btn">取消</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 浮层 7：指令集导出 / 导入面板 -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-prompts-io-backdrop">
+                        <div class="ssb-subsheet-card">
+                            <div class="ssb-subsheet-head">
+                                <span class="ssb-subsheet-title">导出 / 导入番外指令集</span>
+                                <button type="button" class="ssb-close-btn" id="ssb-prompts-io-close">×</button>
+                            </div>
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>导出范围与格式</span></div>
+                                <div class="ssb-tool-row">
+                                    <select class="ssb-select ssb-flex-1" id="ssb-pio-scope">
+                                        <option value="all">全部（通用模板 + 专项指令 + 拼装积木）</option>
+                                        <option value="templates">仅番外通用模板</option>
+                                        <option value="prompts">仅专项提示词指令</option>
+                                    </select>
+                                    <select class="ssb-select ssb-flex-1" id="ssb-pio-format">
+                                        <option value="json">互通 JSON (.json)</option>
+                                        <option value="md">精美分享手册 (.md)</option>
+                                        <option value="txt">纯文本 (.txt)</option>
+                                    </select>
+                                </div>
+                                <div class="ssb-tool-row">
+                                    <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-pio-download">📤 导出指令文件</button>
+                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-pio-copy">📋 复制导出内容</button>
+                                </div>
+                            </div>
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>导入指令集 JSON（支持他人分享或安卓/iOS版模板）</span></div>
+                                <button type="button" class="ssb-btn" id="ssb-pio-pick-file">📂 选择指令 .json 文件导入</button>
+                                <input type="file" id="ssb-pio-file-input" accept=".json,application/json,text/plain,*/*" style="display:none;" />
+                                <textarea class="ssb-textarea" id="ssb-pio-paste-input" rows="4" placeholder="或直接粘贴指令 JSON 文本…"></textarea>
+                                <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-pio-paste-btn">解析并导入指令</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 浮层 8：导入 / 导出正则 JSON -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-rx-import-backdrop">
+                        <div class="ssb-subsheet-card">
+                            <div class="ssb-subsheet-head">
+                                <span class="ssb-subsheet-title">导入 / 导出正则 JSON</span>
+                                <button type="button" class="ssb-close-btn" id="ssb-rx-import-close">×</button>
+                            </div>
+                            <div class="ssb-export-tip">
+                                兼容 <b>酒馆原生正则扩展</b> 与 <b>移动端番外录</b> 导出的 <code>.json</code>，可导入至当前所选分组或自动新建分组。
+                            </div>
+                            <div class="ssb-pop-section">
+                                <label class="ssb-form-label">导入时放入新分组名称（留空则归入当前查看分组）</label>
+                                <input class="ssb-input" id="ssb-rx-import-newgrp" placeholder="可选：例如 古风状态栏组" />
+                            </div>
+                            <div class="ssb-tool-row">
+                                <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-rx-pick-file">选择正则 .json 文件</button>
+                                <button type="button" class="ssb-btn ssb-flex-1" id="ssb-rx-export-json">导出当前分组/全部正则</button>
+                                <input type="file" id="ssb-rx-file-input" accept=".json,application/json,text/plain,*/*" style="display:none;" />
+                            </div>
+                            <div class="ssb-pop-section">
+                                <textarea class="ssb-textarea" id="ssb-rx-paste-input" rows="5" placeholder='或直接粘贴酒馆正则 JSON 内容…'></textarea>
+                                <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-rx-paste-import-btn">解析并导入正则</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 主页签导航栏 -->
+                    <div class="ssb-tabs">
+                        <div class="ssb-tabs-left">
+                            <div class="ssb-tab active" data-tab="stories">📚 藏书阁与阅读器</div>
+                            <div class="ssb-tab" data-tab="prompts">🧩 指令组合与模板库</div>
+                            <div class="ssb-tab" data-tab="regex">✨ 正则分组与渲染</div>
+                        </div>
+                        <div class="ssb-view-mode-pills" id="ssb-shelf-view-pills" title="切换拟物书封书架或经典分栏目录">
+                            <button type="button" class="ssb-view-pill active" data-vmode="hall">🏛 书封书架</button>
+                            <button type="button" class="ssb-view-pill" data-vmode="split">☰ 分栏目录</button>
+                        </div>
+                    </div>
+
+                    <div class="ssb-body">
+                        <!-- 模块一：藏书阁与阅读器 -->
+                        <div class="ssb-panel active" id="ssb-panel-stories">
+                            <aside class="ssb-sidebar">
+                                <div class="ssb-sidebar-tools">
+                                    <div class="ssb-hall-filter-row">
+                                        <div class="ssb-multifilter-wrap ssb-flex-1">
+                                            <div class="ssb-multifilter-trigger" id="ssb-filter-trigger">
+                                                <span id="ssb-filter-trigger-label">📚 全部藏书筛选</span>
+                                                <span>▾</span>
+                                            </div>
+                                            <div class="ssb-multifilter-dropdown" id="ssb-multifilter-dropdown"></div>
+                                        </div>
+                                        <input class="ssb-input ssb-flex-1" id="ssb-search-input" placeholder="搜索标题、角色、标签、模型或正文..." />
+                                    </div>
+                                    <div class="ssb-tool-row">
+                                        <button type="button" class="ssb-btn" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复与执笔模型">⚡ 补抓末楼</button>
+                                        <button type="button" class="ssb-btn" id="ssb-toggle-batch" title="批量删除、批量打标签或批量导出">☑ 批量管理</button>
+                                        <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-export-all">导出合集</button>
+                                    </div>
+                                    <div class="ssb-active-filters" id="ssb-active-filters" style="display:none;width:100%;"></div>
+                                </div>
+
+                                <div class="ssb-batch-bar" id="ssb-batch-bar" style="display:none;">
+                                    <span id="ssb-batch-count">已选 0 卷</span>
+                                    <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-batch-all">全选</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-batch-tag">批量标签</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-batch-export">批量导出</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-batch-del">批量删除</button>
+                                    </div>
+                                </div>
+
+                                <div class="ssb-list" id="ssb-story-list"></div>
+                                <div class="ssb-sidebar-footer">
+                                    <button type="button" class="ssb-btn" id="ssb-open-catmgr">🏷 自定义分类/类型</button>
+                                    <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-open-backup">📱 备份与移动端互通</button>
+                                </div>
+                            </aside>
+                            <section class="ssb-reader" id="ssb-story-reader"></section>
+                        </div>
+
+                        <!-- 模块二：通用模板 + 三段式指令组合器 + 专项指令库 -->
+                        <div class="ssb-panel" id="ssb-panel-prompts">
+                            <div class="ssb-prompts-column">
+                                <div class="ssb-template-deck">
+                                    <div class="ssb-deck-bar">
+                                        <div class="ssb-deck-title-group">
+                                            <span class="ssb-deck-title">⚡ 番外通用模板</span>
+                                            <span class="ssb-deck-sub">点击卡片直接填入聊天框，或点「拼」送入下方组合台</span>
+                                        </div>
+                                        <div class="ssb-deck-controls">
+                                            <div class="ssb-mini-seg" title="填入酒馆聊天框的方式">
+                                                <button type="button" class="ssb-tpl-mode-btn active" data-mode="replace">覆盖</button>
+                                                <button type="button" class="ssb-tpl-mode-btn" data-mode="append">追加</button>
+                                            </div>
+                                            <label class="ssb-inline-check">
+                                                <input type="checkbox" id="ssb-tpl-opt-autocap" checked />
+                                                <span>自动开抓取</span>
+                                            </label>
+                                            <label class="ssb-inline-check">
+                                                <input type="checkbox" id="ssb-tpl-opt-vars" checked />
+                                                <span>替换变量</span>
+                                            </label>
+                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-open-prompts-io">📤 导出/导入指令</button>
+                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-tpl-add-btn">+ 新建模板</button>
+                                        </div>
+                                    </div>
+                                    <div id="ssb-template-grid-wrap"></div>
+                                </div>
+
+                                <!-- 三段式指令组合拼装台 -->
+                                <div class="ssb-composer-section">
+                                    <div class="ssb-deck-bar">
+                                        <div class="ssb-deck-title-group">
+                                            <span class="ssb-deck-title">🧩 三段式指令组合台（前段约束 + 核心番外内容 + 后段约束）</span>
+                                            <span class="ssb-deck-sub">自由积木化拼接，一键发送至酒馆输入框或另存为新指令</span>
+                                        </div>
+                                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-comp-fill-btn">🚀 组合并填入酒馆聊天框</button>
+                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-comp-save-prompt">💾 另存进指令库</button>
+                                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-copy-btn">📋 复制组合</button>
+                                        </div>
+                                    </div>
+                                    <div class="ssb-composer-grid">
+                                        <div class="ssb-composer-slot">
+                                            <div class="ssb-slot-head">
+                                                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                                                    <input type="checkbox" id="ssb-comp-chk-prefix" checked />
+                                                    <span>① 前段约束 / 起手声明</span>
+                                                </label>
+                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-prefix">+ 存积木</button>
+                                            </div>
+                                            <div class="ssb-slot-chips" id="ssb-comp-prefix-chips"></div>
+                                            <textarea class="ssb-textarea" id="ssb-comp-prefix-text" rows="4" placeholder="输入前段系统声明（如：不计入主线、禁状态栏、锁定视角）..."></textarea>
+                                        </div>
+
+                                        <div class="ssb-composer-slot">
+                                            <div class="ssb-slot-head">
+                                                <span>② 核心番外主题 / 剧情内容</span>
+                                            </div>
+                                            <select class="ssb-select" id="ssb-comp-core-picker" style="padding:4px 8px;font-size:11.5px;"></select>
+                                            <textarea class="ssb-textarea" id="ssb-comp-core-text" rows="4" placeholder="输入本次番外具体情境设定（支持 {{char}}、{{user}}、{{cursor}}）..."></textarea>
+                                        </div>
+
+                                        <div class="ssb-composer-slot">
+                                            <div class="ssb-slot-head">
+                                                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                                                    <input type="checkbox" id="ssb-comp-chk-suffix" checked />
+                                                    <span>③ 后段约束 / 文风字数收束</span>
+                                                </label>
+                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-suffix">+ 存积木</button>
+                                            </div>
+                                            <div class="ssb-slot-chips" id="ssb-comp-suffix-chips"></div>
+                                            <textarea class="ssb-textarea" id="ssb-comp-suffix-text" rows="4" placeholder="输入后段要求（如：文风笔触、目标字数、结尾留白、禁OOC选项）..."></textarea>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="ssb-split-layout">
+                                    <div class="ssb-left-form">
+                                        <div class="ssb-form-label" style="font-weight:700;color:var(--ssb-text);">专项提示词指令库（手动添加 / 阅读器一键入库）</div>
+                                        <label class="ssb-form-label">指令标题</label>
+                                        <input class="ssb-input" id="ssb-prompt-title-input" placeholder="例如：雨夜茶馆日常番外" />
+                                        <label class="ssb-form-label">提示词内容</label>
+                                        <textarea class="ssb-textarea" id="ssb-prompt-content-input" rows="6" placeholder="把你的番外生成提示词粘贴到这里..."></textarea>
+                                        <div class="ssb-tool-row">
+                                            <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-prompt-save-btn">添加到指令库</button>
+                                            <button type="button" class="ssb-btn" id="ssb-prompt-cancel-btn" style="display:none;">取消编辑</button>
+                                        </div>
+                                    </div>
+                                    <div class="ssb-right-cards" id="ssb-prompt-cards"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 模块三：正则分组与 HTML 隔离渲染 -->
+                        <div class="ssb-panel" id="ssb-panel-regex">
+                            <div class="ssb-split-layout">
+                                <div class="ssb-left-form">
+                                    <div class="ssb-sync-st-banner">
+                                        <label for="ssb-opt-st-native-render">
+                                            <span>联动酒馆原生正则与状态栏</span>
+                                            <input type="checkbox" id="ssb-opt-st-native-render" checked />
+                                        </label>
+                                        <div class="ssb-sync-st-desc">
+                                            自动复用酒馆已启用的全局/预设/角色卡正则，并通过 <b>Shadow DOM 样式隔离</b> 渲染多行 HTML 状态卡与代码块。
+                                        </div>
+                                    </div>
+
+                                    <div class="ssb-section-head-row">
+                                        <span class="ssb-form-label" style="font-weight:700;color:var(--ssb-text);">新增 / 编辑独立正则</span>
+                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-rx-open-import">导入 / 导出 JSON</button>
+                                    </div>
+
+                                    <div class="ssb-tool-row">
+                                        <div class="ssb-flex-1">
+                                            <label class="ssb-form-label">规则名称</label>
+                                            <input class="ssb-input" id="ssb-rx-name" placeholder="例如：古风信笺卡" />
+                                        </div>
+                                        <div class="ssb-flex-1">
+                                            <label class="ssb-form-label">归属正则分组</label>
+                                            <select class="ssb-select" id="ssb-rx-group-select"></select>
+                                        </div>
+                                    </div>
+
+                                    <label class="ssb-form-label">正则表达式 (支持 /.../gi)</label>
+                                    <textarea class="ssb-textarea" id="ssb-rx-pattern" rows="3" placeholder="例如：<letter title=&quot;(.*?)&quot;>([\\s\\S]*?)</letter>"></textarea>
+
+                                    <div class="ssb-tool-row">
+                                        <div class="ssb-flex-1">
+                                            <label class="ssb-form-label">修饰符</label>
+                                            <input class="ssb-input" id="ssb-rx-flags" value="gi" />
+                                        </div>
+                                        <div class="ssb-flex-1">
+                                            <label class="ssb-form-label">处理方式</label>
+                                            <select class="ssb-select" id="ssb-rx-mode">
+                                                <option value="fold">折叠显示（可展开）</option>
+                                                <option value="render">HTML 隔离渲染</option>
+                                                <option value="hide">阅读时隐藏</option>
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    <div id="ssb-rx-replace-group" style="display:none;flex-direction:column;gap:6px;">
+                                        <label class="ssb-form-label">替换模板 HTML（支持 $1、$2、$& 与 {{match}}，含 &lt;style&gt; 自动隔离）</label>
+                                        <textarea class="ssb-textarea" id="ssb-rx-replace" rows="4" placeholder='<div style="border:1px solid #8a7e6b;padding:12px;border-radius:8px;"><b>$1</b><div>$2</div></div>'></textarea>
+                                    </div>
+
+                                    <div class="ssb-tool-row">
+                                        <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-rx-save-btn">添加正则规则</button>
+                                        <button type="button" class="ssb-btn" id="ssb-rx-cancel-btn" style="display:none;">取消编辑</button>
+                                    </div>
+
+                                    <div class="ssb-regex-test-box">
+                                        <label class="ssb-form-label">即时测试与隔离渲染预览</label>
+                                        <textarea class="ssb-textarea" id="ssb-rx-test-input" rows="3" placeholder="粘贴包含多行 HTML、状态栏或标签的文本测试渲染效果..."></textarea>
+                                        <button type="button" class="ssb-btn" id="ssb-rx-test-btn">运行测试</button>
+                                        <div class="ssb-test-result" id="ssb-rx-test-output">等待测试…</div>
+                                        <div class="ssb-test-render-preview mes_text" id="ssb-rx-test-preview" style="display:none;"></div>
+                                    </div>
+                                </div>
+
+                                <div class="ssb-right-cards">
+                                    <!-- 正则分组一键切换 & 一键清空控制栏 -->
+                                    <div class="ssb-rx-group-panel">
+                                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                                            <span style="font-size:12.5px;font-weight:700;">📁 正则分组管理（点击绿点可叠加启停，或一键独享切换）</span>
+                                            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-rx-grp-solo-btn" style="display:none;">⚡ 仅开启此组</button>
+                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-grp-add-btn">+ 新建分组</button>
+                                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-rx-grp-del-btn" style="display:none;">删除分组</button>
+                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-restore-defaults" title="补回内置默认思维链等规则">↺ 恢复默认</button>
+                                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-rx-clear-all-btn" title="一键清空当前组或全部独立正则">🗑 一键清空正则</button>
+                                            </div>
+                                        </div>
+                                        <div class="ssb-rx-group-tabs" id="ssb-rx-group-tabs"></div>
+                                    </div>
+
+                                    <div id="ssb-regex-cards" style="display:flex;flex-direction:column;gap:10px;"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `);
+
+        $('body').append($overlay);
+
+        // =====================================================================
+        // 事件绑定区
+        // =====================================================================
+        $('#ssb-close-modal').on('click', closeModal);
+        $overlay.on('click', (e) => {
+            if (e.target === $overlay[0]) closeModal();
+        });
+
+        // 点击下拉筛选外部自动收起下拉框
+        $('#ssb-modal').on('click', (e) => {
+            if (state.filterDropdownOpen && !$(e.target).closest('.ssb-multifilter-wrap').length) {
+                state.filterDropdownOpen = false;
+                $('#ssb-multifilter-dropdown').removeClass('open');
+            }
+        });
+
+        // 键盘左右方向键翻页支持
+        $(document).on('keydown.ssbPager', (e) => {
+            const tag = (e.target?.tagName || '').toUpperCase();
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+            const app = getSettings().appearance;
+            if (app.readingMode !== 'paged') return;
+
+            const modalOpen = $('#ssb-modal-overlay').hasClass('open') && state.activeTab === 'stories';
+            const floatOpen = state.floatReader.open && !state.floatReader.minimized;
+            if (!modalOpen && !floatOpen) return;
+
+            if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+                const p = modalOpen ? state.pagedState : state.floatPagedState;
+                if (typeof p.goDelta === 'function') {
+                    e.preventDefault();
+                    p.goDelta(-1);
+                }
+            } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+                const p = modalOpen ? state.pagedState : state.floatPagedState;
+                if (typeof p.goDelta === 'function') {
+                    e.preventDefault();
+                    p.goDelta(1);
+                }
+            }
+        });
+
+        // 顶栏按钮与悬浮窗交互
+        $('#ssb-header-float-btn').on('click', () => openFloatingReader(state.selectedStoryId));
+        $('#ssb-float-expand-modal').on('click', () => {
+            const sid = state.floatReader.storyId;
+            closeFloatingReader();
+            if (sid) {
+                state.selectedStoryId = sid;
+                state.hallReadingOpen = true;
+            }
+            openModal('stories');
+        });
+        $('#ssb-float-min-btn').on('click', minimizeFloatingReader);
+        $('#ssb-float-close-btn').on('click', closeFloatingReader);
+        $('#ssb-float-mode-btn').on('click', () => {
+            stopAutoScroll();
+            const app = getSettings().appearance;
+            app.readingMode = app.readingMode === 'paged' ? 'scroll' : 'paged';
+            saveGlobalSettings();
+            applyAppearance();
+            renderFloatingReader();
+        });
+        $('#ssb-float-btn-autoscroll').on('click', () => {
+            if (state.autoScroll.active) stopAutoScroll();
+            else startAutoScroll('float');
+        });
+        $('#ssb-float-opacity').on('input', function () {
+            const val = Number($(this).val());
+            getSettings().appearance.floatOpacity = val;
+            $('#ssb-float-reader').css('opacity', String(val));
+            saveGlobalSettings();
+        });
+        $('#ssb-float-prev-story, #ssb-float-next-story').on('click', function () {
+            const isNext = this.id === 'ssb-float-next-story';
+            const list = getFilteredStories();
+            const idx = list.findIndex((s) => s.id === state.floatReader.storyId);
+            const target = isNext ? list[idx + 1] : list[idx - 1];
+            if (!target) return notify('info', isNext ? '已是最后一篇' : '已是第一篇');
+            stopAutoScroll();
+            state.floatReader.storyId = target.id;
+            renderFloatingReader();
+        });
+
+        $('#ssb-daynight-btn').on('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleDayNight();
+        });
+
+        $('#ssb-appearance-btn').on('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            applyAppearance();
+            $('#ssb-appearance-backdrop').addClass('open');
+        });
+        $('#ssb-pop-close-btn').on('click', () => $('#ssb-appearance-backdrop').removeClass('open'));
+        $('#ssb-appearance-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) $('#ssb-appearance-backdrop').removeClass('open');
+        });
+
+        $('#ssb-modal-capture-switch').on('click', () => setCaptureEnabled(!state.captureEnabled));
+
+        // 书架视图模式切换（书封书架网格 / 分栏目录）
+        $('.ssb-view-pill').on('click', function () {
+            const vmode = $(this).data('vmode');
+            const app = getSettings().appearance;
+            app.shelfViewMode = vmode;
+            if (vmode === 'hall') state.hallReadingOpen = false;
+            saveGlobalSettings();
+            applyAppearance();
+            renderStoriesPanel();
+        });
+
+        // 外观调节事件
+        $('#ssb-follow-st-card').on('click', () => {
+            const cfg = getSettings();
+            const stMesEl = document.querySelector('#chat .mes_text') || document.body;
+            const stStyle = getComputedStyle(stMesEl);
+            const stFontSize = Math.round(parseFloat(stStyle.fontSize) || 16);
+            const stLineHeightRaw = parseFloat(stStyle.lineHeight);
+            const stLineHeight =
+                Number.isFinite(stLineHeightRaw) && stFontSize > 0
+                    ? Math.max(1.4, Math.min(2.4, Number((stLineHeightRaw / stFontSize).toFixed(2))))
+                    : 1.85;
+
+            cfg.appearance.theme = 'follow-st';
+            cfg.appearance.fontFamily = 'follow';
+            cfg.appearance.fontSize = Math.max(13, Math.min(24, stFontSize));
+            cfg.appearance.lineHeight = stLineHeight;
+            cfg.appearance.useCustomColors = false;
+            saveGlobalSettings();
+            applyAppearance();
+            notify('success', '已同步酒馆当前主题配色与排版格式');
+        });
+
+        $('.ssb-theme-swatch').on('click', function () {
+            const cfg = getSettings();
+            const themeId = $(this).data('theme-id');
+            const meta = THEMES.find((t) => t.id === themeId);
+            cfg.appearance.theme = themeId;
+            if (meta?.mode === 'dark') cfg.appearance.lastDarkTheme = themeId;
+            if (meta?.mode === 'light') cfg.appearance.lastLightTheme = themeId;
+            cfg.appearance.useCustomColors = false;
+            saveGlobalSettings();
+            applyAppearance();
+        });
+
+        $('.ssb-readmode-btn').on('click', function () {
+            stopAutoScroll();
+            const cfg = getSettings();
+            cfg.appearance.readingMode = $(this).data('rmode');
+            saveGlobalSettings();
+            applyAppearance();
+            if (state.activeTab === 'stories') renderStoriesPanel();
+            if (state.floatReader.open) renderFloatingReader();
+        });
+
+        $('#ssb-opt-fontsize').on('input', function () {
+            getSettings().appearance.fontSize = Number($(this).val());
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('#ssb-opt-lineheight').on('input', function () {
+            getSettings().appearance.lineHeight = Number($(this).val());
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('#ssb-opt-paragap').on('input', function () {
+            getSettings().appearance.paragraphGap = Number($(this).val());
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('#ssb-opt-width').on('input', function () {
+            getSettings().appearance.sheetMaxWidth = Number($(this).val());
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('.ssb-font-btn').on('click', function () {
+            getSettings().appearance.fontFamily = $(this).data('font');
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('#ssb-opt-indent').on('change', function () {
+            getSettings().appearance.paragraphIndent = $(this).is(':checked');
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('#ssb-opt-colophon').on('change', function () {
+            getSettings().appearance.showModelColophon = $(this).is(':checked');
+            saveGlobalSettings();
+            if (state.activeTab === 'stories') renderStoriesPanel();
+        });
+        $('#ssb-opt-export-clean').on('change', function () {
+            getSettings().appearance.exportCleanFolded = $(this).is(':checked');
+            saveGlobalSettings();
+        });
+        $('#ssb-opt-custom-color').on('change', function () {
+            getSettings().appearance.useCustomColors = $(this).is(':checked');
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('#ssb-opt-custom-bg').on('input', function () {
+            const app = getSettings().appearance;
+            app.customBg = $(this).val();
+            app.useCustomColors = true;
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('#ssb-opt-custom-text').on('input', function () {
+            const app = getSettings().appearance;
+            app.customText = $(this).val();
+            app.useCustomColors = true;
+            saveGlobalSettings();
+            applyAppearance();
+        });
+
+        // 书架筛选、批量操作与自定义分类管理
+        $('#ssb-filter-trigger').on('click', (e) => {
+            e.stopPropagation();
+            state.filterDropdownOpen = !state.filterDropdownOpen;
+            $('#ssb-multifilter-dropdown').toggleClass('open', state.filterDropdownOpen);
+        });
+        $('#ssb-search-input').on('input', function () {
+            state.searchQuery = $(this).val();
+            renderStoriesPanel();
+        });
+        $('#ssb-manual-capture').on('click', () => captureLatestAssistantMessage(true));
+        $('#ssb-export-all').on('click', () => openExportSheet('collection'));
+
+        $('#ssb-toggle-batch').on('click', () => {
+            state.batchMode = !state.batchMode;
+            state.batchSelectedIds.clear();
+            renderStoriesPanel();
+        });
+        $('#ssb-batch-all').on('click', () => {
+            const curList = getFilteredStories();
+            if (state.batchSelectedIds.size === curList.length) {
+                state.batchSelectedIds.clear();
+            } else {
+                curList.forEach((s) => state.batchSelectedIds.add(s.id));
+            }
+            renderStoriesPanel();
+        });
+        $('#ssb-batch-tag').on('click', () => {
+            if (!state.batchSelectedIds.size) return notify('warning', '请先勾选番外');
+            openStoryTaggingModal(Array.from(state.batchSelectedIds));
+        });
+        $('#ssb-batch-export').on('click', () => {
+            const chosen = getFilteredStories().filter((s) => state.batchSelectedIds.has(s.id));
+            if (!chosen.length) return notify('warning', '请先勾选要导出的番外');
+            openExportSheet('batch', null, chosen.reverse());
+        });
+        $('#ssb-batch-del').on('click', async () => {
+            const count = state.batchSelectedIds.size;
+            if (!count) return notify('warning', '请先勾选要删除的番外');
+            if (!confirm(`确定批量删除选中的 ${count} 篇番外吗？此操作不可恢复。`)) return;
+            const ids = Array.from(state.batchSelectedIds);
+            await dbBulkDeleteStories(ids);
+            const idSet = new Set(ids);
+            state.stories = state.stories.filter((s) => !idSet.has(s.id));
+            state.batchSelectedIds.clear();
+            state.batchMode = false;
+            if (idSet.has(state.selectedStoryId)) {
+                state.selectedStoryId = state.stories[0]?.id || null;
+            }
+            notify('success', `已批量删除 ${count} 篇番外`);
+            renderAll();
+        });
+
+        $('#ssb-open-catmgr').on('click', openCategoryManagerModal);
+        $('#ssb-catmgr-close').on('click', () => $('#ssb-catmgr-backdrop').removeClass('open'));
+        $('#ssb-catmgr-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) $('#ssb-catmgr-backdrop').removeClass('open');
+        });
+        $('#ssb-new-cat-btn').on('click', () => {
+            const name = $('#ssb-new-cat-name').val().trim();
+            if (!name) return notify('warning', '请输入新分组名称');
+            const cfg = getSettings();
+            if (cfg.tagCategories.some((c) => c.name === name)) {
+                return notify('warning', '该分组名称已存在');
+            }
+            cfg.tagCategories.push({
+                id: `custom_${Date.now().toString(36)}`,
+                name,
+                icon: '🏷',
+                builtin: false,
+                options: [],
+            });
+            $('#ssb-new-cat-name').val('');
+            saveGlobalSettings();
+            renderCategoryManagerModal();
+            renderStoriesPanel();
+            notify('success', `已新建自定义分类维度「${name}」`);
+        });
+
+        $('#ssb-tagging-close').on('click', () => $('#ssb-tagging-backdrop').removeClass('open'));
+        $('#ssb-tagging-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) $('#ssb-tagging-backdrop').removeClass('open');
+        });
+
+        // 导出文档浮层事件
+        $('#ssb-export-close').on('click', closeExportSheet);
+        $('#ssb-export-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) closeExportSheet();
+        });
+        $('.ssb-format-opt').on('click', function () {
+            getSettings().appearance.exportFormat = $(this).data('fmt');
+            saveGlobalSettings();
+            $('.ssb-format-opt').removeClass('active');
+            $(this).addClass('active');
+        });
+        $('#ssb-exp-opt-prompt').on('change', function () {
+            getSettings().appearance.exportIncludePrompt = $(this).is(':checked');
+            saveGlobalSettings();
+        });
+        $('#ssb-exp-opt-clean').on('change', function () {
+            const val = $(this).is(':checked');
+            getSettings().appearance.exportCleanFolded = val;
+            $('#ssb-opt-export-clean').prop('checked', val);
+            saveGlobalSettings();
+        });
+        $('#ssb-exp-opt-keep-render').on('change', function () {
+            getSettings().appearance.exportKeepRegexRender = $(this).is(':checked');
+            saveGlobalSettings();
+        });
+        $('#ssb-exp-btn-download').on('click', () => {
+            const payload = buildExportPayload(getSettings().appearance.exportFormat || 'doc');
+            if (!payload) return notify('warning', '没有可导出的内容');
+            try {
+                downloadViaBlob(payload.filename, payload.content, payload.mime);
+                notify('success', `已触发导出：${payload.filename}`);
+            } catch (_) {
+                downloadViaDataUrl(payload.filename, payload.content, payload.mime);
+            }
+            closeExportSheet();
+        });
+        $('#ssb-exp-btn-share').on('click', async () => {
+            const payload = buildExportPayload(getSettings().appearance.exportFormat || 'doc');
+            if (!payload) return notify('warning', '没有可导出的内容');
+            const res = await shareFileNative(payload.filename, payload.content, payload.mime, payload.title);
+            if (res.ok) {
+                notify('success', '已调起系统分享');
+                closeExportSheet();
+            } else if (res.reason !== 'cancelled') {
+                notify('warning', '当前环境不支持系统分享，请改用兼容下载或复制全文');
+            }
+        });
+        $('#ssb-exp-btn-dataurl').on('click', () => {
+            const payload = buildExportPayload(getSettings().appearance.exportFormat || 'doc');
+            if (!payload) return notify('warning', '没有可导出的内容');
+            downloadViaDataUrl(payload.filename, payload.content, payload.mime);
+            notify('success', `已发起兼容下载：${payload.filename}`);
+            closeExportSheet();
+        });
+        $('#ssb-exp-btn-copy').on('click', async () => {
+            const fmt = getSettings().appearance.exportFormat || 'doc';
+            const payload = buildExportPayload(fmt);
+            if (!payload) return notify('warning', '没有可复制的内容');
+            const textToCopy = fmt === 'doc' || fmt === 'html' ? payload.plainText : payload.content;
+            const ok = await copyText(textToCopy);
+            notify(ok ? 'success' : 'error', ok ? '已复制完整文档文本' : '复制失败');
+            if (ok) closeExportSheet();
+        });
+
+        // 备份恢复 & 安卓/iOS 番外录双向互通事件
+        $('#ssb-open-backup').on('click', () => $('#ssb-restore-backdrop').addClass('open'));
+        $('#ssb-restore-close').on('click', () => $('#ssb-restore-backdrop').removeClass('open'));
+        $('#ssb-restore-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) $('#ssb-restore-backdrop').removeClass('open');
+        });
+        $('#ssb-bk-download').on('click', () => {
+            const jsonStr = buildFullBackupJsonString();
+            const filename = `番外录全量备份_${formatNow().replace(/[: ]/g, '-')}.json`;
+            triggerSmartDownloadOrShare(filename, jsonStr, 'application/json;charset=utf-8', '番外录全量备份');
+        });
+        $('#ssb-bk-copy-json').on('click', async () => {
+            const ok = await copyText(buildFullBackupJsonString());
+            notify(ok ? 'success' : 'error', ok ? '已复制酒馆版完整备份 JSON' : '复制失败');
+        });
+        $('#ssb-bk-export-mobile').on('click', () => {
+            const jsonStr = buildMobileFanwaiLuBackupJson();
+            const filename = `FanwaiLu_Sync_${formatNow().replace(/[: ]/g, '-')}.json`;
+            triggerSmartDownloadOrShare(filename, jsonStr, 'application/json;charset=utf-8', '安卓iOS番外录互通包');
+        });
+        $('#ssb-bk-copy-mobile').on('click', async () => {
+            const ok = await copyText(buildMobileFanwaiLuBackupJson());
+            notify(ok ? 'success' : 'error', ok ? '已复制安卓/iOS番外录互通 JSON' : '复制失败');
+        });
+        $('#ssb-bk-pick-file').on('click', () => $('#ssb-backup-file-input').click());
+        $('#ssb-backup-file-input').on('change', async function () {
+            const file = this.files?.[0];
+            if (file) {
+                const ok = await importJsonBackupText(await file.text());
+                if (ok) $('#ssb-restore-backdrop').removeClass('open');
+            }
+            $(this).val('');
+        });
+        $('#ssb-bk-paste-import').on('click', async () => {
+            const raw = $('#ssb-bk-paste-input').val().trim();
+            if (!raw) return notify('warning', '请先粘贴备份 JSON 文本');
+            const ok = await importJsonBackupText(raw);
+            if (ok) {
+                $('#ssb-bk-paste-input').val('');
+                $('#ssb-restore-backdrop').removeClass('open');
+            }
+        });
+
+        // 通用模板 + 三段式指令组合台 + 指令导出/导入事件
+        $('#ssb-tpl-add-btn').on('click', () => openTemplateModal(null));
+        $('#ssb-tpl-close, #ssb-tpl-cancel-btn').on('click', () => $('#ssb-tpl-backdrop').removeClass('open'));
+        $('#ssb-tpl-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) $('#ssb-tpl-backdrop').removeClass('open');
+        });
+        $('.ssb-var-chip').on('click', function () {
+            insertTextAtTextareaCursor($('#ssb-tpl-content-input'), $(this).data('var'));
+        });
+        $('#ssb-tpl-save-btn').on('click', () => {
+            const title = $('#ssb-tpl-title-input').val().trim();
+            const content = $('#ssb-tpl-content-input').val().trim();
+            if (!content) return notify('warning', '请填写模板正文');
+            const cfg = getSettings();
+            if (state.editingTemplateId) {
+                const target = cfg.templates.find((t) => t.id === state.editingTemplateId);
+                if (target) {
+                    target.title = title || '未命名模板';
+                    target.content = content;
+                }
+                state.editingTemplateId = null;
+                notify('success', '通用模板已更新');
+            } else {
+                cfg.templates.unshift({
+                    id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                    title: title || `通用模板 #${cfg.templates.length + 1}`,
+                    content,
+                });
+                notify('success', '通用模板已添加');
+            }
+            saveGlobalSettings();
+            $('#ssb-tpl-backdrop').removeClass('open');
+            renderPromptsPanel();
+        });
+
+        $('.ssb-tpl-mode-btn').on('click', function () {
+            getSettings().templateOptions.mode = $(this).data('mode');
+            saveGlobalSettings();
+            renderTemplateDeck();
+        });
+        $('#ssb-tpl-opt-autocap').on('change', function () {
+            getSettings().templateOptions.autoCapture = $(this).is(':checked');
+            saveGlobalSettings();
+        });
+        $('#ssb-tpl-opt-vars').on('change', function () {
+            getSettings().templateOptions.replaceVars = $(this).is(':checked');
+            saveGlobalSettings();
+        });
+
+        // 三段式指令组合器事件
+        $('#ssb-comp-chk-prefix').on('change', function () {
+            getSettings().composer.enablePrefix = $(this).is(':checked');
+            saveGlobalSettings();
+        });
+        $('#ssb-comp-chk-suffix').on('change', function () {
+            getSettings().composer.enableSuffix = $(this).is(':checked');
+            saveGlobalSettings();
+        });
+        $('#ssb-comp-prefix-text').on('input', function () {
+            getSettings().composer.draftPrefix = $(this).val();
+            saveGlobalSettings();
+        });
+        $('#ssb-comp-core-text').on('input', function () {
+            getSettings().composer.draftCore = $(this).val();
+            saveGlobalSettings();
+        });
+        $('#ssb-comp-suffix-text').on('input', function () {
+            getSettings().composer.draftSuffix = $(this).val();
+            saveGlobalSettings();
+        });
+        $('#ssb-comp-core-picker').on('change', function () {
+            const val = $(this).val();
+            if (!val) return;
+            const cfg = getSettings();
+            if (val.startsWith('tpl::')) {
+                const t = cfg.templates.find((x) => x.id === val.slice(5));
+                if (t) cfg.composer.draftCore = t.content;
+            } else if (val.startsWith('pr::')) {
+                const p = cfg.prompts.find((x) => x.id === val.slice(4));
+                if (p) cfg.composer.draftCore = p.content;
+            }
+            saveGlobalSettings();
+            renderComposerSection();
+        });
+        $('#ssb-comp-save-prefix').on('click', () => {
+            const text = $('#ssb-comp-prefix-text').val().trim();
+            if (!text) return notify('warning', '请先在框内输入前段约束内容');
+            const title = prompt('保存为前段约束积木 — 请输入简短名称：', '自定义前段约束');
+            if (!title) return;
+            getSettings().composer.prefixBlocks.push({
+                id: `pfx_${Date.now().toString(36)}`,
+                title: title.trim(),
+                content: text,
+            });
+            saveGlobalSettings();
+            renderComposerSection();
+            notify('success', '已保存前段约束积木');
+        });
+        $('#ssb-comp-save-suffix').on('click', () => {
+            const text = $('#ssb-comp-suffix-text').val().trim();
+            if (!text) return notify('warning', '请先在框内输入后段约束内容');
+            const title = prompt('保存为后段约束积木 — 请输入简短名称：', '自定义后段收束');
+            if (!title) return;
+            getSettings().composer.suffixBlocks.push({
+                id: `sfx_${Date.now().toString(36)}`,
+                title: title.trim(),
+                content: text,
+            });
+            saveGlobalSettings();
+            renderComposerSection();
+            notify('success', '已保存后段约束积木');
+        });
+        $('#ssb-comp-fill-btn').on('click', () => {
+            const composed = buildComposedPromptText();
+            if (!composed.trim()) return notify('warning', '组合内容为空，请先填写或勾选积木');
+            sendPromptObjectToChatInput('三段式组合指令', composed, null);
+        });
+        $('#ssb-comp-copy-btn').on('click', async () => {
+            const composed = buildComposedPromptText();
+            if (!composed.trim()) return notify('warning', '组合内容为空');
+            const ok = await copyText(composed);
+            notify(ok ? 'success' : 'error', ok ? '已复制完整组合指令' : '复制失败');
+        });
+        $('#ssb-comp-save-prompt').on('click', () => {
+            const composed = buildComposedPromptText();
+            if (!composed.trim()) return notify('warning', '组合内容为空');
+            const title = prompt('将组合结果存入【专项指令库】— 请输入指令标题：', `组合番外指令 #${getSettings().prompts.length + 1}`);
+            if (!title) return;
+            const cfg = getSettings();
+            cfg.prompts.unshift({
+                id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                title: title.trim(),
+                content: composed,
+            });
+            saveGlobalSettings();
+            renderPromptsPanel();
+            notify('success', '已将组合指令存入专项指令库');
+        });
+
+        // 指令集导出与导入弹窗事件
+        $('#ssb-open-prompts-io').on('click', () => $('#ssb-prompts-io-backdrop').addClass('open'));
+        $('#ssb-prompts-io-close').on('click', () => $('#ssb-prompts-io-backdrop').removeClass('open'));
+        $('#ssb-prompts-io-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) $('#ssb-prompts-io-backdrop').removeClass('open');
+        });
+        $('#ssb-pio-download').on('click', () => {
+            const payload = buildPromptsExportPayload($('#ssb-pio-scope').val(), $('#ssb-pio-format').val());
+            if (!payload) return notify('warning', '当前所选范围没有可导出的指令');
+            triggerSmartDownloadOrShare(payload.filename, payload.content, payload.mime, '番外录指令集');
+        });
+        $('#ssb-pio-copy').on('click', async () => {
+            const payload = buildPromptsExportPayload($('#ssb-pio-scope').val(), $('#ssb-pio-format').val());
+            if (!payload) return notify('warning', '当前所选范围没有可导出的指令');
+            const ok = await copyText(payload.content);
+            notify(ok ? 'success' : 'error', ok ? '已复制导出指令内容' : '复制失败');
+        });
+        $('#ssb-pio-pick-file').on('click', () => $('#ssb-pio-file-input').click());
+        $('#ssb-pio-file-input').on('change', async function () {
+            const file = this.files?.[0];
+            if (file) {
+                try {
+                    const res = importPromptsJsonText(await file.text());
+                    renderPromptsPanel();
+                    $('#ssb-prompts-io-backdrop').removeClass('open');
+                    notify('success', `导入完成：新增 ${res.addedTpl} 条模板、${res.addedPr} 条指令`);
+                } catch (err) {
+                    notify('error', `指令 JSON 解析失败：${err.message}`);
+                }
+            }
+            $(this).val('');
+        });
+        $('#ssb-pio-paste-btn').on('click', () => {
+            const raw = $('#ssb-pio-paste-input').val().trim();
+            if (!raw) return notify('warning', '请先粘贴指令 JSON');
+            try {
+                const res = importPromptsJsonText(raw);
+                $('#ssb-pio-paste-input').val('');
+                $('#ssb-prompts-io-backdrop').removeClass('open');
+                renderPromptsPanel();
+                notify('success', `导入完成：新增 ${res.addedTpl} 条模板、${res.addedPr} 条指令`);
+            } catch (err) {
+                notify('error', `指令 JSON 解析失败：${err.message}`);
+            }
+        });
+
+        // 专项指令库保存
+        $('#ssb-prompt-save-btn').on('click', () => {
+            const title = $('#ssb-prompt-title-input').val().trim();
+            const content = $('#ssb-prompt-content-input').val().trim();
+            if (!content) return notify('warning', '请先粘贴提示词内容');
+            const cfg = getSettings();
+            if (state.editingPromptId) {
+                const target = cfg.prompts.find((p) => p.id === state.editingPromptId);
+                if (target) {
+                    target.title = title || '未命名指令';
+                    target.content = content;
+                }
+                state.editingPromptId = null;
+                notify('success', '指令已更新');
+            } else {
+                cfg.prompts.unshift({
+                    id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                    title: title || `番外指令 #${cfg.prompts.length + 1}`,
+                    content,
+                });
+                notify('success', '已添加到指令库');
+            }
+            $('#ssb-prompt-title-input').val('');
+            $('#ssb-prompt-content-input').val('');
+            saveGlobalSettings();
+            renderPromptsPanel();
+        });
+        $('#ssb-prompt-cancel-btn').on('click', () => {
+            state.editingPromptId = null;
+            $('#ssb-prompt-title-input').val('');
+            $('#ssb-prompt-content-input').val('');
+            renderPromptsPanel();
+        });
+
+        // 正则分组切换、一键清空正则、恢复默认与导入导出
+        $('#ssb-opt-st-native-render').on('change', function () {
+            const cfg = getSettings();
+            cfg.appearance.useSTNativeRender = $(this).is(':checked');
+            saveGlobalSettings();
+            notify('info', cfg.appearance.useSTNativeRender ? '已开启酒馆原生正则与状态栏联动' : '已关闭酒馆原生联动');
+        });
+
+        $('#ssb-rx-grp-add-btn').on('click', () => {
+            const name = prompt('新建正则分组 — 请输入分组名称（如：古风卡片组 / 现代论坛体组）：');
+            if (!name || !name.trim()) return;
+            const cfg = getSettings();
+            const newGrp = {
+                id: `grp_${Date.now().toString(36)}`,
+                name: name.trim(),
+                enabled: true,
+            };
+            cfg.regexGroups.push(newGrp);
+            state.viewingRegexGroupId = newGrp.id;
+            saveGlobalSettings();
+            renderRegexPanel();
+            notify('success', `已创建正则分组「${newGrp.name}」`);
+        });
+
+        $('#ssb-rx-grp-solo-btn').on('click', () => {
+            const cfg = getSettings();
+            const target = cfg.regexGroups.find((g) => g.id === state.viewingRegexGroupId);
+            if (!target) return;
+            cfg.regexGroups.forEach((g) => {
+                g.enabled = g.id === target.id;
+            });
+            state.readerRegexOverride = '__ACTIVE__';
+            saveGlobalSettings();
+            renderRegexPanel();
+            notify('success', `已一键切换为独享开启：「${target.name}」`);
+        });
+
+        $('#ssb-rx-grp-del-btn').on('click', () => {
+            const cfg = getSettings();
+            if (cfg.regexGroups.length <= 1) return notify('warning', '至少保留一个默认正则分组');
+            const target = cfg.regexGroups.find((g) => g.id === state.viewingRegexGroupId);
+            if (!target) return;
+            if (!confirm(`确定删除正则分组「${target.name}」及其组内规则吗？`)) return;
+            cfg.regexRules = cfg.regexRules.filter((r) => r.groupId !== target.id);
+            cfg.regexGroups = cfg.regexGroups.filter((g) => g.id !== target.id);
+            state.viewingRegexGroupId = '__ALL__';
+            saveGlobalSettings();
+            renderRegexPanel();
+            notify('info', `已删除分组「${target.name}」`);
+        });
+
+        // 一键清空正则
+        $('#ssb-rx-clear-all-btn').on('click', () => {
+            const cfg = getSettings();
+            if (!cfg.regexRules.length) return notify('info', '当前正则列表已经是空的');
+            if (state.viewingRegexGroupId !== '__ALL__') {
+                const grp = cfg.regexGroups.find((g) => g.id === state.viewingRegexGroupId);
+                const grpCount = cfg.regexRules.filter((r) => r.groupId === state.viewingRegexGroupId).length;
+                if (!grpCount) return notify('info', '当前分组内没有正则规则');
+                if (!confirm(`确定一键清空分组「${grp?.name || ''}」下的全部 ${grpCount} 条正则规则吗？`)) return;
+                cfg.regexRules = cfg.regexRules.filter((r) => r.groupId !== state.viewingRegexGroupId);
+                notify('success', `已清空分组「${grp?.name || ''}」下的正则规则`);
+            } else {
+                if (!confirm(`确定一键清空全部 ${cfg.regexRules.length} 条番外录独立正则规则吗？（不会影响酒馆自身的全局正则，且可随时点“恢复默认”找回内置规则）`)) return;
+                cfg.regexRules = [];
+                notify('success', '已一键清空全部独立正则规则');
+            }
+            state.editingRegexId = null;
+            resetRegexForm();
+            saveGlobalSettings();
+            renderRegexPanel();
+        });
+
+        $('#ssb-rx-restore-defaults').on('click', () => {
+            const cfg = getSettings();
+            for (const dg of DEFAULT_REGEX_GROUPS) {
+                if (!cfg.regexGroups.some((g) => g.id === dg.id)) cfg.regexGroups.push({ ...dg });
+            }
+            let restored = 0;
+            for (const dr of DEFAULT_REGEX_RULES) {
+                if (!cfg.regexRules.some((r) => r.pattern === dr.pattern)) {
+                    cfg.regexRules.push({ ...dr });
+                    restored++;
+                }
+            }
+            saveGlobalSettings();
+            renderRegexPanel();
+            notify('success', restored > 0 ? `已恢复 ${restored} 条默认内置规则` : '默认内置规则均已存在');
+        });
+
+        $('#ssb-rx-open-import').on('click', () => $('#ssb-rx-import-backdrop').addClass('open'));
+        $('#ssb-rx-import-close').on('click', () => $('#ssb-rx-import-backdrop').removeClass('open'));
+        $('#ssb-rx-import-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) $('#ssb-rx-import-backdrop').removeClass('open');
+        });
+        $('#ssb-rx-pick-file').on('click', () => $('#ssb-rx-file-input').click());
+
+        const handleRegexJsonImport = (rawText) => {
+            try {
+                const cfg = getSettings();
+                const newGrpName = $('#ssb-rx-import-newgrp').val().trim();
+                let targetGroupId =
+                    state.viewingRegexGroupId !== '__ALL__' ? state.viewingRegexGroupId : cfg.regexGroups[0].id;
+
+                if (newGrpName) {
+                    const exist = cfg.regexGroups.find((g) => g.name === newGrpName);
+                    if (exist) {
+                        targetGroupId = exist.id;
+                    } else {
+                        const created = { id: `grp_${Date.now().toString(36)}`, name: newGrpName, enabled: true };
+                        cfg.regexGroups.push(created);
+                        targetGroupId = created.id;
+                    }
+                    state.viewingRegexGroupId = targetGroupId;
+                }
+
+                const rules = parseImportedRegexRules(rawText, targetGroupId);
+                if (!rules.length) {
+                    notify('warning', '未识别到有效的正则规则');
+                    return false;
+                }
+                let added = 0;
+                for (const r of rules) {
+                    const dup = cfg.regexRules.some((ex) => ex.pattern === r.pattern && ex.groupId === r.groupId);
+                    if (!dup) {
+                        cfg.regexRules.push(r);
+                        added++;
+                    }
+                }
+                $('#ssb-rx-import-newgrp').val('');
+                saveGlobalSettings();
+                renderRegexPanel();
+                notify('success', `成功导入 ${added} 条正则规则`);
+                return true;
+            } catch (err) {
+                notify('error', `JSON 解析失败：${err.message}`);
+                return false;
+            }
+        };
+
+        $('#ssb-rx-file-input').on('change', async function () {
+            const file = this.files?.[0];
+            if (file) {
+                const ok = handleRegexJsonImport(await file.text());
+                if (ok) $('#ssb-rx-import-backdrop').removeClass('open');
+            }
+            $(this).val('');
+        });
+        $('#ssb-rx-paste-import-btn').on('click', () => {
+            const raw = $('#ssb-rx-paste-input').val().trim();
+            if (!raw) return notify('warning', '请先粘贴 JSON 内容');
+            if (handleRegexJsonImport(raw)) {
+                $('#ssb-rx-paste-input').val('');
+                $('#ssb-rx-import-backdrop').removeClass('open');
+            }
+        });
+        $('#ssb-rx-export-json').on('click', () => {
+            const cfg = getSettings();
+            const list =
+                state.viewingRegexGroupId === '__ALL__'
+                    ? cfg.regexRules
+                    : cfg.regexRules.filter((r) => r.groupId === state.viewingRegexGroupId);
+            const filename = `番外录正则_${formatNow().replace(/[: ]/g, '-')}.json`;
+            triggerSmartDownloadOrShare(filename, JSON.stringify(list, null, 2), 'application/json;charset=utf-8', '番外录正则规则');
+        });
+
+        $('#ssb-rx-mode').on('change', syncRegexModeFields);
+        $('#ssb-rx-save-btn').on('click', () => {
+            const name = $('#ssb-rx-name').val().trim() || '自定义正则规则';
+            const groupId = $('#ssb-rx-group-select').val() || getSettings().regexGroups[0].id;
+            const rawPattern = $('#ssb-rx-pattern').val().trim();
+            const rawFlags = $('#ssb-rx-flags').val().trim() || 'gi';
+            const mode = $('#ssb-rx-mode').val() || 'fold';
+            const replaceString = $('#ssb-rx-replace').val();
+
+            if (!rawPattern) return notify('warning', '请填写正则表达式');
+            const { pattern, flags } = parseRegexLiteral(rawPattern, rawFlags);
+            try {
+                buildSafeRegex(pattern, flags);
+            } catch (err) {
+                return notify('error', `正则表达式语法错误：${err.message}`);
+            }
+
+            const cfg = getSettings();
+            if (state.editingRegexId) {
+                const target = cfg.regexRules.find((r) => r.id === state.editingRegexId);
+                if (target) {
+                    target.name = name;
+                    target.groupId = groupId;
+                    target.pattern = pattern;
+                    target.flags = flags;
+                    target.mode = mode;
+                    target.replaceString = replaceString;
+                }
+                state.editingRegexId = null;
+                notify('success', '正则规则已更新');
+            } else {
+                cfg.regexRules.push({
+                    id: `rx_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                    groupId,
+                    name,
+                    pattern,
+                    flags,
+                    mode,
+                    replaceString,
+                    trimStrings: [],
+                    enabled: true,
+                });
+                notify('success', '正则规则已添加');
+            }
+            resetRegexForm();
+            saveGlobalSettings();
+            renderRegexPanel();
+        });
+        $('#ssb-rx-cancel-btn').on('click', () => {
+            state.editingRegexId = null;
+            resetRegexForm();
+            renderRegexPanel();
+        });
+
+        $('#ssb-rx-test-btn').on('click', () => {
+            const rawPattern = $('#ssb-rx-pattern').val().trim();
+            const rawFlags = $('#ssb-rx-flags').val().trim() || 'gi';
+            const mode = $('#ssb-rx-mode').val() || 'fold';
+            const replaceString = $('#ssb-rx-replace').val();
+            const sample = $('#ssb-rx-test-input').val();
+            const $out = $('#ssb-rx-test-output');
+            const $preview = $('#ssb-rx-test-preview');
+
+            if (!rawPattern) {
+                if (sample.trim()) {
+                    $out.text('已使用当前完整隔离渲染管线预览：');
+                    $preview.html(renderStoryContent(sample, true, getCtx().name2 || '')).show();
+                    hydrateShadowIslands($preview[0]);
+                    return;
+                }
+                $out.text('请填写正则表达式，或直接粘贴含 HTML/状态栏的文本测试渲染效果。');
+                $preview.hide();
+                return;
+            }
+            try {
+                const { pattern, flags } = parseRegexLiteral(rawPattern, rawFlags);
+                const rx = buildSafeRegex(pattern, flags);
+                const matches = [...sample.matchAll(rx)].map((m) => m[0]).filter(Boolean);
+                if (!matches.length) {
+                    $out.text('未匹配到任何内容。');
+                    $preview.hide();
+                    return;
+                }
+                const firstPreview = matches[0].slice(0, 60).replace(/\n/g, ' ');
+                $out.text(`匹配成功：共命中 ${matches.length} 处（首处：“${firstPreview}${matches[0].length > 60 ? '...' : ''}”）`);
+
+                if (mode === 'render') {
+                    const rendered = runSingleRegexRule(sample, pattern, flags, replaceString, []);
+                    if (/<style\b/i.test(rendered)) {
+                        const sid = `ssb_sh_${++state.shadowSeq}`;
+                        state.pendingShadowIslands.set(sid, sanitizeRenderedHtml(rendered, true));
+                        $preview.html(`<div class="ssb-shadow-host" data-ssb-shadow-id="${sid}"></div>`).show();
+                        hydrateShadowIslands($preview[0]);
+                    } else {
+                        $preview.html(`<div class="ssb-html-island">${sanitizeRenderedHtml(rendered, true)}</div>`).show();
+                    }
+                } else {
+                    $preview.hide();
+                }
+            } catch (err) {
+                $out.text(`语法错误：${err.message}`);
+                $preview.hide();
+            }
+        });
+
+        // 主 Tab 切换
+        $('.ssb-tab').on('click', function () {
+            stopAutoScroll();
+            state.activeTab = $(this).data('tab');
+            renderAll();
+        });
+
+        mountEntranceButtons();
+        setTimeout(mountEntranceButtons, 1500);
+
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', syncVisualViewportHeight);
+        }
+        window.addEventListener('resize', syncVisualViewportHeight);
+    }
+
+    function bindEvents() {
+        const ctx = getCtx();
+        const { eventSource, eventTypes } = ctx;
+        if (!eventSource || !eventTypes) return;
+
+        const onGenerated = () => {
+            if (!state.captureEnabled) return;
+            setTimeout(() => captureLatestAssistantMessage(false), 140);
+        };
+
+        if (eventTypes.GENERATION_ENDED) {
+            eventSource.on(eventTypes.GENERATION_ENDED, onGenerated);
+        } else if (eventTypes.MESSAGE_RECEIVED) {
+            eventSource.on(eventTypes.MESSAGE_RECEIVED, onGenerated);
+        }
+
+        if (eventTypes.CHAT_CHANGED) {
+            eventSource.on(eventTypes.CHAT_CHANGED, () => {
+                state.lastCapturedHash = '';
+                if ($('#ssb-modal-overlay').hasClass('open')) {
+                    renderAll();
+                }
+            });
+        }
+    }
+
+    jQuery(async () => {
+        await loadGlobalShelf();
+        mountUI();
+        bindEvents();
+        syncCaptureUI();
+        applyAppearance();
+        console.log('[SideStory Box v3.0] 番外录插件已加载（藏书阁双视图 + 12主题 + 翻页/悬浮窗 + 移动端互通）');
+    });
+})();
