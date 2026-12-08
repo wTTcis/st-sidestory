@@ -5,23 +5,74 @@
     const STORE_NAME = 'stories';
 
     // =========================================================================
-    // 0. 12 款精品书卷主题（6 日间 + 6 夜间）与核心常量定义
+    // 0. 14 款组件级材质主题（7 日间 + 7 夜间）、平滑映射与预设色板定义
     // =========================================================================
     const THEMES = [
-        // 日间书卷系列 (6 款)
-        { id: 'parchment-light', name: '宣纸线装', sub: '古风朱砂', mode: 'light', bg: '#faf5e8', fg: '#2c241b', accent: '#8c4a27' },
-        { id: 'ruyao-light', name: '宋锦汝窑', sub: '清冷天青', mode: 'light', bg: '#f2f7f6', fg: '#1e2b2a', accent: '#35726d' },
-        { id: 'ivory-light', name: '浮光素白', sub: '现代极简', mode: 'light', bg: '#ffffff', fg: '#18191c', accent: '#2563eb' },
-        { id: 'sakura-light', name: '落樱茶白', sub: '温柔雾粉', mode: 'light', bg: '#fdf7f8', fg: '#332226', accent: '#b05269' },
-        { id: 'bamboo-light', name: '竹林听雨', sub: '松竹护眼', mode: 'light', bg: '#f1f7f0', fg: '#1d2c1f', accent: '#2e6b3e' },
-        { id: 'vellum-light', name: '羊皮古卷', sub: '西幻烫金', mode: 'light', bg: '#f3ead6', fg: '#2b2114', accent: '#7c4d1e' },
-        // 夜间沉浸系列 (6 款)
-        { id: 'ink-dark', name: '墨韵鎏金', sub: '暗夜藏书', mode: 'dark', bg: '#191b21', fg: '#e8e6e1', accent: '#d9b26f' },
-        { id: 'night-sepia', name: '夜读暖烛', sub: '零蓝光暖棕', mode: 'dark', bg: '#221c17', fg: '#e6d8c5', accent: '#d49563' },
-        { id: 'pine-dark', name: '苍山松烟', sub: '深林青玉', mode: 'dark', bg: '#16201d', fg: '#d7e4df', accent: '#63b094' },
-        { id: 'starry-dark', name: '深海星穹', sub: '静谧午夜', mode: 'dark', bg: '#141c2c', fg: '#dce4f2', accent: '#6ca0f6' },
-        { id: 'zitan-dark', name: '紫檀幽梦', sub: '微醺鸢尾', mode: 'dark', bg: '#1f1826', fg: '#e6ddf0', accent: '#b78df0' },
-        { id: 'pure-black', name: '纯黑极简', sub: 'OLED 省电', mode: 'dark', bg: '#070707', fg: '#e5e5e5', accent: '#f5f5f5' },
+        // 日间系列 (7 款)
+        { id: 'liquid-light', style: 'liquid', name: '液态毛玻璃', shortName: '毛玻璃', sub: '暖雾半透磨砂', mode: 'light', bg: '#f2ece4', fg: '#2e2925', accent: '#a6846e', pairId: 'liquid-dark' },
+        { id: 'eink-light', style: 'eink', name: '极简线条', shortName: '极简', sub: '素纸几何微标', mode: 'light', bg: '#f6f5f0', fg: '#242320', accent: '#3d3b36', pairId: 'eink-dark' },
+        { id: 'journal-light', style: 'journal', name: '莫兰迪手账', shortName: '手账', sub: '斜纹胶带贴纸', mode: 'light', bg: '#faf4ea', fg: '#423b34', accent: '#c4877e', pairId: 'journal-dark' },
+        { id: 'magazine-light', style: 'magazine', name: '现代报刊', shortName: '报刊', sub: '双线刊头衬线', mode: 'light', bg: '#f3efe6', fg: '#1e1c1a', accent: '#735c53', pairId: 'magazine-dark' },
+        { id: 'neumorph-light', style: 'neumorph', name: '暖调柔胶', shortName: '柔胶', sub: '燕麦浮雕凹槽', mode: 'light', bg: '#efeae2', fg: '#453e37', accent: '#9e826b', pairId: 'neumorph-dark' },
+        { id: 'neon-light', style: 'neon', name: '星夜卷轴', shortName: '星卷', sub: '柔紫星轨微光', mode: 'light', bg: '#f2f0f6', fg: '#2d2938', accent: '#7f6d9e', pairId: 'neon-dark' },
+        { id: 'tavern-light', style: 'tavern', name: '酒馆冷白', shortName: '黑白', sub: '利落极简灰白', mode: 'light', bg: '#f4f5f6', fg: '#141416', accent: '#1e2024', pairId: 'tavern-dark' },
+        // 夜间系列 (7 款)
+        { id: 'liquid-dark', style: 'liquid', name: '夜雾毛玻璃', shortName: '毛玻璃', sub: '琥珀暗透磨砂', mode: 'dark', bg: '#1b1817', fg: '#f2eee8', accent: '#cdb39b', pairId: 'liquid-light' },
+        { id: 'eink-dark', style: 'eink', name: '暗夜极简', shortName: '极简', sub: '乌木几何线条', mode: 'dark', bg: '#181817', fg: '#dad9d2', accent: '#c4c2b8', pairId: 'eink-light' },
+        { id: 'journal-dark', style: 'journal', name: '可可手账', shortName: '手账', sub: '暖奶咖便签贴', mode: 'dark', bg: '#24201e', fg: '#ece4dc', accent: '#d49b92', pairId: 'journal-light' },
+        { id: 'magazine-dark', style: 'magazine', name: '铅字夜刊', shortName: '报刊', sub: '油墨双线副刊', mode: 'dark', bg: '#191817', fg: '#eae6dd', accent: '#b39b90', pairId: 'magazine-light' },
+        { id: 'neumorph-dark', style: 'neumorph', name: '暖炭柔胶', shortName: '柔胶', sub: '暗褐微雕质感', mode: 'dark', bg: '#262320', fg: '#e0dad0', accent: '#bfa38a', pairId: 'neumorph-light' },
+        { id: 'neon-dark', style: 'neon', name: '暮光星卷', shortName: '星卷', sub: '紫檀香槟星轨', mode: 'dark', bg: '#1c1921', fg: '#ebe6f0', accent: '#d8c295', pairId: 'neon-light' },
+        { id: 'tavern-dark', style: 'tavern', name: '酒馆炭黑', shortName: '黑白', sub: '纯净中性暗黑', mode: 'dark', bg: '#141415', fg: '#f1f1f3', accent: '#e4e4e7', pairId: 'tavern-light' },
+    ];
+
+    const LEGACY_THEME_MAP = {
+        'parchment-light': 'magazine-light',
+        'ruyao-light': 'eink-light',
+        'ivory-light': 'tavern-light',
+        'sakura-light': 'journal-light',
+        'bamboo-light': 'neumorph-light',
+        'vellum-light': 'liquid-light',
+        'ink-dark': 'tavern-dark',
+        'night-sepia': 'liquid-dark',
+        'pine-dark': 'journal-dark',
+        'starry-dark': 'neon-dark',
+        'zitan-dark': 'magazine-dark',
+        'pure-black': 'eink-dark',
+    };
+
+    const ACCENT_PRESETS = [
+        { name: '暖陶灰', hex: '#b8a398' },
+        { name: '蜜桃粉', hex: '#c88d86' },
+        { name: '鼠尾草', hex: '#86a388' },
+        { name: '星光金', hex: '#cbb382' },
+        { name: '藕荷紫', hex: '#9e8bb5' },
+        { name: '朱砂印', hex: '#9e4c43' },
+        { name: '雾暖灰', hex: '#8f8880' },
+    ];
+
+    const BG_PRESETS_LIGHT = [
+        { name: '宣纸米', hex: '#f1eadf' },
+        { name: '奶油燕麦', hex: '#f5efe6' },
+        { name: '杏仁暖白', hex: '#faf4ea' },
+        { name: '暖杏纸', hex: '#f6ede0' },
+        { name: '樱花粉雾', hex: '#f7ecee' },
+        { name: '暖桃粉雾', hex: '#f6eae6' },
+        { name: '羊皮黄', hex: '#f2e4cc' },
+        { name: '浅驼暖沙', hex: '#ede2d2' },
+        { name: '浅藕荷', hex: '#f2ecf4' },
+        { name: '暖雾灰', hex: '#efeeec' },
+    ];
+
+    const BG_PRESETS_DARK = [
+        { name: '炭墨黑', hex: '#151413' },
+        { name: '乌木暖炭', hex: '#191817' },
+        { name: '暖岩灰', hex: '#211f1d' },
+        { name: '暖咖褐', hex: '#1f1b18' },
+        { name: '焦糖可可', hex: '#26201c' },
+        { name: '胡桃深棕', hex: '#241d18' },
+        { name: '暮光紫灰', hex: '#221e26' },
+        { name: '暗红檀', hex: '#261d1e' },
     ];
 
     const FONT_FAMILIES = {
@@ -175,8 +226,8 @@
 
     const DEFAULT_APPEARANCE = {
         theme: 'follow-st',
-        lastDarkTheme: 'ink-dark',
-        lastLightTheme: 'parchment-light',
+        lastDarkTheme: 'liquid-dark',
+        lastLightTheme: 'liquid-light',
         shelfViewMode: 'hall', // 'hall' (拟物藏书架网格) | 'split' (分栏目录)
         readingMode: 'scroll', // 'scroll' (滚动) | 'paged' (左右翻页)
         immersiveSidebarHidden: false,
@@ -188,9 +239,11 @@
         paragraphIndent: true,
         showModelColophon: true,
         floatOpacity: 0.96,
+        customAccent: '',
+        customThemeBg: '',
         useCustomColors: false,
-        customBg: '#191b21',
-        customText: '#dfdCD5',
+        customBg: '#1b1817',
+        customText: '#e8e2da',
         useSTNativeRender: true,
         exportCleanFolded: false,
         exportIncludePrompt: true,
@@ -444,6 +497,10 @@
         '--ssb-accent',
         '--ssb-accent-soft',
         '--ssb-accent-text',
+        '--ssb-neu-out',
+        '--ssb-neu-out-sm',
+        '--ssb-neu-in',
+        '--ssb-shadow',
     ];
 
     // =========================================================================
@@ -656,6 +713,24 @@
         } else {
             cfg.appearance = { ...DEFAULT_APPEARANCE, ...cfg.appearance };
         }
+        if (LEGACY_THEME_MAP[cfg.appearance.theme]) {
+            cfg.appearance.theme = LEGACY_THEME_MAP[cfg.appearance.theme];
+        }
+        if (LEGACY_THEME_MAP[cfg.appearance.lastDarkTheme]) {
+            cfg.appearance.lastDarkTheme = LEGACY_THEME_MAP[cfg.appearance.lastDarkTheme];
+        }
+        if (LEGACY_THEME_MAP[cfg.appearance.lastLightTheme]) {
+            cfg.appearance.lastLightTheme = LEGACY_THEME_MAP[cfg.appearance.lastLightTheme];
+        }
+        if (cfg.appearance.theme !== 'follow-st' && !THEMES.some((t) => t.id === cfg.appearance.theme)) {
+            cfg.appearance.theme = 'liquid-dark';
+        }
+        if (!THEMES.some((t) => t.id === cfg.appearance.lastDarkTheme)) {
+            cfg.appearance.lastDarkTheme = 'liquid-dark';
+        }
+        if (!THEMES.some((t) => t.id === cfg.appearance.lastLightTheme)) {
+            cfg.appearance.lastLightTheme = 'liquid-light';
+        }
         return cfg;
     }
 
@@ -690,6 +765,109 @@
 
     function sanitizeFilename(name) {
         return String(name || '番外').replace(/[\\/:*?"<>|]/g, '_').slice(0, 68);
+    }
+
+    const ICON_PATHS = {
+        float: '<rect width="18" height="14" x="3" y="3" rx="2"/><rect width="9" height="6" x="12" y="13" rx="1.5"/>',
+        sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+        moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+        palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2Z"/>',
+        close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+        book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+        layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+        sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+        grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+        list: '<line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/>',
+        search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+        bolt: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+        checkSquare: '<path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+        download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+        upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
+        arrowUpDown: '<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>',
+        tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+        star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+        starFilled: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" fill="currentColor"/>',
+        trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+        scroll: '<path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>',
+        play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+        pause: '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
+        copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+        edit: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+        arrowLeft: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+        arrowUp: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+        chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+        chevronRight: '<path d="m9 18 6-6-6-6"/>',
+        send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+        save: '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
+        folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+        rotateCcw: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+        sidebar: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+        maximize: '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>',
+        minus: '<path d="M5 12h14"/>',
+        grip: '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
+        pipette: '<path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/>',
+        sliders: '<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/>',
+        inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+        smartphone: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
+        check: '<path d="M20 6 9 17l-5-5"/>',
+    };
+
+    function iconSvg(name, extraClass = '') {
+        const body = ICON_PATHS[name] || ICON_PATHS.sparkles;
+        return `<svg class="ssb-icon ${extraClass}" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+    }
+
+    function formatVarsPillHtml(rawText) {
+        return escapeHtml(rawText).replace(/\{\{\s*(char|user|cursor)\s*\}\}/gi, (_, key) => {
+            const lower = key.toLowerCase();
+            return `<span class="ssb-var-pill">{{${escapeHtml(lower)}}}</span>`;
+        });
+    }
+
+    function parseHex(hex) {
+        const clean = String(hex || '#888888').replace('#', '').trim();
+        const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean.padEnd(6, '0').slice(0, 6);
+        const num = parseInt(full, 16) || 0;
+        return {
+            r: (num >> 16) & 255,
+            g: (num >> 8) & 255,
+            b: num & 255,
+        };
+    }
+
+    function rgbToHex(r, g, b) {
+        const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+        return '#' + [clamp(r), clamp(g), clamp(b)].map((v) => v.toString(16).padStart(2, '0')).join('');
+    }
+
+    function hexToRgba(hex, alpha) {
+        const { r, g, b } = parseHex(hex);
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+
+    function mixHex(hexA, hexB, weightA) {
+        const a = parseHex(hexA);
+        const b = parseHex(hexB);
+        const w = Math.max(0, Math.min(1, weightA));
+        return rgbToHex(
+            a.r * w + b.r * (1 - w),
+            a.g * w + b.g * (1 - w),
+            a.b * w + b.b * (1 - w)
+        );
+    }
+
+    function shiftHex(hex, delta) {
+        const { r, g, b } = parseHex(hex);
+        return rgbToHex(r + delta, g + delta, b + delta);
+    }
+
+    function relativeLuminance(hex) {
+        const { r, g, b } = parseHex(hex);
+        const norm = (v) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * norm(r) + 0.7152 * norm(g) + 0.0722 * norm(b);
     }
 
     async function copyText(text) {
@@ -1409,7 +1587,7 @@
         const scopeEl = document.getElementById('ssb-modal') || document.body;
         const cs = getComputedStyle(scopeEl);
         const textCol = cs.getPropertyValue('--ssb-text-content').trim() || '#e4e4e7';
-        const surfaceCol = cs.getPropertyValue('--ssb-bg-fold').trim() || '#181a20';
+        const surfaceCol = cs.getPropertyValue('--ssb-bg-fold').trim() || '#1b1817';
         const borderCol = cs.getPropertyValue('--ssb-border').trim() || 'rgba(128,128,128,0.25)';
         const accentCol = cs.getPropertyValue('--ssb-accent').trim() || '#d9b26f';
         const fontSize = cs.getPropertyValue('--ssb-font-size').trim() || '15px';
@@ -1752,16 +1930,18 @@ ${sectionsHtml}
     function buildStandaloneHtmlDocument(stories, docTitle, options) {
         const app = getSettings().appearance;
         const isFollow = app.theme === 'follow-st';
-        const themeMeta = THEMES.find((t) => t.id === app.theme) || THEMES[0];
+        const resolvedId = LEGACY_THEME_MAP[app.theme] || app.theme;
+        const themeMeta = THEMES.find((t) => t.id === resolvedId) || THEMES[0];
 
-        const bg = app.useCustomColors ? app.customBg : isFollow ? stThemeSnapshot.sheetBg : themeMeta.bg;
+        const baseBg = app.customThemeBg || (isFollow ? stThemeSnapshot.sheetBg : themeMeta.bg);
+        const bg = app.useCustomColors ? app.customBg : baseBg;
         const fg = app.useCustomColors ? app.customText : isFollow ? stThemeSnapshot.text : themeMeta.fg;
         const isDark = isFollow ? stThemeSnapshot.isDark : themeMeta.mode === 'dark' && !app.useCustomColors;
-        const pageBg = isFollow ? stThemeSnapshot.bg : isDark ? '#0e0f13' : '#e8e2d5';
+        const pageBg = app.customThemeBg || (isFollow ? stThemeSnapshot.bg : isDark ? '#181716' : '#f2ece4');
         const foldBg = isDark ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.04)';
-        const borderCol = isFollow ? stThemeSnapshot.border : isDark ? '#2d313b' : '#d5cbb8';
-        const mutedCol = isFollow ? stThemeSnapshot.muted : isDark ? '#989da8' : '#746958';
-        const accentCol = isFollow ? stThemeSnapshot.accent : themeMeta.accent;
+        const borderCol = isFollow ? stThemeSnapshot.border : isDark ? '#383430' : '#d5cbb8';
+        const mutedCol = isFollow ? stThemeSnapshot.muted : isDark ? '#9e958b' : '#746958';
+        const accentCol = app.customAccent || (isFollow ? stThemeSnapshot.accent : themeMeta.accent);
         const fontFam = FONT_FAMILIES[app.fontFamily] || FONT_FAMILIES.serif;
         const indentCss = options.indent ? 'text-indent: 2em;' : 'text-indent: 0;';
 
@@ -2398,7 +2578,7 @@ ${articlesHtml}
     }
 
     // =========================================================================
-    // 8. 外观、12 款主题应用（主窗口与悬浮阅读小窗同步渲染）
+    // 8. 外观、14 款组件级主题应用（主窗口与悬浮阅读小窗同步渲染）
     // =========================================================================
     function applyThemeVarsToScope(el, app, palette, resolvedFont) {
         if (!el) return;
@@ -2406,16 +2586,96 @@ ${articlesHtml}
         FOLLOW_VAR_KEYS.forEach((k) => el.style.removeProperty(k));
 
         let isDarkNow = true;
+        let curTheme = null;
+        let curStyle = 'follow-st';
+
         if (isFollow && palette) {
             isDarkNow = palette.isDark;
             el.setAttribute('data-theme', 'follow-st');
+            el.setAttribute('data-style', 'follow-st');
             Object.entries(palette.vars).forEach(([k, v]) => el.style.setProperty(k, v));
         } else {
-            el.setAttribute('data-theme', app.theme);
-            const curTheme = THEMES.find((t) => t.id === app.theme) || THEMES[6];
+            const resolvedId = LEGACY_THEME_MAP[app.theme] || app.theme;
+            curTheme = THEMES.find((t) => t.id === resolvedId) || THEMES.find((t) => t.id === 'liquid-dark') || THEMES[0];
+            curStyle = curTheme.style || 'tavern';
             isDarkNow = curTheme.mode === 'dark';
+            el.setAttribute('data-theme', curTheme.id);
+            el.setAttribute('data-style', curStyle);
         }
         el.setAttribute('data-mode', isDarkNow ? 'dark' : 'light');
+
+        const baseAccent = isFollow ? (palette?.snapshot?.accent || stThemeSnapshot.accent) : curTheme.accent;
+        const baseBg = isFollow ? (palette?.snapshot?.bg || stThemeSnapshot.bg) : curTheme.bg;
+        const effectiveAccent = app.customAccent || baseAccent;
+        const effectiveBg = app.customThemeBg || baseBg;
+
+        // 1) 自定义强调色联动（基于 RGB 相对亮度自动计算高对比 --ssb-accent-text）
+        if (app.customAccent) {
+            el.style.setProperty('--ssb-accent', app.customAccent);
+            el.style.setProperty('--ssb-accent-soft', hexToRgba(app.customAccent, isDarkNow ? 0.18 : 0.14));
+            const accLum = relativeLuminance(app.customAccent);
+            el.style.setProperty('--ssb-accent-text', accLum > 0.42 ? '#161412' : '#fbfaf8');
+        }
+
+        // 2) 自定义主题背景色联动（自动派生纸面/卡片/栏头色调与柔胶凹凸阴影）
+        if (app.customThemeBg) {
+            el.style.setProperty('--ssb-bg', app.customThemeBg);
+            el.style.setProperty('--ssb-bg-reader', app.customThemeBg);
+            el.style.setProperty('--ssb-bg-sidebar', app.customThemeBg);
+            const tintedBase = mixHex(app.customThemeBg, effectiveAccent, 0.94);
+
+            if (curStyle === 'neumorph') {
+                el.style.setProperty('--ssb-bg-header', app.customThemeBg);
+                el.style.setProperty('--ssb-bg-card', app.customThemeBg);
+                el.style.setProperty('--ssb-bg-card-active', shiftHex(tintedBase, isDarkNow ? 8 : -8));
+                el.style.setProperty('--ssb-bg-input', app.customThemeBg);
+                el.style.setProperty('--ssb-bg-sheet', app.customThemeBg);
+                el.style.setProperty('--ssb-bg-fold', shiftHex(tintedBase, isDarkNow ? -5 : -5));
+                const darkShadow = mixHex('#000000', effectiveBg, isDarkNow ? 0.58 : 0.24);
+                const lightShadow = mixHex('#ffffff', effectiveBg, isDarkNow ? 0.14 : 0.72);
+                el.style.setProperty('--ssb-neu-out', `7px 7px 15px ${hexToRgba(darkShadow, 0.62)}, -6px -6px 14px ${hexToRgba(lightShadow, 0.85)}`);
+                el.style.setProperty('--ssb-neu-out-sm', `4px 4px 9px ${hexToRgba(darkShadow, 0.56)}, -3px -3px 8px ${hexToRgba(lightShadow, 0.82)}`);
+                el.style.setProperty('--ssb-neu-in', `inset 4px 4px 8px ${hexToRgba(darkShadow, 0.58)}, inset -4px -4px 8px ${hexToRgba(lightShadow, 0.80)}`);
+                el.style.setProperty('--ssb-shadow', `10px 10px 24px ${hexToRgba(darkShadow, 0.65)}, -8px -8px 20px ${hexToRgba(lightShadow, 0.88)}`);
+            } else if (curStyle === 'eink') {
+                el.style.setProperty('--ssb-bg-card', 'transparent');
+                el.style.setProperty('--ssb-bg-header', shiftHex(tintedBase, isDarkNow ? 5 : -3));
+                el.style.setProperty('--ssb-bg-sheet', shiftHex(tintedBase, isDarkNow ? 9 : 6));
+                el.style.setProperty('--ssb-bg-input', 'transparent');
+                el.style.setProperty('--ssb-bg-fold', shiftHex(tintedBase, isDarkNow ? 14 : -8));
+                el.style.setProperty('--ssb-bg-card-active', shiftHex(tintedBase, isDarkNow ? 16 : -10));
+            } else if (curStyle === 'liquid') {
+                el.style.setProperty('--ssb-bg-header', isDarkNow ? 'rgba(255, 250, 245, 0.095)' : 'rgba(255, 255, 255, 0.44)');
+                el.style.setProperty('--ssb-bg-card', isDarkNow ? 'rgba(255, 250, 245, 0.085)' : 'rgba(255, 255, 255, 0.36)');
+                el.style.setProperty('--ssb-bg-sheet', isDarkNow ? 'rgba(255, 250, 245, 0.105)' : 'rgba(255, 255, 255, 0.48)');
+                el.style.setProperty('--ssb-bg-fold', isDarkNow ? 'rgba(255, 250, 245, 0.06)' : 'rgba(255, 255, 255, 0.30)');
+            } else {
+                el.style.setProperty('--ssb-bg-header', shiftHex(tintedBase, isDarkNow ? 6 : -4));
+                el.style.setProperty('--ssb-bg-card', shiftHex(tintedBase, isDarkNow ? 10 : 8));
+                el.style.setProperty('--ssb-bg-card-active', shiftHex(tintedBase, isDarkNow ? 18 : -10));
+                el.style.setProperty('--ssb-bg-input', shiftHex(tintedBase, isDarkNow ? -4 : 10));
+                el.style.setProperty('--ssb-bg-sheet', shiftHex(tintedBase, isDarkNow ? 8 : 10));
+                el.style.setProperty('--ssb-bg-fold', shiftHex(tintedBase, isDarkNow ? 4 : -6));
+            }
+        }
+
+        // 3) 自适应边框与强调色 color-mix 动态联动
+        if (app.customThemeBg || app.customAccent) {
+            if (curStyle === 'liquid') {
+                const glassBase = isDarkNow ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.74)';
+                el.style.setProperty('--ssb-border', `color-mix(in srgb, ${effectiveAccent} 25%, ${glassBase})`);
+                el.style.setProperty('--ssb-border-strong', `color-mix(in srgb, ${effectiveAccent} 45%, ${glassBase})`);
+            } else {
+                el.style.setProperty(
+                    '--ssb-border',
+                    `color-mix(in srgb, ${effectiveAccent} 25%, color-mix(in srgb, var(--ssb-text) 12%, ${effectiveBg}))`
+                );
+                el.style.setProperty(
+                    '--ssb-border-strong',
+                    `color-mix(in srgb, ${effectiveAccent} 42%, color-mix(in srgb, var(--ssb-text) 18%, ${effectiveBg}))`
+                );
+            }
+        }
 
         el.style.setProperty('--ssb-font-size', `${app.fontSize}px`);
         el.style.setProperty('--ssb-line-height', String(app.lineHeight));
@@ -2464,7 +2724,15 @@ ${articlesHtml}
 
         $('.ssb-book-content').toggleClass('no-indent', !app.paragraphIndent);
 
-        $('#ssb-daynight-btn').html(isDarkNow ? '☀ 日间' : '☾ 夜间');
+        $('#ssb-daynight-btn').html(
+            isDarkNow
+                ? `${iconSvg('sun')}<span class="ssb-btn-label-pc">日间</span>`
+                : `${iconSvg('moon')}<span class="ssb-btn-label-pc">夜间</span>`
+        );
+        const curThemeMeta = THEMES.find((t) => t.id === app.theme);
+        const shortLabel = isFollow ? '跟随' : (curThemeMeta?.shortName || curThemeMeta?.name || '主题');
+        $('#ssb-shelf-theme-name').text(shortLabel);
+
         $('#ssb-follow-st-card').toggleClass('active', isFollow);
         $('#ssb-follow-st-status').text(isFollow ? '使用中' : '点击启用');
 
@@ -2472,6 +2740,37 @@ ${articlesHtml}
         if (!isFollow) {
             $(`.ssb-theme-swatch[data-theme-id="${app.theme}"]`).addClass('active');
         }
+
+        // 渲染柔和背景预设色点与自定义强调色预设色点
+        const bgPresets = isDarkNow ? BG_PRESETS_DARK : BG_PRESETS_LIGHT;
+        const $bgRow = $('#ssb-bg-preset-row');
+        if ($bgRow.length) {
+            const dotsHtml = bgPresets
+                .map(
+                    (c) =>
+                        `<button type="button" class="ssb-preset-dot ${app.customThemeBg === c.hex ? 'active' : ''}" data-preset-bg="${c.hex}" title="${escapeHtml(c.name)}" style="background:${c.hex};"></button>`
+                )
+                .join('');
+            const pickerVal = app.customThemeBg || (isDarkNow ? '#1b1817' : '#f2ece4');
+            $bgRow.html(
+                `${dotsHtml}<label class="ssb-pipette-btn" title="自由取主题背景色">${iconSvg('pipette', 'ssb-icon-xs')}<input type="color" id="ssb-opt-theme-bg-picker" value="${escapeHtml(pickerVal)}" /></label>`
+            );
+            $('#ssb-reset-theme-bg').prop('disabled', !app.customThemeBg);
+        }
+
+        const $accRow = $('#ssb-accent-preset-row');
+        if ($accRow.length) {
+            const dotsHtml = ACCENT_PRESETS.map(
+                (c) =>
+                    `<button type="button" class="ssb-preset-dot ${app.customAccent === c.hex ? 'active' : ''}" data-preset-accent="${c.hex}" title="${escapeHtml(c.name)}" style="background:${c.hex};"></button>`
+            ).join('');
+            const accVal = app.customAccent || (curThemeMeta?.accent || '#b8a398');
+            $accRow.html(
+                `${dotsHtml}<label class="ssb-pipette-btn" title="自由取强调色">${iconSvg('pipette', 'ssb-icon-xs')}<input type="color" id="ssb-opt-custom-accent" value="${escapeHtml(accVal)}" /></label>`
+            );
+            $('#ssb-reset-accent').prop('disabled', !app.customAccent);
+        }
+
         $('#ssb-opt-fontsize').val(app.fontSize);
         $('#ssb-val-fontsize').text(`${app.fontSize}px`);
         $('#ssb-opt-lineheight').val(app.lineHeight);
@@ -2501,18 +2800,22 @@ ${articlesHtml}
     function toggleDayNight() {
         const cfg = getSettings();
         const app = cfg.appearance;
+        const curThemeMeta = THEMES.find((t) => t.id === app.theme);
         const currentlyDark =
             app.theme === 'follow-st'
                 ? stThemeSnapshot.isDark
-                : (THEMES.find((t) => t.id === app.theme)?.mode || 'dark') === 'dark';
+                : (curThemeMeta?.mode || 'dark') === 'dark';
 
         if (currentlyDark) {
-            app.lastDarkTheme = app.theme;
-            app.theme = app.lastLightTheme || 'parchment-light';
-        } else {
+            if (app.theme !== 'follow-st') app.lastDarkTheme = app.theme;
+            app.theme = (curThemeMeta && curThemeMeta.pairId) || app.lastLightTheme || 'liquid-light';
             app.lastLightTheme = app.theme;
-            app.theme = app.lastDarkTheme || 'ink-dark';
+        } else {
+            if (app.theme !== 'follow-st') app.lastLightTheme = app.theme;
+            app.theme = (curThemeMeta && curThemeMeta.pairId) || app.lastDarkTheme || 'liquid-dark';
+            app.lastDarkTheme = app.theme;
         }
+        app.customThemeBg = '';
         saveGlobalSettings();
         applyAppearance();
     }
@@ -2636,14 +2939,10 @@ ${articlesHtml}
     function syncCaptureUI() {
         const on = state.captureEnabled;
         $('#ssb-capture-badge').toggleClass('active', on);
-        $('#ssb-modal-capture-switch')
-            .toggleClass('on', on)
-            .find('.ssb-switch-text')
-            .html(
-                on
-                    ? '<span class="ssb-switch-text-full">自动</span>抓取：开'
-                    : '<span class="ssb-switch-text-full">自动</span>抓取：关'
-            );
+        const $sw = $('#ssb-modal-capture-switch').toggleClass('on', on);
+        $sw.find('.ssb-switch-text').text(on ? '自动抓取：已开启' : '自动抓取：已关闭');
+        $sw.find('.ssb-capture-desc').text(on ? '· 监听酒馆新回复' : '· 暂停收录新番外');
+        $sw.find('.ssb-capture-pill').text(on ? '点击暂停' : '点击开启');
         $('#ssb-ext-capture-toggle').prop('checked', on);
     }
 
@@ -2746,7 +3045,9 @@ ${articlesHtml}
         state.autoScroll.lastTs = 0;
         state.autoScroll.carry = 0;
         $('#ssb-autoscroll-bar').hide();
-        $('#ssb-btn-autoscroll, #ssb-float-btn-autoscroll').removeClass('ssb-btn-primary').text('▶ 自动阅读');
+        $('#ssb-btn-autoscroll, #ssb-float-btn-autoscroll')
+            .removeClass('ssb-btn-primary')
+            .html(`${iconSvg('play')}<span>自动阅读</span>`);
     }
 
     function startAutoScroll(target = 'main') {
@@ -2766,9 +3067,9 @@ ${articlesHtml}
 
         if (target === 'main') {
             $('#ssb-autoscroll-bar').css('display', 'flex');
-            $('#ssb-btn-autoscroll').addClass('ssb-btn-primary').text('⏸ 滚屏中');
+            $('#ssb-btn-autoscroll').addClass('ssb-btn-primary').html(`${iconSvg('pause')}<span>滚屏中</span>`);
         } else {
-            $('#ssb-float-btn-autoscroll').addClass('ssb-btn-primary').text('⏸ 暂停');
+            $('#ssb-float-btn-autoscroll').addClass('ssb-btn-primary').html(`${iconSvg('pause')}<span>暂停</span>`);
         }
 
         const step = (ts) => {
@@ -2863,8 +3164,8 @@ ${articlesHtml}
 
         const $toast = $(`
             <div class="ssb-resume-toast" id="ssb-resume-toast">
-                <span>📖 已自动回滚至上次阅读位置（${pct}%）</span>
-                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-toast-backtop">↑ 回到顶部</button>
+                <span style="display:inline-flex;align-items:center;gap:5px;">${iconSvg('book', 'ssb-icon-xs')}<span>已自动回滚至上次阅读位置（${pct}%）</span></span>
+                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-toast-backtop">${iconSvg('arrowUp', 'ssb-icon-xs')}<span>回到顶部</span></button>
             </div>
         `);
         $('#ssb-story-reader').append($toast);
@@ -3016,10 +3317,10 @@ ${articlesHtml}
 
         // 更新触发按钮摘要文字
         const selCount = state.selectedFilters.length;
-        $('#ssb-filter-trigger-label').text(
+        $('#ssb-filter-trigger-label').html(
             selCount === 0
-                ? `📚 全部藏书筛选（共 ${state.stories.length} 卷）`
-                : `🏷 已选 ${selCount} 项条件（${state.filterLogic === 'AND' ? '同时满足' : '满足任一'}）`
+                ? `${iconSvg('search', 'ssb-icon-xs')}<span>全部藏书筛选（共 ${state.stories.length} 卷）</span>`
+                : `${iconSvg('tag', 'ssb-icon-xs')}<span>已选 ${selCount} 项条件（${state.filterLogic === 'AND' ? '同时满足' : '满足任一'}）</span>`
         );
 
         const $dd = $('#ssb-multifilter-dropdown').empty();
@@ -3032,7 +3333,7 @@ ${articlesHtml}
                     <button type="button" class="${state.filterLogic === 'AND' ? 'active' : ''}" data-flogic="AND">同时满足 (AND)</button>
                 </div>
                 <div style="display:flex;gap:5px;">
-                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-manage-cats">⚙ 自定义分组/类型</button>
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-manage-cats">${iconSvg('sliders', 'ssb-icon-xs')}<span>自定义分组/类型</span></button>
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-clear-all">重置</button>
                 </div>
             </div>
@@ -3198,6 +3499,17 @@ ${articlesHtml}
         renderAll();
     }
 
+    function updateModalReadingClasses() {
+        const app = getSettings().appearance;
+        const isHallMode = (app.shelfViewMode || 'hall') === 'hall';
+        const $panel = $('#ssb-panel-stories');
+        const inMobileReading =
+            state.activeTab === 'stories' && (isHallMode ? Boolean(state.hallReadingOpen) : $panel.hasClass('mobile-reading'));
+        const inHallReading = state.activeTab === 'stories' && isHallMode && Boolean(state.hallReadingOpen);
+        $('#ssb-modal').toggleClass('ssb-mobile-reading', inMobileReading);
+        $('#ssb-modal').toggleClass('ssb-hall-reading', inHallReading);
+    }
+
     function renderStoriesPanel() {
         const cfg = getSettings();
         const app = cfg.appearance;
@@ -3207,6 +3519,7 @@ ${articlesHtml}
         $panel.toggleClass('hall-mode', isHallMode);
         $panel.toggleClass('hall-reading', isHallMode && state.hallReadingOpen);
         $panel.toggleClass('immersive-reader', !isHallMode && Boolean(app.immersiveSidebarHidden));
+        updateModalReadingClasses();
 
         renderMultiFilterUI();
 
@@ -3226,7 +3539,7 @@ ${articlesHtml}
         if (!filtered.length) {
             $list.html(`
                 <div class="ssb-empty">
-                    <div style="font-size:28px;">📚</div>
+                    <div>${iconSvg('book', 'ssb-icon-lg')}</div>
                     <div>藏书阁暂无匹配番外</div>
                     <div style="font-size:12px;opacity:0.75;">开启顶栏「抓取」后在酒馆生成番外，或点击「补抓末楼」立即收录。</div>
                 </div>
@@ -3246,14 +3559,14 @@ ${articlesHtml}
                     const $book = $(`
                         <div class="ssb-book-card ${isSelected ? 'selected' : ''}">
                             <div class="ssb-book-card-top">
-                                <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                                <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
                                     ${state.batchMode ? `<input type="checkbox" class="ssb-batch-chk" ${isChecked ? 'checked' : ''} />` : ''}
                                     <span class="ssb-book-char-band" title="${escapeHtml(story.character)}">${escapeHtml(story.character || '未知')}</span>
                                 </div>
                                 <div class="ssb-card-quick-ops">
-                                    <button type="button" class="ssb-quick-icon-btn" data-qact="tag" title="设置分类标签">🏷</button>
-                                    <button type="button" class="ssb-quick-icon-btn ${story.favorite ? 'is-fav' : ''}" data-qact="fav" title="星标收藏">${story.favorite ? '★' : '☆'}</button>
-                                    <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除此篇">🗑</button>
+                                    <button type="button" class="ssb-quick-icon-btn" data-qact="tag" title="设置分类标签">${iconSvg('tag', 'ssb-icon-xs')}</button>
+                                    <button type="button" class="ssb-quick-icon-btn ${story.favorite ? 'is-fav' : ''}" data-qact="fav" title="星标收藏">${iconSvg(story.favorite ? 'starFilled' : 'star', 'ssb-icon-xs')}</button>
+                                    <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除此篇">${iconSvg('trash', 'ssb-icon-xs')}</button>
                                 </div>
                             </div>
                             <div class="ssb-book-cover-body">
@@ -3286,6 +3599,7 @@ ${articlesHtml}
                         state.editingStory = false;
                         state.hallReadingOpen = true;
                         $panel.addClass('mobile-reading hall-reading');
+                        updateModalReadingClasses();
                         renderStoriesPanel();
                     });
 
@@ -3315,9 +3629,9 @@ ${articlesHtml}
                                     <div class="ssb-item-title">${escapeHtml(story.title)}</div>
                                 </div>
                                 <div class="ssb-card-quick-ops">
-                                    <button type="button" class="ssb-quick-icon-btn" data-qact="tag" title="分类标签">🏷</button>
-                                    <button type="button" class="ssb-quick-icon-btn ${story.favorite ? 'is-fav' : ''}" data-qact="fav" title="收藏">${story.favorite ? '★' : '☆'}</button>
-                                    <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除">🗑</button>
+                                    <button type="button" class="ssb-quick-icon-btn" data-qact="tag" title="分类标签">${iconSvg('tag', 'ssb-icon-xs')}</button>
+                                    <button type="button" class="ssb-quick-icon-btn ${story.favorite ? 'is-fav' : ''}" data-qact="fav" title="收藏">${iconSvg(story.favorite ? 'starFilled' : 'star', 'ssb-icon-xs')}</button>
+                                    <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除">${iconSvg('trash', 'ssb-icon-xs')}</button>
                                 </div>
                             </div>
                             <div class="ssb-item-meta">
@@ -3343,6 +3657,7 @@ ${articlesHtml}
                         state.selectedStoryId = story.id;
                         state.editingStory = false;
                         $panel.addClass('mobile-reading');
+                        updateModalReadingClasses();
                         renderStoriesPanel();
                     });
 
@@ -3394,10 +3709,10 @@ ${articlesHtml}
             $reader.html(`
                 <div class="ssb-reader-bar">
                     <div class="ssb-reader-left-nav">
-                        <button type="button" class="ssb-btn" id="ssb-btn-cancel-edit">← 返回阅读</button>
+                        <button type="button" class="ssb-btn" id="ssb-btn-cancel-edit">${iconSvg('arrowLeft')}<span>返回阅读</span></button>
                     </div>
                     <div class="ssb-reader-actions">
-                        <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-btn-save-edit">💾 保存修改</button>
+                        <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-btn-save-edit">${iconSvg('save')}<span>保存修改</span></button>
                     </div>
                 </div>
                 <div class="ssb-scroll-view">
@@ -3460,7 +3775,7 @@ ${articlesHtml}
                             <span>番外指令${current.promptTitle ? ` · ${escapeHtml(current.promptTitle)}` : ''}</span>
                         </span>
                         <span class="ssb-fold-ops">
-                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-btn-ingest-prompt" title="将该抓取到的指令存入专项指令库">📥 入库指令</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-btn-ingest-prompt" title="将该抓取到的指令存入专项指令库">${iconSvg('inbox', 'ssb-icon-xs')}<span>入库指令</span></button>
                             <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-ingest-tpl" title="存为通用快捷模板">+ 通用模板</button>
                             <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-copy-prompt">复制</button>
                         </span>
@@ -3494,15 +3809,15 @@ ${articlesHtml}
         const nextStory = curIdxInFiltered !== -1 && curIdxInFiltered < filtered.length - 1 ? filtered[curIdxInFiltered + 1] : null;
 
         const leftBackBtnHtml = isHallMode
-            ? `<button type="button" class="ssb-btn ssb-btn-soft" id="ssb-btn-back-shelf">← 返回书架</button>`
-            : `<button type="button" class="ssb-btn ssb-mobile-back" id="ssb-btn-mobile-back">← 书架</button>
-               <button type="button" class="ssb-btn" id="ssb-btn-toggle-immersive" title="折叠或展开左侧目录栏">${app.immersiveSidebarHidden ? '⇥ 目录' : '⇤ 展卷'}</button>`;
+            ? `<button type="button" class="ssb-btn ssb-btn-soft" id="ssb-btn-back-shelf">${iconSvg('arrowLeft')}<span>书架</span></button>`
+            : `<button type="button" class="ssb-btn ssb-mobile-back" id="ssb-btn-mobile-back">${iconSvg('arrowLeft')}<span>书架</span></button>
+               <button type="button" class="ssb-btn" id="ssb-btn-toggle-immersive" title="折叠或展开左侧目录栏">${iconSvg('sidebar')}<span>${app.immersiveSidebarHidden ? '目录' : '展卷'}</span></button>`;
 
         const mainArticleInner = `
             <header class="ssb-book-header">
                 <h3 class="ssb-book-title">${escapeHtml(current.title)}</h3>
                 <div class="ssb-book-sub">
-                    <span>👤 ${escapeHtml(current.character || '未知角色')}</span>
+                    <span>${escapeHtml(current.character || '未知角色')}</span>
                     <span>·</span>
                     <span>${escapeHtml(current.createdAt || '')}</span>
                     <span>·</span>
@@ -3522,17 +3837,17 @@ ${articlesHtml}
                 </div>
                 <div class="ssb-reader-actions">
                     <button type="button" class="ssb-btn" id="ssb-btn-switch-readmode" title="在上下滚动与左右翻页之间切换">
-                        ${isPaged ? '📖 翻页中' : '📜 滚动中'}
+                        ${isPaged ? `${iconSvg('book')}<span>翻页中</span>` : `${iconSvg('scroll')}<span>滚动中</span>`}
                     </button>
-                    ${!isPaged ? `<button type="button" class="ssb-btn ${state.autoScroll.active && state.autoScroll.target === 'main' ? 'ssb-btn-primary' : ''}" id="ssb-btn-autoscroll">${state.autoScroll.active ? '⏸ 滚屏中' : '▶ 自动阅读'}</button>` : ''}
-                    <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-btn-open-float" title="以悬浮小窗打开，边聊酒馆边看番外">🗗 悬浮窗</button>
-                    <select class="ssb-select ssb-reader-rx-select" id="ssb-reader-rx-select" title="一键切换正则分组或查看原文">${rxSelectOptions}</select>
-                    <button type="button" class="ssb-btn" id="ssb-btn-story-tags" title="编辑本篇分类标签">🏷 标签</button>
-                    <button type="button" class="ssb-btn" id="ssb-btn-fav">${current.favorite ? '★ 已藏' : '☆ 收藏'}</button>
-                    <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-btn-export-doc">导出</button>
-                    <button type="button" class="ssb-btn" id="ssb-btn-copy-story">复制</button>
-                    <button type="button" class="ssb-btn" id="ssb-btn-edit">编辑</button>
-                    <button type="button" class="ssb-btn ssb-btn-danger" id="ssb-btn-del-story">删除</button>
+                    ${!isPaged ? `<button type="button" class="ssb-btn ${state.autoScroll.active && state.autoScroll.target === 'main' ? 'ssb-btn-primary' : ''}" id="ssb-btn-autoscroll">${state.autoScroll.active ? `${iconSvg('pause')}<span>滚屏中</span>` : `${iconSvg('play')}<span>自动阅读</span>`}</button>` : ''}
+                    <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-btn-open-float" title="以悬浮小窗打开，边聊酒馆边看番外">${iconSvg('float')}<span>悬浮窗</span></button>
+                    <select class="ssb-select ssb-reader-rx-select" id="ssb-reader-rx-select" data-picker-title="阅读器正则分组切换" title="一键切换正则分组或查看原文">${rxSelectOptions}</select>
+                    <button type="button" class="ssb-btn" id="ssb-btn-story-tags" title="编辑本篇分类标签">${iconSvg('tag')}<span>标签</span></button>
+                    <button type="button" class="ssb-btn" id="ssb-btn-fav">${iconSvg(current.favorite ? 'starFilled' : 'star')}<span>${current.favorite ? '已藏' : '收藏'}</span></button>
+                    <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-btn-export-doc">${iconSvg('download')}<span>导出</span></button>
+                    <button type="button" class="ssb-btn" id="ssb-btn-copy-story">${iconSvg('copy')}<span>复制</span></button>
+                    <button type="button" class="ssb-btn" id="ssb-btn-edit">${iconSvg('edit')}<span>编辑</span></button>
+                    <button type="button" class="ssb-btn ssb-btn-danger" id="ssb-btn-del-story">${iconSvg('trash')}<span>删除</span></button>
                 </div>
             </div>
 
@@ -3565,21 +3880,24 @@ ${articlesHtml}
 
             <div class="ssb-reader-footer">
                 <div class="ssb-footer-group">
-                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-prev-story-btn" ${prevStory ? '' : 'disabled'} title="${escapeHtml(prevStory?.title || '')}">⏮ 上一卷</button>
-                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-next-story-btn" ${nextStory ? '' : 'disabled'} title="${escapeHtml(nextStory?.title || '')}">下一卷 ⏭</button>
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-prev-story-btn" ${prevStory ? '' : 'disabled'} title="${escapeHtml(prevStory?.title || '')}">${iconSvg('chevronLeft', 'ssb-icon-xs')}<span>上一卷</span></button>
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-next-story-btn" ${nextStory ? '' : 'disabled'} title="${escapeHtml(nextStory?.title || '')}"><span>下一卷</span>${iconSvg('chevronRight', 'ssb-icon-xs')}</button>
                 </div>
                 <div class="ssb-footer-group">
                     ${
                         isPaged
-                            ? `<button type="button" class="ssb-btn ssb-btn-sm" id="ssb-page-prev-btn">◀ 上一页</button>
+                            ? `<button type="button" class="ssb-btn ssb-btn-sm" id="ssb-page-prev-btn">${iconSvg('chevronLeft', 'ssb-icon-xs')}<span>上页</span></button>
                                <span id="ssb-reader-progress-label">第 1 / 1 页</span>
-                               <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-page-next-btn">下一页 ▶</button>`
+                               <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-page-next-btn"><span>下页</span>${iconSvg('chevronRight', 'ssb-icon-xs')}</button>`
                             : `<span id="ssb-reader-progress-label">阅读进度 ${Math.round((current.scrollProgress || 0) * 100)}%</span>`
                     }
-                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-backtop" title="一键回滚到文章开头">↑ 回顶</button>
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-backtop" title="一键回滚到文章开头">${iconSvg('arrowUp', 'ssb-icon-xs')}<span>回顶</span></button>
                 </div>
             </div>
         `);
+
+        // 同步底部圆角抽屉选择器触发按钮
+        refreshCustomPickers();
 
         // 挂载 Shadow DOM 样式隔离美化卡片
         hydrateShadowIslands($reader[0]);
@@ -3602,11 +3920,13 @@ ${articlesHtml}
             stopAutoScroll();
             state.hallReadingOpen = false;
             $panel.removeClass('hall-reading mobile-reading');
+            updateModalReadingClasses();
             renderStoriesPanel();
         });
         $('#ssb-btn-mobile-back').on('click', () => {
             stopAutoScroll();
             $panel.removeClass('mobile-reading');
+            updateModalReadingClasses();
         });
         $('#ssb-btn-toggle-immersive').on('click', () => {
             app.immersiveSidebarHidden = !app.immersiveSidebarHidden;
@@ -3699,6 +4019,26 @@ ${articlesHtml}
     // =========================================================================
     // 13. PIP 独立悬浮窗阅读器（边聊酒馆边读番外 / 可拖拽 / 可缩放 / 迷你浮球）
     // =========================================================================
+    function clampFloatWindowBounds(winEl) {
+        if (!winEl) return;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const rect = winEl.getBoundingClientRect();
+        const maxW = Math.max(260, vw - 16);
+        const maxH = Math.max(220, vh - 24);
+        if (rect.width > maxW) winEl.style.width = `${maxW}px`;
+        if (rect.height > maxH) winEl.style.height = `${maxH}px`;
+        if (winEl.style.left || winEl.style.top) {
+            const r2 = winEl.getBoundingClientRect();
+            const safeLeft = Math.max(8, Math.min(r2.left, Math.max(8, vw - r2.width - 8)));
+            const safeTop = Math.max(8, Math.min(r2.top, Math.max(8, vh - r2.height - 8)));
+            winEl.style.left = `${safeLeft}px`;
+            winEl.style.top = `${safeTop}px`;
+            winEl.style.right = 'auto';
+            winEl.style.bottom = 'auto';
+        }
+    }
+
     function openFloatingReader(storyId) {
         const targetId = storyId || state.selectedStoryId || state.stories[0]?.id || null;
         if (!targetId) {
@@ -3712,8 +4052,9 @@ ${articlesHtml}
 
         closeModal();
         $('#ssb-float-mini-pill').removeClass('open');
-        $('#ssb-float-reader').addClass('open');
+        const $fw = $('#ssb-float-reader').addClass('open');
         applyAppearance();
+        clampFloatWindowBounds($fw[0]);
         renderFloatingReader();
     }
 
@@ -3722,7 +4063,7 @@ ${articlesHtml}
         state.floatReader.minimized = true;
         $('#ssb-float-reader').removeClass('open');
         const cur = state.stories.find((s) => s.id === state.floatReader.storyId);
-        $('#ssb-float-mini-text').text(`📖 ${cur ? cur.title.slice(0, 12) : '悬浮阅读'}`);
+        $('#ssb-float-mini-text').html(`${iconSvg('book', 'ssb-icon-xs')}<span>${escapeHtml(cur ? cur.title.slice(0, 12) : '悬浮阅读')}</span>`);
         $('#ssb-float-mini-pill').addClass('open');
     }
 
@@ -3741,14 +4082,14 @@ ${articlesHtml}
         const $body = $('#ssb-float-body').empty();
 
         if (!story) {
-            $('#ssb-float-title').text('番外录 · 悬浮窗');
+            $('#ssb-float-title').html(`${iconSvg('book')}<span>番外录 · 悬浮窗</span>`);
             $body.html('<div class="ssb-empty">书架暂无篇目</div>');
             return;
         }
 
         state.floatReader.storyId = story.id;
-        $('#ssb-float-title').text(`📖 ${story.title}`);
-        $('#ssb-float-mode-btn').text(app.readingMode === 'paged' ? '📖 翻页' : '📜 滚动');
+        $('#ssb-float-title').html(`${iconSvg('grip', 'ssb-icon-xs')}<span>${escapeHtml(story.title)}</span>`);
+        $('#ssb-float-mode-btn').html(app.readingMode === 'paged' ? `${iconSvg('book', 'ssb-icon-xs')}<span>翻页</span>` : `${iconSvg('scroll', 'ssb-icon-xs')}<span>滚动</span>`);
 
         const isPaged = app.readingMode === 'paged';
         const indentClass = app.paragraphIndent ? '' : 'no-indent';
@@ -3812,8 +4153,11 @@ ${articlesHtml}
         };
         const moveDrag = (cx, cy) => {
             if (!dragging) return;
-            const nl = Math.max(0, Math.min(window.innerWidth - 120, sl + (cx - sx)));
-            const nt = Math.max(0, Math.min(window.innerHeight - 60, st + (cy - sy)));
+            const rect = winEl.getBoundingClientRect();
+            const maxL = Math.max(8, window.innerWidth - rect.width - 8);
+            const maxT = Math.max(8, window.innerHeight - rect.height - 8);
+            const nl = Math.max(8, Math.min(maxL, sl + (cx - sx)));
+            const nt = Math.max(8, Math.min(maxT, st + (cy - sy)));
             winEl.style.left = `${nl}px`;
             winEl.style.top = `${nt}px`;
             winEl.style.right = 'auto';
@@ -4111,8 +4455,8 @@ ${articlesHtml}
 
         $('.ssb-tpl-mode-btn').removeClass('active');
         $(`.ssb-tpl-mode-btn[data-mode="${opts.mode}"]`).addClass('active');
-        $('#ssb-tpl-opt-autocap').prop('checked', Boolean(opts.autoCapture));
-        $('#ssb-tpl-opt-vars').prop('checked', Boolean(opts.replaceVars));
+        $('#ssb-tpl-opt-autocap').prop('checked', Boolean(opts.autoCapture)).closest('.ssb-inline-check').toggleClass('is-checked', Boolean(opts.autoCapture));
+        $('#ssb-tpl-opt-vars').prop('checked', Boolean(opts.replaceVars)).closest('.ssb-inline-check').toggleClass('is-checked', Boolean(opts.replaceVars));
 
         const $container = $('#ssb-template-grid-wrap').empty();
         if (!cfg.templates.length) {
@@ -4144,14 +4488,14 @@ ${articlesHtml}
             const $card = $(`
                 <div class="ssb-tpl-chip-card" title="点击立即自动输入到酒馆聊天框">
                     <div class="ssb-tpl-head">
-                        <span class="ssb-tpl-name">${escapeHtml(tpl.title)}</span>
+                        <span class="ssb-tpl-name">${formatVarsPillHtml(tpl.title)}</span>
                         <span class="ssb-tpl-ops">
                             <button type="button" class="ssb-tpl-op-btn" data-op="tocomp" title="送入下方三段式指令拼装台">拼</button>
                             <button type="button" class="ssb-tpl-op-btn" data-op="edit" title="编辑模板">编</button>
                             <button type="button" class="ssb-tpl-op-btn" data-op="del" title="删除模板">删</button>
                         </span>
                     </div>
-                    <div class="ssb-tpl-preview">${escapeHtml(tpl.content)}</div>
+                    <div class="ssb-tpl-preview">${formatVarsPillHtml(tpl.content)}</div>
                 </div>
             `);
 
@@ -4183,6 +4527,17 @@ ${articlesHtml}
         $container.append($grid);
     }
 
+    function syncComposerCoreVarPreview() {
+        const $pv = $('#ssb-comp-core-var-preview');
+        if (!$pv.length) return;
+        const val = $('#ssb-comp-core-text').val() || '';
+        if (/\{\{\s*(char|user|cursor)\s*\}\}/i.test(val)) {
+            $pv.html(`<span style="opacity:0.75;margin-right:4px;">变量预览：</span>${formatVarsPillHtml(val)}`).show();
+        } else {
+            $pv.hide().empty();
+        }
+    }
+
     /** 渲染三段式指令组合器：前段约束 + 核心番外内容 + 后段约束 */
     function renderComposerSection() {
         const cfg = getSettings();
@@ -4193,13 +4548,14 @@ ${articlesHtml}
         $('#ssb-comp-prefix-text').val(comp.draftPrefix || '');
         $('#ssb-comp-core-text').val(comp.draftCore || '');
         $('#ssb-comp-suffix-text').val(comp.draftSuffix || '');
+        syncComposerCoreVarPreview();
 
         // 前段积木芯片
         const $pChips = $('#ssb-comp-prefix-chips').empty();
         comp.prefixBlocks.forEach((b) => {
             const $c = $(`
                 <span class="ssb-slot-chip ${comp.draftPrefix.trim() === b.content.trim() ? 'active' : ''}">
-                    <span>${escapeHtml(b.title)}</span>
+                    <span>${formatVarsPillHtml(b.title)}</span>
                     <span class="ssb-slot-chip-del" title="删除此积木">×</span>
                 </span>
             `);
@@ -4229,7 +4585,7 @@ ${articlesHtml}
         comp.suffixBlocks.forEach((b) => {
             const $c = $(`
                 <span class="ssb-slot-chip ${comp.draftSuffix.trim() === b.content.trim() ? 'active' : ''}">
-                    <span>${escapeHtml(b.title)}</span>
+                    <span>${formatVarsPillHtml(b.title)}</span>
                     <span class="ssb-slot-chip-del" title="删除此积木">×</span>
                 </span>
             `);
@@ -4247,6 +4603,8 @@ ${articlesHtml}
             });
             $sChips.append($c);
         });
+
+        refreshCustomPickers();
     }
 
     function renderPromptsPanel() {
@@ -4265,7 +4623,7 @@ ${articlesHtml}
         }
 
         if (!cfg.prompts.length) {
-            $cards.html(`<div class="ssb-empty">专项指令库为空<br/>可在阅读番外时点击「📥 入库指令」一键沉淀历史好指令，或在左侧粘贴新建。</div>`);
+            $cards.html(`<div class="ssb-empty">专项指令库为空<br/>可在阅读番外时点击「入库指令」一键沉淀历史好指令，或在左侧粘贴新建。</div>`);
             return;
         }
 
@@ -4275,7 +4633,7 @@ ${articlesHtml}
                 <div class="ssb-card ${isActive ? 'active-card' : ''}">
                     <div class="ssb-card-head">
                         <div class="ssb-card-title">
-                            <span>${escapeHtml(p.title)}</span>
+                            <span>${formatVarsPillHtml(p.title)}</span>
                             ${isActive ? '<span class="ssb-badge-inline">当前关联</span>' : ''}
                         </div>
                         <div class="ssb-card-actions">
@@ -4288,7 +4646,7 @@ ${articlesHtml}
                             <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-act="delete">删除</button>
                         </div>
                     </div>
-                    <div class="ssb-card-code">${escapeHtml(p.content)}</div>
+                    <div class="ssb-card-code">${formatVarsPillHtml(p.content)}</div>
                 </div>
             `);
 
@@ -4358,9 +4716,15 @@ ${articlesHtml}
         cfg.regexGroups.forEach((g) => {
             $grpSelect.append(`<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`);
         });
-        if (!state.editingRegexId && state.viewingRegexGroupId !== '__ALL__') {
+        if (state.editingRegexId) {
+            const editingRule = cfg.regexRules.find((r) => r.id === state.editingRegexId);
+            if (editingRule && editingRule.groupId) {
+                $grpSelect.val(editingRule.groupId);
+            }
+        } else if (state.viewingRegexGroupId !== '__ALL__') {
             $grpSelect.val(state.viewingRegexGroupId);
         }
+        refreshCustomPickers();
 
         // 渲染右侧顶部「正则分组管理与一键切换面板」
         const $groupTabs = $('#ssb-rx-group-tabs').empty();
@@ -4448,7 +4812,7 @@ ${articlesHtml}
                                 <input type="checkbox" data-act="toggle" ${rule.enabled ? 'checked' : ''} />
                                 <span>${escapeHtml(rule.name)}</span>
                             </label>
-                            <span class="ssb-badge-soft">📁 ${escapeHtml(grp?.name || '默认组')}${grp?.enabled === false ? '(组已关)' : ''}</span>
+                            <span class="ssb-badge-soft">${iconSvg('folder', 'ssb-icon-xs')}<span>${escapeHtml(grp?.name || '默认组')}${grp?.enabled === false ? '(组已关)' : ''}</span></span>
                             ${modeBadge}
                             <span class="ssb-badge-soft">/${escapeHtml(rule.flags || 'gi')}</span>
                         </div>
@@ -4513,10 +4877,11 @@ ${articlesHtml}
         $('#ssb-rx-mode').val('fold');
         $('#ssb-rx-replace').val('');
         syncRegexModeFields();
+        refreshCustomPickers();
     }
 
     function renderAll() {
-        $('#ssb-shelf-count').text(`藏书 · ${state.stories.length} 卷`);
+        $('#ssb-shelf-count').text(`${state.stories.length} 卷`);
         syncCaptureUI();
         applyAppearance();
 
@@ -4525,6 +4890,7 @@ ${articlesHtml}
         $('.ssb-panel').removeClass('active');
         $(`#ssb-panel-${state.activeTab}`).addClass('active');
         $('#ssb-shelf-view-pills').toggle(state.activeTab === 'stories');
+        updateModalReadingClasses();
 
         if (state.activeTab === 'stories') {
             renderStoriesPanel();
@@ -4533,6 +4899,7 @@ ${articlesHtml}
         } else {
             renderRegexPanel();
         }
+        refreshCustomPickers();
     }
 
     async function openModal(tab) {
@@ -4548,8 +4915,129 @@ ${articlesHtml}
         stopAutoScroll();
         state.filterDropdownOpen = false;
         $('.ssb-subsheet-backdrop').removeClass('open');
+        $('#ssb-picker-backdrop').removeClass('open');
         $('#ssb-modal-overlay').removeClass('open');
         $('body').removeClass('ssb-lock-scroll');
+    }
+
+    // =========================================================================
+    // 15.5 通用底部圆角抽屉选择器（替代全部 6 个原生 <select>）
+    // =========================================================================
+    const SSB_PICKER_SELECTORS = [
+        '#ssb-comp-core-picker',
+        '#ssb-reader-rx-select',
+        '#ssb-pio-scope',
+        '#ssb-pio-format',
+        '#ssb-rx-group-select',
+        '#ssb-rx-mode',
+    ];
+    let activePickerSelectEl = null;
+
+    function syncCustomPicker($sel) {
+        if (!$sel || !$sel.length) return;
+        const selId = $sel.attr('id');
+        if (!selId) return;
+
+        $sel.addClass('ssb-select-native-hidden').attr({ tabindex: '-1', 'aria-hidden': 'true' });
+
+        if (!$sel.data('ssbPickerBound')) {
+            $sel.data('ssbPickerBound', true);
+            $sel.on('change.ssbPicker', () => syncCustomPicker($sel));
+        }
+
+        let $trigger = $sel.next(`.ssb-picker-trigger[data-picker-for="${selId}"]`);
+        if (!$trigger.length) {
+            const isCompact = selId === 'ssb-reader-rx-select';
+            const title = $sel.attr('title') || $sel.attr('data-picker-title') || '点击选择';
+            $trigger = $(`
+                <button type="button" class="ssb-picker-trigger ${isCompact ? 'ssb-picker-trigger-compact' : ''}" data-picker-for="${escapeHtml(selId)}" title="${escapeHtml(title)}">
+                    <span class="ssb-picker-trigger-text"></span>
+                    <span class="ssb-picker-trigger-arrow" aria-hidden="true">▴</span>
+                </button>
+            `);
+            $sel.after($trigger);
+        }
+
+        const $selectedOpt = $sel.find('option:selected');
+        const labelText =
+            ($selectedOpt.length ? $selectedOpt.text() : $sel.find('option').first().text()) || '请选择';
+        $trigger.find('.ssb-picker-trigger-text').text(labelText);
+    }
+
+    function refreshCustomPickers() {
+        SSB_PICKER_SELECTORS.forEach((selector) => {
+            const $el = $(selector);
+            if ($el.length) syncCustomPicker($el);
+        });
+    }
+
+    function openCustomPicker($sel) {
+        if (!$sel || !$sel.length) return;
+        activePickerSelectEl = $sel[0];
+        const selId = $sel.attr('id') || '';
+        const title = $sel.attr('data-picker-title') || $sel.attr('title') || '选择选项';
+        const curVal = $sel.val();
+        const cfg = getSettings();
+
+        $('#ssb-picker-title').text(title);
+        const $list = $('#ssb-picker-list').empty();
+
+        $sel.find('option').each((_, optEl) => {
+            const val = $(optEl).val();
+            const rawText = $(optEl).text();
+            const isSelected = String(val) === String(curVal);
+
+            let badgeHtml = '';
+            let mainLabel = rawText;
+            let previewText = '';
+
+            if (rawText.startsWith('[模板] ')) {
+                badgeHtml = '<span class="ssb-picker-badge is-tpl">模板</span>';
+                mainLabel = rawText.slice(5);
+                if (selId === 'ssb-comp-core-picker' && String(val).startsWith('tpl::')) {
+                    const tplObj = cfg.templates.find((t) => t.id === String(val).slice(5));
+                    if (tplObj) previewText = tplObj.content;
+                }
+            } else if (rawText.startsWith('[专项] ')) {
+                badgeHtml = '<span class="ssb-picker-badge is-pr">专项</span>';
+                mainLabel = rawText.slice(5);
+                if (selId === 'ssb-comp-core-picker' && String(val).startsWith('pr::')) {
+                    const prObj = cfg.prompts.find((p) => p.id === String(val).slice(4));
+                    if (prObj) previewText = prObj.content;
+                }
+            }
+
+            const $optBtn = $(`
+                <button type="button" class="ssb-picker-opt ${isSelected ? 'selected' : ''}">
+                    <div class="ssb-picker-opt-main">
+                        <div class="ssb-picker-opt-row">
+                            ${badgeHtml}
+                            <span class="ssb-picker-opt-label">${formatVarsPillHtml(mainLabel)}</span>
+                        </div>
+                        ${previewText ? `<div class="ssb-picker-opt-desc">${formatVarsPillHtml(previewText)}</div>` : ''}
+                    </div>
+                    ${isSelected ? `<span style="color:var(--ssb-accent);flex-shrink:0;">${iconSvg('check', 'ssb-icon-xs')}</span>` : ''}
+                </button>
+            `);
+
+            $optBtn.on('click', () => {
+                if (activePickerSelectEl) {
+                    const $target = $(activePickerSelectEl);
+                    $target.val(val).trigger('change');
+                    syncCustomPicker($target);
+                }
+                closeCustomPicker();
+            });
+
+            $list.append($optBtn);
+        });
+
+        $('#ssb-picker-backdrop').addClass('open');
+    }
+
+    function closeCustomPicker() {
+        $('#ssb-picker-backdrop').removeClass('open');
+        activePickerSelectEl = null;
     }
 
     // =========================================================================
@@ -4684,22 +5172,22 @@ ${articlesHtml}
 
         // 2. PIP 独立悬浮阅读小窗 & 迷你书签浮球
         const $floatWin = $(`
-            <div id="ssb-float-reader" class="ssb-theme-scope" data-theme="follow-st" data-mode="dark">
+            <div id="ssb-float-reader" class="ssb-theme-scope" data-theme="liquid-dark" data-style="liquid" data-mode="dark">
                 <div class="ssb-float-header" title="按住拖动悬浮窗位置">
-                    <span class="ssb-float-title" id="ssb-float-title">📖 番外录 · 悬浮阅读</span>
-                    <div style="display:flex;gap:4px;align-items:center;">
-                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-expand-modal" title="切回完整藏书阁大窗">⛶ 大窗</button>
-                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-min-btn" title="收起为迷你书签浮球">—</button>
-                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-float-close-btn" title="关闭悬浮窗">×</button>
+                    <span class="ssb-float-title" id="ssb-float-title">${iconSvg('grip', 'ssb-icon-xs')}<span>番外录 · 悬浮阅读</span></span>
+                    <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-expand-modal" title="切回完整藏书阁大窗">${iconSvg('maximize', 'ssb-icon-xs')}<span>大窗</span></button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-min-btn" title="收起为迷你书签浮球">${iconSvg('minus', 'ssb-icon-xs')}</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-float-close-btn" title="关闭悬浮窗">${iconSvg('close', 'ssb-icon-xs')}</button>
                     </div>
                 </div>
                 <div class="ssb-float-toolbar">
                     <div style="display:flex;gap:4px;align-items:center;">
-                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-mode-btn">📜 滚动</button>
-                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-btn-autoscroll">▶ 自动阅读</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-mode-btn">${iconSvg('scroll', 'ssb-icon-xs')}<span>滚动</span></button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-btn-autoscroll">${iconSvg('play', 'ssb-icon-xs')}<span>自动阅读</span></button>
                         <span id="ssb-float-pager-btns" style="display:none;gap:3px;">
-                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-page-prev">◀</button>
-                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-page-next">▶</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-page-prev">${iconSvg('chevronLeft', 'ssb-icon-xs')}</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-page-next">${iconSvg('chevronRight', 'ssb-icon-xs')}</button>
                         </span>
                     </div>
                     <div style="display:flex;gap:5px;align-items:center;">
@@ -4710,8 +5198,8 @@ ${articlesHtml}
                 <div class="ssb-float-body" id="ssb-float-body"></div>
                 <div class="ssb-float-footer">
                     <div style="display:flex;gap:4px;">
-                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-prev-story">⏮ 上篇</button>
-                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-next-story">下篇 ⏭</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-prev-story">${iconSvg('chevronLeft', 'ssb-icon-xs')}<span>上篇</span></button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-next-story"><span>下篇</span>${iconSvg('chevronRight', 'ssb-icon-xs')}</button>
                     </div>
                     <span id="ssb-float-progress-label">进度 0%</span>
                 </div>
@@ -4720,13 +5208,13 @@ ${articlesHtml}
         `);
         const $miniPill = $(`
             <div id="ssb-float-mini-pill" class="ssb-theme-scope" title="点击恢复悬浮阅读窗（可拖动）">
-                <span id="ssb-float-mini-text">📖 悬浮阅读</span>
+                <span id="ssb-float-mini-text" style="display:inline-flex;align-items:center;gap:5px;">${iconSvg('book', 'ssb-icon-xs')}<span>悬浮阅读</span></span>
             </div>
         `);
         $('body').append($floatWin, $miniPill);
         setupFloatingWindowInteractions($floatWin, $miniPill);
 
-        // 3. 12 款日夜主题网格
+        // 3. 14 款材质日夜主题网格
         const lightThemesHtml = THEMES.filter((t) => t.mode === 'light')
             .map(
                 (t) => `
@@ -4764,26 +5252,34 @@ ${articlesHtml}
         // 4. 主模态窗口
         const $overlay = $(`
             <div id="ssb-modal-overlay">
-                <div id="ssb-modal" class="ssb-theme-scope" data-theme="follow-st" data-mode="dark">
+                <div id="ssb-modal" class="ssb-theme-scope" data-theme="follow-st" data-style="follow-st" data-mode="dark">
                     <div class="ssb-header">
                         <div class="ssb-title-wrap">
                             <span class="ssb-brand-seal">藏</span>
                             <span class="ssb-brand">番外录</span>
-                            <span class="ssb-shelf-count" id="ssb-shelf-count">藏书 · 0 卷</span>
+                            <span class="ssb-shelf-count" id="ssb-shelf-count">0 卷</span>
                         </div>
                         <div class="ssb-header-actions">
-                            <button type="button" class="ssb-btn" id="ssb-header-float-btn" title="切换为悬浮小窗阅读">🗗 悬浮阅读</button>
-                            <button type="button" class="ssb-btn" id="ssb-daynight-btn" title="快速切换日间/夜间模式">☀ 日间</button>
-                            <button type="button" class="ssb-btn" id="ssb-appearance-btn" title="12款主题配色、翻页模式、字号、行距与段落间距">Aa 主题排版</button>
-                            <div class="ssb-switch-wrap" id="ssb-modal-capture-switch" title="开启后，AI 每次回复完毕自动收录并抓取执笔模型">
-                                <span class="ssb-switch-indicator"></span>
-                                <span class="ssb-switch-text"><span class="ssb-switch-text-full">自动</span>抓取：关</span>
-                            </div>
-                            <button type="button" class="ssb-close-btn" id="ssb-close-modal" title="关闭">×</button>
+                            <button type="button" class="ssb-btn" id="ssb-header-float-btn" title="切换为悬浮小窗阅读">${iconSvg('float')}<span class="ssb-btn-label-pc">悬浮阅读</span></button>
+                            <button type="button" class="ssb-btn" id="ssb-daynight-btn" title="快速切换日间/夜间模式">${iconSvg('sun')}<span class="ssb-btn-label-pc">日间</span></button>
+                            <button type="button" class="ssb-btn" id="ssb-appearance-btn" title="14款主题材质、翻页模式、字号、行距与段落间距">${iconSvg('palette')}<span class="ssb-btn-label-pc">Aa 主题</span></button>
+                            <button type="button" class="ssb-close-btn" id="ssb-close-modal" title="关闭">${iconSvg('close')}</button>
                         </div>
                     </div>
 
-                    <!-- 浮层 1：12款主题与阅读排版抽屉 -->
+                    <!-- 独立自动抓取状态条（移动端阅读正文态自动隐藏） -->
+                    <div class="ssb-capture-bar" id="ssb-capture-bar">
+                        <button type="button" class="ssb-switch-wrap" id="ssb-modal-capture-switch" title="开启后，AI 每次回复完毕自动收录并抓取执笔模型">
+                            <span class="ssb-capture-left">
+                                <span class="ssb-capture-dot"></span>
+                                <span class="ssb-switch-text">自动抓取：已关闭</span>
+                                <span class="ssb-capture-desc">· 暂停收录新番外</span>
+                            </span>
+                            <span class="ssb-capture-pill">点击开启</span>
+                        </button>
+                    </div>
+
+                    <!-- 浮层 1：14款主题材质与阅读排版抽屉 -->
                     <div class="ssb-subsheet-backdrop" id="ssb-appearance-backdrop">
                         <div class="ssb-subsheet-card ssb-appearance-card">
                             <div class="ssb-subsheet-head">
@@ -4794,7 +5290,7 @@ ${articlesHtml}
                             <div class="ssb-pop-section">
                                 <div class="ssb-follow-st-card" id="ssb-follow-st-card">
                                     <div class="ssb-follow-st-left">
-                                        <span class="ssb-swatch-dot" id="ssb-follow-st-dot" style="background:#211c17;box-shadow:inset 0 0 0 4px #d9b26f;"></span>
+                                        <span class="ssb-swatch-dot" id="ssb-follow-st-dot" style="background:#211c17;box-shadow:inset 0 0 0 4px #cdb39b;"></span>
                                         <div>
                                             <div class="ssb-follow-st-title">跟随酒馆当前主题配色</div>
                                             <div class="ssb-follow-st-sub">实时采样同步酒馆明暗底色与字体</div>
@@ -4805,20 +5301,36 @@ ${articlesHtml}
                             </div>
 
                             <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>☀️ 日间书卷主题（6 款）</span></div>
+                                <div class="ssb-pop-label"><span style="display:inline-flex;align-items:center;gap:5px;">${iconSvg('sun', 'ssb-icon-xs')} 日间材质主题（7 款）</span></div>
                                 <div class="ssb-theme-grid">${lightThemesHtml}</div>
                             </div>
 
                             <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>🌙 夜间沉浸主题（6 款）</span></div>
+                                <div class="ssb-pop-label"><span style="display:inline-flex;align-items:center;gap:5px;">${iconSvg('moon', 'ssb-icon-xs')} 夜间沉浸主题（7 款）</span></div>
                                 <div class="ssb-theme-grid">${darkThemesHtml}</div>
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label">
+                                    <span>自定义背景颜色（全主题自适应）</span>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-reset-theme-bg">恢复默认</button>
+                                </div>
+                                <div class="ssb-preset-dots" id="ssb-bg-preset-row"></div>
+                            </div>
+
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label">
+                                    <span>自定义强调色（边框与文字自动对比）</span>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-reset-accent">恢复默认</button>
+                                </div>
+                                <div class="ssb-preset-dots" id="ssb-accent-preset-row"></div>
                             </div>
 
                             <div class="ssb-pop-section">
                                 <div class="ssb-pop-label"><span>默认阅读翻阅方式</span></div>
                                 <div class="ssb-seg-group">
-                                    <button type="button" class="ssb-seg-btn ssb-readmode-btn" data-rmode="scroll">📜 上下滚动（支持自动滚屏）</button>
-                                    <button type="button" class="ssb-seg-btn ssb-readmode-btn" data-rmode="paged">📖 左右平滑翻页（支持键盘/滑动）</button>
+                                    <button type="button" class="ssb-seg-btn ssb-readmode-btn" data-rmode="scroll">上下滚动（支持自动滚屏）</button>
+                                    <button type="button" class="ssb-seg-btn ssb-readmode-btn" data-rmode="paged">左右平滑翻页（支持滑动）</button>
                                 </div>
                             </div>
 
@@ -4855,24 +5367,24 @@ ${articlesHtml}
                             <div class="ssb-pop-section">
                                 <label class="ssb-custom-color-row">
                                     <span>段首自动缩进两字符（智能防双倍空格）</span>
-                                    <input type="checkbox" id="ssb-opt-indent" checked />
+                                    <input type="checkbox" class="ssb-switch-input" id="ssb-opt-indent" checked />
                                 </label>
                                 <label class="ssb-custom-color-row">
                                     <span>文章尾部显示 AI 执笔模型铭牌</span>
-                                    <input type="checkbox" id="ssb-opt-colophon" checked />
+                                    <input type="checkbox" class="ssb-switch-input" id="ssb-opt-colophon" checked />
                                 </label>
                                 <label class="ssb-custom-color-row">
                                     <span>导出/复制时剔除已折叠内容</span>
-                                    <input type="checkbox" id="ssb-opt-export-clean" />
+                                    <input type="checkbox" class="ssb-switch-input" id="ssb-opt-export-clean" />
                                 </label>
                                 <div class="ssb-custom-color-row">
                                     <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                                        <input type="checkbox" id="ssb-opt-custom-color" />
+                                        <input type="checkbox" class="ssb-switch-input" id="ssb-opt-custom-color" />
                                         <span>自定义阅读纸色 / 字色</span>
                                     </label>
                                     <div class="ssb-color-pickers">
-                                        <input type="color" id="ssb-opt-custom-bg" title="纸面背景色" value="#191b21" />
-                                        <input type="color" id="ssb-opt-custom-text" title="正文文字色" value="#dfdcd5" />
+                                        <input type="color" id="ssb-opt-custom-bg" title="纸面背景色" value="#1b1817" />
+                                        <input type="color" id="ssb-opt-custom-text" title="正文文字色" value="#e8e2da" />
                                     </div>
                                 </div>
                             </div>
@@ -4884,7 +5396,7 @@ ${articlesHtml}
                         <div class="ssb-subsheet-card">
                             <div class="ssb-subsheet-head">
                                 <span class="ssb-subsheet-title" id="ssb-export-sheet-title">导出文档</span>
-                                <button type="button" class="ssb-close-btn" id="ssb-export-close">×</button>
+                                <button type="button" class="ssb-close-btn" id="ssb-export-close">${iconSvg('close')}</button>
                             </div>
                             <div class="ssb-pop-section">
                                 <div class="ssb-pop-label"><span>选择文档格式</span></div>
@@ -4893,20 +5405,20 @@ ${articlesHtml}
                             <div class="ssb-pop-section">
                                 <label class="ssb-custom-color-row">
                                     <span>包含番外提示词指令</span>
-                                    <input type="checkbox" id="ssb-exp-opt-prompt" checked />
+                                    <input type="checkbox" class="ssb-switch-input" id="ssb-exp-opt-prompt" checked />
                                 </label>
                                 <label class="ssb-custom-color-row">
                                     <span>剔除正则折叠 / 隐藏的内容</span>
-                                    <input type="checkbox" id="ssb-exp-opt-clean" />
+                                    <input type="checkbox" class="ssb-switch-input" id="ssb-exp-opt-clean" />
                                 </label>
                                 <label class="ssb-custom-color-row">
                                     <span>精装网页 (.html) 保留状态栏与正则美化</span>
-                                    <input type="checkbox" id="ssb-exp-opt-keep-render" checked />
+                                    <input type="checkbox" class="ssb-switch-input" id="ssb-exp-opt-keep-render" checked />
                                 </label>
                             </div>
                             <div class="ssb-export-actions">
-                                <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-exp-btn-download">💾 下载文档到本地</button>
-                                <button type="button" class="ssb-btn" id="ssb-exp-btn-share">📤 手机系统分享 / 存至文件</button>
+                                <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-exp-btn-download">${iconSvg('download')}<span>下载文档到本地</span></button>
+                                <button type="button" class="ssb-btn" id="ssb-exp-btn-share">${iconSvg('upload')}<span>手机系统分享 / 存至文件</span></button>
                                 <div class="ssb-tool-row">
                                     <button type="button" class="ssb-btn ssb-flex-1" id="ssb-exp-btn-dataurl">WebView 兼容下载</button>
                                     <button type="button" class="ssb-btn ssb-flex-1" id="ssb-exp-btn-copy">复制全文</button>
@@ -4920,31 +5432,31 @@ ${articlesHtml}
                         <div class="ssb-subsheet-card ssb-wide-subsheet">
                             <div class="ssb-subsheet-head">
                                 <span class="ssb-subsheet-title">数据备份 & 安卓/iOS 番外录双向互通</span>
-                                <button type="button" class="ssb-close-btn" id="ssb-restore-close">×</button>
+                                <button type="button" class="ssb-close-btn" id="ssb-restore-close">${iconSvg('close')}</button>
                             </div>
 
                             <div class="ssb-pop-section">
                                 <div class="ssb-pop-label"><span>1. 酒馆番外录全量备份（含标签分组、拼装积木与全部藏书）</span></div>
                                 <div class="ssb-tool-row">
-                                    <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-bk-download">💾 导出酒馆全量备份 (.json)</button>
-                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-bk-copy-json">📋 复制全量 JSON</button>
+                                    <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-bk-download">${iconSvg('download')}<span>导出酒馆全量备份 (.json)</span></button>
+                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-bk-copy-json">${iconSvg('copy')}<span>复制全量 JSON</span></button>
                                 </div>
                             </div>
 
                             <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>2. 📱 与安卓 / iOS 独立版「番外录 (FanwaiLu)」互通导出</span></div>
+                                <div class="ssb-pop-label"><span>2. 与安卓 / iOS 独立版「番外录 (FanwaiLu)」互通导出</span></div>
                                 <div class="ssb-export-tip">
                                     自动转换全部番外、阅读进度、角色书架、通用/专项模板与正则规则为移动端 <code>FanwaiLu</code> 标准备份格式，手机 App 点击「恢复备份」即可直接导入。
                                 </div>
                                 <div class="ssb-tool-row">
-                                    <button type="button" class="ssb-btn ssb-btn-soft ssb-flex-1" id="ssb-bk-export-mobile">📱 导出安卓/iOS互通包 (.json)</button>
-                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-bk-copy-mobile">📋 复制互通 JSON</button>
+                                    <button type="button" class="ssb-btn ssb-btn-soft ssb-flex-1" id="ssb-bk-export-mobile">${iconSvg('smartphone')}<span>导出安卓/iOS互通包 (.json)</span></button>
+                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-bk-copy-mobile">${iconSvg('copy')}<span>复制互通 JSON</span></button>
                                 </div>
                             </div>
 
                             <div class="ssb-pop-section">
                                 <div class="ssb-pop-label"><span>3. 智能恢复 / 导入（自动识别酒馆备份包 & 安卓/iOS 备份包，指纹防重复）</span></div>
-                                <button type="button" class="ssb-btn" id="ssb-bk-pick-file">📂 选择备份文件 (.json) 导入合并</button>
+                                <button type="button" class="ssb-btn" id="ssb-bk-pick-file">${iconSvg('folder')}<span>选择备份文件 (.json) 导入合并</span></button>
                                 <input type="file" id="ssb-backup-file-input" accept=".json,application/json,text/plain,*/*" style="display:none;" />
                                 <textarea class="ssb-textarea" id="ssb-bk-paste-input" rows="4" placeholder="或直接在此粘贴来自酒馆版 / 安卓版 / iOS版的备份 JSON 文本…"></textarea>
                                 <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-bk-paste-import">解析并合并恢复</button>
@@ -4957,7 +5469,7 @@ ${articlesHtml}
                         <div class="ssb-subsheet-card ssb-wide-subsheet">
                             <div class="ssb-subsheet-head">
                                 <span class="ssb-subsheet-title">管理分类维度与自定义类型</span>
-                                <button type="button" class="ssb-close-btn" id="ssb-catmgr-close">×</button>
+                                <button type="button" class="ssb-close-btn" id="ssb-catmgr-close">${iconSvg('close')}</button>
                             </div>
                             <div class="ssb-tool-row">
                                 <input class="ssb-input ssb-flex-1" id="ssb-new-cat-name" placeholder="新建自定义维度分组名称（如：CP组合 / 时间线 / 设定集）" />
@@ -4983,7 +5495,7 @@ ${articlesHtml}
                         <div class="ssb-subsheet-card">
                             <div class="ssb-subsheet-head">
                                 <span class="ssb-subsheet-title" id="ssb-tpl-modal-title">新建番外通用模板</span>
-                                <button type="button" class="ssb-close-btn" id="ssb-tpl-close">×</button>
+                                <button type="button" class="ssb-close-btn" id="ssb-tpl-close">${iconSvg('close')}</button>
                             </div>
                             <div class="ssb-pop-section">
                                 <label class="ssb-form-label">模板名称</label>
@@ -5010,30 +5522,30 @@ ${articlesHtml}
                         <div class="ssb-subsheet-card">
                             <div class="ssb-subsheet-head">
                                 <span class="ssb-subsheet-title">导出 / 导入番外指令集</span>
-                                <button type="button" class="ssb-close-btn" id="ssb-prompts-io-close">×</button>
+                                <button type="button" class="ssb-close-btn" id="ssb-prompts-io-close">${iconSvg('close')}</button>
                             </div>
                             <div class="ssb-pop-section">
                                 <div class="ssb-pop-label"><span>导出范围与格式</span></div>
                                 <div class="ssb-tool-row">
-                                    <select class="ssb-select ssb-flex-1" id="ssb-pio-scope">
+                                    <select class="ssb-select ssb-flex-1" id="ssb-pio-scope" data-picker-title="选择导出指令范围">
                                         <option value="all">全部（通用模板 + 专项指令 + 拼装积木）</option>
                                         <option value="templates">仅番外通用模板</option>
                                         <option value="prompts">仅专项提示词指令</option>
                                     </select>
-                                    <select class="ssb-select ssb-flex-1" id="ssb-pio-format">
+                                    <select class="ssb-select ssb-flex-1" id="ssb-pio-format" data-picker-title="选择导出文件格式">
                                         <option value="json">互通 JSON (.json)</option>
                                         <option value="md">精美分享手册 (.md)</option>
                                         <option value="txt">纯文本 (.txt)</option>
                                     </select>
                                 </div>
                                 <div class="ssb-tool-row">
-                                    <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-pio-download">📤 导出指令文件</button>
-                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-pio-copy">📋 复制导出内容</button>
+                                    <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-pio-download">${iconSvg('download')}<span>导出指令文件</span></button>
+                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-pio-copy">${iconSvg('copy')}<span>复制导出内容</span></button>
                                 </div>
                             </div>
                             <div class="ssb-pop-section">
                                 <div class="ssb-pop-label"><span>导入指令集 JSON（支持他人分享或安卓/iOS版模板）</span></div>
-                                <button type="button" class="ssb-btn" id="ssb-pio-pick-file">📂 选择指令 .json 文件导入</button>
+                                <button type="button" class="ssb-btn" id="ssb-pio-pick-file">${iconSvg('folder')}<span>选择指令 .json 文件导入</span></button>
                                 <input type="file" id="ssb-pio-file-input" accept=".json,application/json,text/plain,*/*" style="display:none;" />
                                 <textarea class="ssb-textarea" id="ssb-pio-paste-input" rows="4" placeholder="或直接粘贴指令 JSON 文本…"></textarea>
                                 <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-pio-paste-btn">解析并导入指令</button>
@@ -5046,7 +5558,7 @@ ${articlesHtml}
                         <div class="ssb-subsheet-card">
                             <div class="ssb-subsheet-head">
                                 <span class="ssb-subsheet-title">导入 / 导出正则 JSON</span>
-                                <button type="button" class="ssb-close-btn" id="ssb-rx-import-close">×</button>
+                                <button type="button" class="ssb-close-btn" id="ssb-rx-import-close">${iconSvg('close')}</button>
                             </div>
                             <div class="ssb-export-tip">
                                 兼容 <b>酒馆原生正则扩展</b> 与 <b>移动端番外录</b> 导出的 <code>.json</code>，可导入至当前所选分组或自动新建分组。
@@ -5067,16 +5579,15 @@ ${articlesHtml}
                         </div>
                     </div>
 
-                    <!-- 主页签导航栏 -->
-                    <div class="ssb-tabs">
-                        <div class="ssb-tabs-left">
-                            <div class="ssb-tab active" data-tab="stories">📚 藏书阁与阅读器</div>
-                            <div class="ssb-tab" data-tab="prompts">🧩 指令组合与模板库</div>
-                            <div class="ssb-tab" data-tab="regex">✨ 正则分组与渲染</div>
-                        </div>
-                        <div class="ssb-view-mode-pills" id="ssb-shelf-view-pills" title="切换拟物书封书架或经典分栏目录">
-                            <button type="button" class="ssb-view-pill active" data-vmode="hall">🏛 书封书架</button>
-                            <button type="button" class="ssb-view-pill" data-vmode="split">☰ 分栏目录</button>
+                    <!-- 浮层 9：通用底部圆角抽屉选择器 -->
+                    <div class="ssb-picker-backdrop" id="ssb-picker-backdrop">
+                        <div class="ssb-picker-card">
+                            <div class="ssb-picker-handle"></div>
+                            <div class="ssb-picker-head">
+                                <span class="ssb-picker-title" id="ssb-picker-title">选择选项</span>
+                                <button type="button" class="ssb-close-btn" id="ssb-picker-close">${iconSvg('close')}</button>
+                            </div>
+                            <div class="ssb-picker-list" id="ssb-picker-list"></div>
                         </div>
                     </div>
 
@@ -5088,17 +5599,27 @@ ${articlesHtml}
                                     <div class="ssb-hall-filter-row">
                                         <div class="ssb-multifilter-wrap ssb-flex-1">
                                             <div class="ssb-multifilter-trigger" id="ssb-filter-trigger">
-                                                <span id="ssb-filter-trigger-label">📚 全部藏书筛选</span>
+                                                <span id="ssb-filter-trigger-label">${iconSvg('search', 'ssb-icon-xs')}<span>全部藏书筛选</span></span>
                                                 <span>▾</span>
                                             </div>
                                             <div class="ssb-multifilter-dropdown" id="ssb-multifilter-dropdown"></div>
                                         </div>
                                         <input class="ssb-input ssb-flex-1" id="ssb-search-input" placeholder="搜索标题、角色、标签、模型或正文..." />
+                                        <div class="ssb-shelf-mode-group">
+                                            <button type="button" class="ssb-theme-badge-btn" id="ssb-shelf-theme-badge" title="点击切换主题与排版">
+                                                ${iconSvg('palette', 'ssb-icon-xs')}
+                                                <span id="ssb-shelf-theme-name">跟随</span>
+                                            </button>
+                                            <div class="ssb-view-mode-pills" id="ssb-shelf-view-pills" title="切换拟物书封书架或经典分栏目录">
+                                                <button type="button" class="ssb-view-pill active" data-vmode="hall">${iconSvg('grid', 'ssb-icon-xs')}<span>书封</span></button>
+                                                <button type="button" class="ssb-view-pill" data-vmode="split">${iconSvg('list', 'ssb-icon-xs')}<span>目录</span></button>
+                                            </div>
+                                        </div>
                                     </div>
                                     <div class="ssb-tool-row">
-                                        <button type="button" class="ssb-btn" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复与执笔模型">⚡ 补抓末楼</button>
-                                        <button type="button" class="ssb-btn" id="ssb-toggle-batch" title="批量删除、批量打标签或批量导出">☑ 批量管理</button>
-                                        <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-export-all">导出合集</button>
+                                        <button type="button" class="ssb-btn" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复与执笔模型">${iconSvg('bolt', 'ssb-icon-xs')}<span>补抓末楼</span></button>
+                                        <button type="button" class="ssb-btn" id="ssb-toggle-batch" title="批量删除、批量打标签或批量导出">${iconSvg('checkSquare', 'ssb-icon-xs')}<span>批量管理</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-export-all">${iconSvg('download', 'ssb-icon-xs')}<span>导出合集</span></button>
                                     </div>
                                     <div class="ssb-active-filters" id="ssb-active-filters" style="display:none;width:100%;"></div>
                                 </div>
@@ -5113,10 +5634,13 @@ ${articlesHtml}
                                     </div>
                                 </div>
 
-                                <div class="ssb-list" id="ssb-story-list"></div>
-                                <div class="ssb-sidebar-footer">
-                                    <button type="button" class="ssb-btn" id="ssb-open-catmgr">🏷 自定义分类/类型</button>
-                                    <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-open-backup">📱 备份与移动端互通</button>
+                                <div class="ssb-sidebar-scroll">
+                                    <div class="ssb-eink-ornament"><span>—</span><span>✦</span><span>藏书阁</span><span>✦</span><span>—</span></div>
+                                    <div class="ssb-list" id="ssb-story-list"></div>
+                                    <div class="ssb-sidebar-footer">
+                                        <button type="button" class="ssb-btn" id="ssb-open-catmgr">${iconSvg('tag', 'ssb-icon-xs')}<span>自定义分类/类型</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-open-backup">${iconSvg('smartphone', 'ssb-icon-xs')}<span>备份与移动端互通</span></button>
+                                    </div>
                                 </div>
                             </aside>
                             <section class="ssb-reader" id="ssb-story-reader"></section>
@@ -5128,25 +5652,27 @@ ${articlesHtml}
                                 <div class="ssb-template-deck">
                                     <div class="ssb-deck-bar">
                                         <div class="ssb-deck-title-group">
-                                            <span class="ssb-deck-title">⚡ 番外通用模板</span>
+                                            <h3 class="ssb-deck-title">${iconSvg('bolt')}<span>番外通用模板</span></h3>
                                             <span class="ssb-deck-sub">点击卡片直接填入聊天框，或点「拼」送入下方组合台</span>
                                         </div>
                                         <div class="ssb-deck-controls">
-                                            <div class="ssb-mini-seg" title="填入酒馆聊天框的方式">
-                                                <button type="button" class="ssb-tpl-mode-btn active" data-mode="replace">覆盖</button>
-                                                <button type="button" class="ssb-tpl-mode-btn" data-mode="append">追加</button>
-                                            </div>
-                                            <label class="ssb-inline-check">
-                                                <input type="checkbox" id="ssb-tpl-opt-autocap" checked />
-                                                <span>自动开抓取</span>
-                                            </label>
-                                            <label class="ssb-inline-check">
-                                                <input type="checkbox" id="ssb-tpl-opt-vars" checked />
-                                                <span>替换变量</span>
-                                            </label>
-                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-open-prompts-io">📤 导出/导入指令</button>
-                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-tpl-add-btn">+ 新建模板</button>
+                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-open-prompts-io">${iconSvg('arrowUpDown', 'ssb-icon-xs')}<span>导入导出</span></button>
+                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-tpl-add-btn">+ 新建</button>
                                         </div>
+                                    </div>
+                                    <div class="ssb-tpl-opts-row">
+                                        <div class="ssb-mini-seg" title="填入酒馆聊天框的方式">
+                                            <button type="button" class="ssb-tpl-mode-btn active" data-mode="replace">覆盖</button>
+                                            <button type="button" class="ssb-tpl-mode-btn" data-mode="append">追加</button>
+                                        </div>
+                                        <label class="ssb-inline-check is-checked">
+                                            <input type="checkbox" id="ssb-tpl-opt-autocap" checked />
+                                            <span>自动开抓取</span>
+                                        </label>
+                                        <label class="ssb-inline-check is-checked">
+                                            <input type="checkbox" id="ssb-tpl-opt-vars" checked />
+                                            <span>替换变量</span>
+                                        </label>
                                     </div>
                                     <div id="ssb-template-grid-wrap"></div>
                                 </div>
@@ -5154,22 +5680,24 @@ ${articlesHtml}
                                 <!-- 三段式指令组合拼装台 -->
                                 <div class="ssb-composer-section">
                                     <div class="ssb-deck-bar">
-                                        <div class="ssb-deck-title-group">
-                                            <span class="ssb-deck-title">🧩 三段式指令组合台（前段约束 + 核心番外内容 + 后段约束）</span>
+                                        <div class="ssb-deck-title-group ssb-comp-title-group">
+                                            <h3 class="ssb-deck-title">${iconSvg('layers')}<span>三段式指令组合台</span></h3>
+                                            <div class="ssb-comp-step-pills">
+                                                <span class="ssb-step-pill">① 前段约束</span>
+                                                <span class="ssb-step-plus">+</span>
+                                                <span class="ssb-step-pill">② 核心主题</span>
+                                                <span class="ssb-step-plus">+</span>
+                                                <span class="ssb-step-pill">③ 后段收束</span>
+                                            </div>
                                             <span class="ssb-deck-sub">自由积木化拼接，一键发送至酒馆输入框或另存为新指令</span>
-                                        </div>
-                                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-comp-fill-btn">🚀 组合并填入酒馆聊天框</button>
-                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-comp-save-prompt">💾 另存进指令库</button>
-                                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-copy-btn">📋 复制组合</button>
                                         </div>
                                     </div>
                                     <div class="ssb-composer-grid">
                                         <div class="ssb-composer-slot">
                                             <div class="ssb-slot-head">
-                                                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
-                                                    <input type="checkbox" id="ssb-comp-chk-prefix" checked />
-                                                    <span>① 前段约束 / 起手声明</span>
+                                                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                                    <input type="checkbox" class="ssb-switch-input" id="ssb-comp-chk-prefix" checked />
+                                                    <span>① 前段约束 · 起手声明</span>
                                                 </label>
                                                 <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-prefix">+ 存积木</button>
                                             </div>
@@ -5179,23 +5707,29 @@ ${articlesHtml}
 
                                         <div class="ssb-composer-slot">
                                             <div class="ssb-slot-head">
-                                                <span>② 核心番外主题 / 剧情内容</span>
+                                                <span>② 核心番外主题 · 剧情</span>
                                             </div>
-                                            <select class="ssb-select" id="ssb-comp-core-picker" style="padding:4px 8px;font-size:11.5px;"></select>
+                                            <select class="ssb-select" id="ssb-comp-core-picker" data-picker-title="从已有模板 / 指令载入正文"></select>
                                             <textarea class="ssb-textarea" id="ssb-comp-core-text" rows="4" placeholder="输入本次番外具体情境设定（支持 {{char}}、{{user}}、{{cursor}}）..."></textarea>
+                                            <div id="ssb-comp-core-var-preview" style="display:none;font-size:11px;color:var(--ssb-text-muted);line-height:1.5;"></div>
                                         </div>
 
                                         <div class="ssb-composer-slot">
                                             <div class="ssb-slot-head">
-                                                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
-                                                    <input type="checkbox" id="ssb-comp-chk-suffix" checked />
-                                                    <span>③ 后段约束 / 文风字数收束</span>
+                                                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                                    <input type="checkbox" class="ssb-switch-input" id="ssb-comp-chk-suffix" checked />
+                                                    <span>③ 后段约束 · 文风字数</span>
                                                 </label>
                                                 <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-suffix">+ 存积木</button>
                                             </div>
                                             <div class="ssb-slot-chips" id="ssb-comp-suffix-chips"></div>
                                             <textarea class="ssb-textarea" id="ssb-comp-suffix-text" rows="4" placeholder="输入后段要求（如：文风笔触、目标字数、结尾留白、禁OOC选项）..."></textarea>
                                         </div>
+                                    </div>
+                                    <div class="ssb-comp-actions">
+                                        <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-comp-fill-btn">${iconSvg('send')}<span>组合并填入酒馆聊天框</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-comp-save-prompt">${iconSvg('save')}<span>另存进指令库</span></button>
+                                        <button type="button" class="ssb-btn" id="ssb-comp-copy-btn">${iconSvg('copy')}<span>复制组合</span></button>
                                     </div>
                                 </div>
 
@@ -5223,7 +5757,7 @@ ${articlesHtml}
                                     <div class="ssb-sync-st-banner">
                                         <label for="ssb-opt-st-native-render">
                                             <span>联动酒馆原生正则与状态栏</span>
-                                            <input type="checkbox" id="ssb-opt-st-native-render" checked />
+                                            <input type="checkbox" class="ssb-switch-input" id="ssb-opt-st-native-render" checked />
                                         </label>
                                         <div class="ssb-sync-st-desc">
                                             自动复用酒馆已启用的全局/预设/角色卡正则，并通过 <b>Shadow DOM 样式隔离</b> 渲染多行 HTML 状态卡与代码块。
@@ -5232,7 +5766,7 @@ ${articlesHtml}
 
                                     <div class="ssb-section-head-row">
                                         <span class="ssb-form-label" style="font-weight:700;color:var(--ssb-text);">新增 / 编辑独立正则</span>
-                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-rx-open-import">导入 / 导出 JSON</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-rx-open-import">${iconSvg('arrowUpDown', 'ssb-icon-xs')}<span>导入 / 导出 JSON</span></button>
                                     </div>
 
                                     <div class="ssb-tool-row">
@@ -5242,7 +5776,7 @@ ${articlesHtml}
                                         </div>
                                         <div class="ssb-flex-1">
                                             <label class="ssb-form-label">归属正则分组</label>
-                                            <select class="ssb-select" id="ssb-rx-group-select"></select>
+                                            <select class="ssb-select" id="ssb-rx-group-select" data-picker-title="选择归属正则分组"></select>
                                         </div>
                                     </div>
 
@@ -5256,7 +5790,7 @@ ${articlesHtml}
                                         </div>
                                         <div class="ssb-flex-1">
                                             <label class="ssb-form-label">处理方式</label>
-                                            <select class="ssb-select" id="ssb-rx-mode">
+                                            <select class="ssb-select" id="ssb-rx-mode" data-picker-title="选择正则处理方式">
                                                 <option value="fold">折叠显示（可展开）</option>
                                                 <option value="render">HTML 隔离渲染</option>
                                                 <option value="hide">阅读时隐藏</option>
@@ -5287,13 +5821,13 @@ ${articlesHtml}
                                     <!-- 正则分组一键切换 & 一键清空控制栏 -->
                                     <div class="ssb-rx-group-panel">
                                         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                                            <span style="font-size:12.5px;font-weight:700;">📁 正则分组管理（点击绿点可叠加启停，或一键独享切换）</span>
+                                            <span style="font-size:12.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;">${iconSvg('folder', 'ssb-icon-xs')}<span>正则分组管理（点击绿点可叠加启停，或一键独享切换）</span></span>
                                             <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-rx-grp-solo-btn" style="display:none;">⚡ 仅开启此组</button>
+                                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-rx-grp-solo-btn" style="display:none;">${iconSvg('bolt', 'ssb-icon-xs')}<span>仅开启此组</span></button>
                                                 <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-grp-add-btn">+ 新建分组</button>
                                                 <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-rx-grp-del-btn" style="display:none;">删除分组</button>
-                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-restore-defaults" title="补回内置默认思维链等规则">↺ 恢复默认</button>
-                                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-rx-clear-all-btn" title="一键清空当前组或全部独立正则">🗑 一键清空正则</button>
+                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-restore-defaults" title="补回内置默认思维链等规则">${iconSvg('rotateCcw', 'ssb-icon-xs')}<span>恢复默认</span></button>
+                                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-rx-clear-all-btn" title="一键清空当前组或全部独立正则">${iconSvg('trash', 'ssb-icon-xs')}<span>一键清空</span></button>
                                             </div>
                                         </div>
                                         <div class="ssb-rx-group-tabs" id="ssb-rx-group-tabs"></div>
@@ -5302,6 +5836,15 @@ ${articlesHtml}
                                     <div id="ssb-regex-cards" style="display:flex;flex-direction:column;gap:10px;"></div>
                                 </div>
                             </div>
+                        </div>
+                    </div>
+
+                    <!-- 底部居中悬浮导航舱 -->
+                    <div class="ssb-tabs">
+                        <div class="ssb-tabs-dock">
+                            <div class="ssb-tab active" data-tab="stories">${iconSvg('book')}<span>藏书阁</span></div>
+                            <div class="ssb-tab" data-tab="prompts">${iconSvg('layers')}<span>指令台</span></div>
+                            <div class="ssb-tab" data-tab="regex">${iconSvg('sparkles')}<span>正则渲染</span></div>
                         </div>
                     </div>
                 </div>
@@ -5400,7 +5943,7 @@ ${articlesHtml}
             toggleDayNight();
         });
 
-        $('#ssb-appearance-btn').on('click', (e) => {
+        $('#ssb-appearance-btn, #ssb-shelf-theme-badge').on('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
             applyAppearance();
@@ -5409,6 +5952,18 @@ ${articlesHtml}
         $('#ssb-pop-close-btn').on('click', () => $('#ssb-appearance-backdrop').removeClass('open'));
         $('#ssb-appearance-backdrop').on('click', (e) => {
             if (e.target === e.currentTarget) $('#ssb-appearance-backdrop').removeClass('open');
+        });
+
+        // 通用底部圆角抽屉选择器事件绑定
+        $('#ssb-modal').on('click', '.ssb-picker-trigger', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            const forId = $(this).attr('data-picker-for');
+            if (forId) openCustomPicker($(`#${forId}`));
+        });
+        $('#ssb-picker-close').on('click', closeCustomPicker);
+        $('#ssb-picker-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) closeCustomPicker();
         });
 
         $('#ssb-modal-capture-switch').on('click', () => setCaptureEnabled(!state.captureEnabled));
@@ -5441,6 +5996,8 @@ ${articlesHtml}
             cfg.appearance.fontSize = Math.max(13, Math.min(24, stFontSize));
             cfg.appearance.lineHeight = stLineHeight;
             cfg.appearance.useCustomColors = false;
+            cfg.appearance.customThemeBg = '';
+            cfg.appearance.customAccent = '';
             saveGlobalSettings();
             applyAppearance();
             notify('success', '已同步酒馆当前主题配色与排版格式');
@@ -5454,8 +6011,51 @@ ${articlesHtml}
             if (meta?.mode === 'dark') cfg.appearance.lastDarkTheme = themeId;
             if (meta?.mode === 'light') cfg.appearance.lastLightTheme = themeId;
             cfg.appearance.useCustomColors = false;
+            cfg.appearance.customThemeBg = '';
+            cfg.appearance.customAccent = '';
             saveGlobalSettings();
             applyAppearance();
+        });
+
+        // 柔和背景预设色点 & 自定义强调色点 / 取色器
+        $('#ssb-bg-preset-row').on('click', '[data-preset-bg]', function () {
+            const cfg = getSettings();
+            cfg.appearance.customThemeBg = $(this).attr('data-preset-bg') || '';
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('#ssb-bg-preset-row').on('input', '#ssb-opt-theme-bg-picker', function () {
+            const cfg = getSettings();
+            cfg.appearance.customThemeBg = $(this).val();
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('#ssb-reset-theme-bg').on('click', () => {
+            const cfg = getSettings();
+            cfg.appearance.customThemeBg = '';
+            saveGlobalSettings();
+            applyAppearance();
+            notify('info', '已恢复主题默认背景色');
+        });
+
+        $('#ssb-accent-preset-row').on('click', '[data-preset-accent]', function () {
+            const cfg = getSettings();
+            cfg.appearance.customAccent = $(this).attr('data-preset-accent') || '';
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('#ssb-accent-preset-row').on('input', '#ssb-opt-custom-accent', function () {
+            const cfg = getSettings();
+            cfg.appearance.customAccent = $(this).val();
+            saveGlobalSettings();
+            applyAppearance();
+        });
+        $('#ssb-reset-accent').on('click', () => {
+            const cfg = getSettings();
+            cfg.appearance.customAccent = '';
+            saveGlobalSettings();
+            applyAppearance();
+            notify('info', '已恢复主题默认强调色');
         });
 
         $('.ssb-readmode-btn').on('click', function () {
@@ -5759,11 +6359,15 @@ ${articlesHtml}
             renderTemplateDeck();
         });
         $('#ssb-tpl-opt-autocap').on('change', function () {
-            getSettings().templateOptions.autoCapture = $(this).is(':checked');
+            const checked = $(this).is(':checked');
+            getSettings().templateOptions.autoCapture = checked;
+            $(this).closest('.ssb-inline-check').toggleClass('is-checked', checked);
             saveGlobalSettings();
         });
         $('#ssb-tpl-opt-vars').on('change', function () {
-            getSettings().templateOptions.replaceVars = $(this).is(':checked');
+            const checked = $(this).is(':checked');
+            getSettings().templateOptions.replaceVars = checked;
+            $(this).closest('.ssb-inline-check').toggleClass('is-checked', checked);
             saveGlobalSettings();
         });
 
@@ -5782,6 +6386,7 @@ ${articlesHtml}
         });
         $('#ssb-comp-core-text').on('input', function () {
             getSettings().composer.draftCore = $(this).val();
+            syncComposerCoreVarPreview();
             saveGlobalSettings();
         });
         $('#ssb-comp-suffix-text').on('input', function () {
@@ -5858,7 +6463,10 @@ ${articlesHtml}
         });
 
         // 指令集导出与导入弹窗事件
-        $('#ssb-open-prompts-io').on('click', () => $('#ssb-prompts-io-backdrop').addClass('open'));
+        $('#ssb-open-prompts-io').on('click', () => {
+            refreshCustomPickers();
+            $('#ssb-prompts-io-backdrop').addClass('open');
+        });
         $('#ssb-prompts-io-close').on('click', () => $('#ssb-prompts-io-backdrop').removeClass('open'));
         $('#ssb-prompts-io-backdrop').on('click', (e) => {
             if (e.target === e.currentTarget) $('#ssb-prompts-io-backdrop').removeClass('open');
@@ -6217,11 +6825,19 @@ ${articlesHtml}
 
         mountEntranceButtons();
         setTimeout(mountEntranceButtons, 1500);
+        refreshCustomPickers();
 
+        const onViewportResize = () => {
+            syncVisualViewportHeight();
+            const fw = document.getElementById('ssb-float-reader');
+            if (fw && fw.classList.contains('open')) {
+                clampFloatWindowBounds(fw);
+            }
+        };
         if (window.visualViewport) {
-            window.visualViewport.addEventListener('resize', syncVisualViewportHeight);
+            window.visualViewport.addEventListener('resize', onViewportResize);
         }
-        window.addEventListener('resize', syncVisualViewportHeight);
+        window.addEventListener('resize', onViewportResize);
     }
 
     function bindEvents() {
