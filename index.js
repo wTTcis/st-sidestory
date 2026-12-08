@@ -305,6 +305,9 @@
             minimized: false,
             storyId: null,
         },
+        // 沉浸阅读器 HUD 与目录书签状态
+        hudVisible: true,
+        tocTab: 'bookmarks',
         // Shadow DOM 隔离岛水合池
         pendingShadowIslands: new Map(),
         shadowSeq: 0,
@@ -1119,15 +1122,23 @@
     function collectSillyTavernRegexScripts(storyCharName, includeGlobalAndPreset = true) {
         const ctx = getCtx();
         const collected = [];
+        const seen = new Set();
         const pushScripts = (arr) => {
             if (!Array.isArray(arr)) return;
             for (const item of arr) {
                 if (!item || item.disabled === true) continue;
                 if (typeof item.findRegex !== 'string' || !item.findRegex.trim()) continue;
-                if (Array.isArray(item.placement) && item.placement.length > 0 && !item.placement.includes(2)) {
+                if (
+                    Array.isArray(item.placement) &&
+                    item.placement.length > 0 &&
+                    !item.placement.some((p) => Number(p) === 2 || String(p) === '2')
+                ) {
                     continue;
                 }
                 if (item.promptOnly === true) continue;
+                const dedupeKey = `${item.id || ''}|${item.findRegex}|${item.replaceString || ''}`;
+                if (seen.has(dedupeKey)) continue;
+                seen.add(dedupeKey);
                 collected.push(item);
             }
         };
@@ -1135,22 +1146,41 @@
         if (includeGlobalAndPreset) {
             pushScripts(ctx.extensionSettings?.regex);
             pushScripts(ctx.chatCompletionSettings?.extensions?.regex_scripts);
+            if (typeof window !== 'undefined') {
+                pushScripts(window.oai_settings?.extensions?.regex_scripts);
+            }
         }
 
-        if (Array.isArray(ctx.characters) && storyCharName) {
-            const targetChar = ctx.characters.find((c) => c && c.name === storyCharName);
+        if (Array.isArray(ctx.characters)) {
+            let targetChar = null;
+            if (storyCharName && storyCharName !== '未命名角色') {
+                targetChar = ctx.characters.find((c) => c && c.name === storyCharName) || null;
+            }
+            if (!targetChar && ctx.characterId !== undefined && ctx.characters[ctx.characterId]) {
+                targetChar = ctx.characters[ctx.characterId];
+            }
             pushScripts(targetChar?.data?.extensions?.regex_scripts);
         }
         return collected;
     }
 
-    function applySillyTavernRegexList(text, scripts) {
+    function applySillyTavernRegexList(text, scripts, storyCharName = '') {
         let out = String(text ?? '');
+        const ctx = getCtx();
+        const charName = (storyCharName && storyCharName !== '未命名角色' ? storyCharName : '') || ctx.name2 || '';
+        const userName = ctx.name1 || '';
         for (const sc of scripts) {
             try {
-                const { pattern, flags } = parseRegexLiteral(sc.findRegex, 'gi');
+                let rawFind = sc.findRegex;
+                if (sc.substituteRegex && Number(sc.substituteRegex) > 0) {
+                    rawFind = rawFind.replace(/\{\{char\}\}/gi, charName).replace(/\{\{user\}\}/gi, userName);
+                }
+                const { pattern, flags } = parseRegexLiteral(rawFind, 'gi');
                 if (!pattern) continue;
-                out = runSingleRegexRule(out, pattern, flags, sc.replaceString || '', sc.trimStrings || []);
+                let repl = sc.replaceString || '';
+                if (charName) repl = repl.replace(/\{\{char\}\}/gi, charName);
+                if (userName) repl = repl.replace(/\{\{user\}\}/gi, userName);
+                out = runSingleRegexRule(out, pattern, flags, repl, sc.trimStrings || []);
             } catch (err) {
                 console.warn(`[番外录] 酒馆正则 "${sc.scriptName || ''}" 执行跳过:`, err);
             }
@@ -1258,7 +1288,7 @@
      * 防止后续换行分段器按单行 \n 将多行 HTML 劈碎，或被 Markdown 将 4 空格缩进转成代码块！
      */
     function extractBalancedTopLevelHtmlBlocks(input, registerInlineIsland, registerShadowIsland) {
-        const blockTagRx = /<(div|section|article|table|details|aside|header|footer|figure|svg)\b[^>]*>/gi;
+        const blockTagRx = /<(div|section|article|table|details|aside|header|footer|figure|svg|blockquote|center|main)\b[^>]*>/gi;
         let result = '';
         let cursor = 0;
         let match;
@@ -1309,9 +1339,9 @@
 
     /**
      * 智能中文叙事文本分段与缩进归一化：
-     * 1. 保留占位 Token 为独立顶层块；
-     * 2. 支持基础行内 Markdown（粗体、斜体、行内代码、引用块、分割线、标题）；
-     * 3. 剥离段首多余的全角空格 \u3000 / 半角空格，交由 CSS .ssb-para 统一控制精准 2 字符缩进与段距！
+     * 1. 保留占位 Token 与合法 HTML 片段（不破坏原版样式、对齐与卡片结构）；
+     * 2. 合并连续 > 引用为单个规范 blockquote，支持标题、分割线、粗体、斜体、行内代码；
+     * 3. 剥离普通正文段首多余全角/半角空格，交由 CSS .ssb-para 统一控制缩进与段距。
      */
     function formatInlineMarkdown(escapedLine) {
         return escapedLine
@@ -1326,33 +1356,56 @@
             .trim();
     }
 
+    function isRawHtmlFragment(line) {
+        return /^<(?:p|div|span|h[1-6]|hr|br|blockquote|center|small|strong|b|em|i|font|ruby|mark|del|ins|sub|sup|img|a|ul|ol|li|pre|code|details|summary|table|style)\b[^>]*>/i.test(
+            line
+        );
+    }
+
     function narrativeTextToNormalizedHtml(text) {
         const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n');
         const out = [];
+        let quoteBuffer = [];
+
+        const flushQuote = () => {
+            if (!quoteBuffer.length) return;
+            const inner = quoteBuffer
+                .map((q) => (isRawHtmlFragment(q) ? sanitizeRenderedHtml(q, false) : formatInlineMarkdown(escapeHtml(q))))
+                .join('<br />');
+            out.push(`<blockquote class="ssb-md-quote"><p>${inner}</p></blockquote>`);
+            quoteBuffer = [];
+        };
 
         for (const rawLine of lines) {
             const trimmed = rawLine.trim();
-            if (!trimmed) continue;
+            if (!trimmed) {
+                flushQuote();
+                continue;
+            }
+
+            if (trimmed.startsWith('>')) {
+                const quoteBody = cleanParagraphLeadingSpaces(trimmed.replace(/^>\s?/, ''));
+                if (quoteBody) quoteBuffer.push(quoteBody);
+                continue;
+            }
+            flushQuote();
 
             if (/^@@SSB_(?:ISLAND|FOLD)_\d+@@$/.test(trimmed)) {
                 out.push(trimmed);
                 continue;
             }
             if (/^[-*_]{3,}$/.test(trimmed)) {
-                out.push('<hr />');
+                out.push('<hr class="ssb-md-hr" />');
                 continue;
             }
             const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
             if (headingMatch) {
                 const lv = Math.min(4, headingMatch[1].length + 1);
-                out.push(`<h${lv} style="text-indent:0;margin:1.1em 0 0.5em;">${formatInlineMarkdown(escapeHtml(headingMatch[2].trim()))}</h${lv}>`);
+                out.push(`<h${lv} class="ssb-md-heading">${formatInlineMarkdown(escapeHtml(headingMatch[2].trim()))}</h${lv}>`);
                 continue;
             }
-            if (trimmed.startsWith('>')) {
-                const quoteBody = cleanParagraphLeadingSpaces(trimmed.replace(/^>\s?/, ''));
-                if (quoteBody) {
-                    out.push(`<blockquote><p>${formatInlineMarkdown(escapeHtml(quoteBody))}</p></blockquote>`);
-                }
+            if (isRawHtmlFragment(trimmed)) {
+                out.push(sanitizeRenderedHtml(trimmed, true));
                 continue;
             }
             const cleanPara = cleanParagraphLeadingSpaces(trimmed);
@@ -1360,14 +1413,15 @@
                 out.push(`<p class="ssb-para">${formatInlineMarkdown(escapeHtml(cleanPara))}</p>`);
             }
         }
+        flushQuote();
         return out.join('\n');
     }
 
     /**
      * 对酒馆原生 messageFormatting 输出的 HTML 进行段落与缩进归一化修复：
-     * - 将 <p>第一段<br>第二段</p> 拆分为独立的 <p class="ssb-para">，解决首段后无缩进、无段距的 Bug；
-     * - 剥离每个 <p> 开头自带的 　　 全角空格，防止 2em + 　　 双重四字缩进；
-     * - 清除空 <p> 与多余 <br>。
+     * - 保护自带 style / class / align 的排版段落（日期、副标、右对齐落款等）原样不被破坏；
+     * - 仅对普通无样式叙事 <p> 拆 <br> 并加 .ssb-para 统一首行缩进；
+     * - 清除空 <p> 与多余全角空格。
      */
     function normalizeSTFormattedHtml(rawHtml) {
         const tpl = document.createElement('template');
@@ -1375,9 +1429,12 @@
 
         const paragraphs = Array.from(tpl.content.querySelectorAll('p'));
         for (const p of paragraphs) {
-            // 若 <p> 处于 blockquote/div/details/table/li 内，不标记为正文缩进段
             const insideContainer = p.parentElement && p.parentElement !== tpl.content;
             if (insideContainer) continue;
+            // 保护自带样式、类名或对齐属性的排版段落（如日期、居中标题、右对齐落款）
+            if (p.getAttribute('style') || p.getAttribute('class') || p.getAttribute('align')) {
+                continue;
+            }
 
             const inner = p.innerHTML;
             if (/<br\s*\/?>/i.test(inner)) {
@@ -1416,6 +1473,29 @@
             }
         }
 
+        const wrapper = document.createElement('div');
+        wrapper.appendChild(tpl.content.cloneNode(true));
+        return wrapper.innerHTML;
+    }
+
+    function decorateReaderParagraphsWithBookmarks(html, bookmarks = []) {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = String(html ?? '');
+        const bmSet = new Set((Array.isArray(bookmarks) ? bookmarks : []).map((b) => Number(b.paraIdx)));
+        let idx = 0;
+        const nodes = Array.from(tpl.content.children);
+        for (const el of nodes) {
+            const tag = (el.tagName || '').toUpperCase();
+            if (tag === 'HR' || tag === 'STYLE' || el.classList.contains('ssb-regex-fold')) continue;
+            const txt = (el.textContent || '').trim();
+            if (!txt && !el.querySelector('.ssb-shadow-host, img, svg')) continue;
+            el.setAttribute('data-para-idx', String(idx));
+            el.classList.add('ssb-bookmarkable');
+            if (bmSet.has(idx)) {
+                el.classList.add('ssb-para-bookmarked');
+            }
+            idx += 1;
+        }
         const wrapper = document.createElement('div');
         wrapper.appendChild(tpl.content.cloneNode(true));
         return wrapper.innerHTML;
@@ -1494,25 +1574,38 @@
             }
         }
 
-        // 3. 若启用酒馆原生正则联动，先执行酒馆脚本使产出的 HTML 进入统一隔离保护
+        // 3. 优先使用酒馆官方正则接口（完整覆盖全局/预设/角色卡正则），降级时再手动执行列表
         if (useSTNative) {
-            const stScripts = collectSillyTavernRegexScripts(storyCharName, true);
-            if (stScripts.length) {
-                working = applySillyTavernRegexList(working, stScripts);
+            const ctx = getCtx();
+            if (typeof ctx.getRegexedString === 'function') {
+                try {
+                    working = ctx.getRegexedString(working, 2, { isMarkdown: true });
+                } catch (err) {
+                    console.warn('[番外录] getRegexedString 降级:', err);
+                    const stScripts = collectSillyTavernRegexScripts(storyCharName, true);
+                    if (stScripts.length) working = applySillyTavernRegexList(working, stScripts, storyCharName);
+                }
+            } else {
+                const stScripts = collectSillyTavernRegexScripts(storyCharName, true);
+                if (stScripts.length) working = applySillyTavernRegexList(working, stScripts, storyCharName);
             }
         }
 
-        // 4. 提取 ```html / ```svg 代码块为 Shadow DOM 隔离渲染卡片（对齐安卓/iOS版体验）
+        // 4. 提取 ```html / ```svg 代码块为 Shadow DOM 隔离渲染卡片
         working = working.replace(/```(?:html|svg)\s*\n([\s\S]*?)```/gi, (_, codeBody) => {
             const trimmed = String(codeBody ?? '').trim();
             if (!trimmed) return '';
             return registerShadowIsland(trimmed);
         });
 
-        // 5. 提取 <style>...</style> 紧邻 HTML 块的美化状态栏为 Shadow DOM 隔离岛
+        // 5. 仅将含 <style> 的完整 HTML 美化卡片隔离进 Shadow DOM；普通语义 HTML 留给 messageFormatting 一并渲染 Markdown
         working = working.replace(/<html\b[^>]*>[\s\S]*?<\/html>/gi, (fullDoc) => registerShadowIsland(fullDoc));
         working = working.replace(
-            /(?:<style\b[^>]*>[\s\S]*?<\/style>\s*)+(?:<(?:div|section|article|table|details|header|main|aside|svg)\b[\s\S]*?<\/(?:div|section|article|table|details|header|main|aside|svg)>\s*)+/gi,
+            /(?:<style\b[^>]*>[\s\S]*?<\/style>\s*)+(?:<(?:div|section|article|table|details|header|main|aside|blockquote|center|p|svg)\b[\s\S]*?<\/(?:div|section|article|table|details|header|main|aside|blockquote|center|p|svg)>\s*)+/gi,
+            (styledChunk) => registerShadowIsland(styledChunk)
+        );
+        working = working.replace(
+            /(?:<(?:div|section|article|table|details|header|main|aside|blockquote|center)\b[\s\S]*?<\/(?:div|section|article|table|details|header|main|aside|blockquote|center)>\s*)+(?:<style\b[^>]*>[\s\S]*?<\/style>\s*)+/gi,
             (styledChunk) => registerShadowIsland(styledChunk)
         );
 
@@ -1524,22 +1617,29 @@
             });
         }
 
-        // 7. 扫描并保护剩余的所有顶层多行块级 HTML，杜绝被换行切碎或被 4 空格缩进转代码块
-        working = extractBalancedTopLevelHtmlBlocks(working, registerInlineIsland, registerShadowIsland);
-
-        // 8. 叙事正文格式化与中文段落/缩进归一化
+        // 7. 叙事正文与非隔离 HTML 交由酒馆 messageFormatting 完整渲染（传入真实角色名以保留原生美化与 Markdown）
         let htmlOut = '';
         const ctx = getCtx();
         if (useSTNative && typeof ctx.messageFormatting === 'function') {
             try {
-                // 此处 working 已完成酒馆正则与 HTML 岛保护，传入空角色名避免重复执行第2遍角色正则
-                const formatted = ctx.messageFormatting(working, '', false, false);
-                htmlOut = normalizeSTFormattedHtml(sanitizeRenderedHtml(formatted, false));
+                const formatted = ctx.messageFormatting(working, storyCharName || '', false, false);
+                const sanitized = sanitizeRenderedHtml(formatted, true);
+                if (/<style\b/i.test(sanitized)) {
+                    const protectedHtml = sanitized.replace(
+                        /(?:<style\b[^>]*>[\s\S]*?<\/style>\s*)+(?:<(?:div|section|article|table|details|header|main|aside|blockquote|p)\b[\s\S]*?<\/(?:div|section|article|table|details|header|main|aside|blockquote|p)>\s*)+/gi,
+                        (chunk) => registerShadowIsland(chunk)
+                    );
+                    htmlOut = normalizeSTFormattedHtml(protectedHtml);
+                } else {
+                    htmlOut = normalizeSTFormattedHtml(sanitized);
+                }
             } catch (err) {
                 console.warn('[番外录] messageFormatting 降级为内置分段渲染:', err);
+                working = extractBalancedTopLevelHtmlBlocks(working, registerInlineIsland, registerShadowIsland);
                 htmlOut = narrativeTextToNormalizedHtml(working);
             }
         } else {
+            working = extractBalancedTopLevelHtmlBlocks(working, registerInlineIsland, registerShadowIsland);
             htmlOut = narrativeTextToNormalizedHtml(working);
         }
 
@@ -2724,11 +2824,7 @@ ${articlesHtml}
 
         $('.ssb-book-content').toggleClass('no-indent', !app.paragraphIndent);
 
-        $('#ssb-daynight-btn').html(
-            isDarkNow
-                ? `${iconSvg('sun')}<span class="ssb-btn-label-pc">日间</span>`
-                : `${iconSvg('moon')}<span class="ssb-btn-label-pc">夜间</span>`
-        );
+        $('#ssb-daynight-btn').html(isDarkNow ? iconSvg('sun') : iconSvg('moon'));
         const curThemeMeta = THEMES.find((t) => t.id === app.theme);
         const shortLabel = isFollow ? '跟随' : (curThemeMeta?.shortName || curThemeMeta?.name || '主题');
         $('#ssb-shelf-theme-name').text(shortLabel);
@@ -3125,13 +3221,16 @@ ${articlesHtml}
 
         $scrollView.on('scroll', () => {
             const maxScroll = el.scrollHeight - el.clientHeight;
-            const ratio = maxScroll > 4 ? el.scrollTop / maxScroll : 0;
+            const ratio = maxScroll > 4 ? Math.max(0, Math.min(1, el.scrollTop / maxScroll)) : 0;
             persistStoryProgressDebounced(story, ratio);
-            const pctText = `${Math.round(ratio * 100)}%`;
+            const pct = Math.round(ratio * 100);
+            const pctText = `${pct}%`;
             if (isFloat) {
                 $('#ssb-float-progress-label').text(`进度 ${pctText}`);
             } else {
-                $('#ssb-reader-progress-label').text(`阅读进度 ${pctText}`);
+                $('#ssb-reader-progress-label').text(pctText);
+                $('#ssb-reader-progress-range').val(pct);
+                $('#ssb-reader-top-progress').css('width', `${pct}%`);
             }
         });
 
@@ -3147,13 +3246,19 @@ ${articlesHtml}
                 el.scrollTop = Math.round(story.scrollProgress * maxScroll);
                 const pct = Math.round(story.scrollProgress * 100);
                 if (!isFloat) {
-                    $('#ssb-reader-progress-label').text(`阅读进度 ${pct}%`);
+                    $('#ssb-reader-progress-label').text(`${pct}%`);
+                    $('#ssb-reader-progress-range').val(pct);
+                    $('#ssb-reader-top-progress').css('width', `${pct}%`);
                     if (isFirstOpenOfStory) {
                         showResumeToast(el, story, pct);
                     }
                 } else {
                     $('#ssb-float-progress-label').text(`进度 ${pct}%`);
                 }
+            } else if (!isFloat) {
+                $('#ssb-reader-progress-label').text('0%');
+                $('#ssb-reader-progress-range').val(0);
+                $('#ssb-reader-top-progress').css('width', '0%');
             }
         });
     }
@@ -3182,6 +3287,171 @@ ${articlesHtml}
     }
 
     /** 初始化 CSS 多列左右平滑翻页引擎 */
+    function toggleReaderHud(forceVisible) {
+        state.hudVisible = typeof forceVisible === 'boolean' ? forceVisible : !state.hudVisible;
+        const hide = !state.hudVisible;
+        $('#ssb-story-reader .ssb-reader-hud-top, #ssb-story-reader .ssb-reader-hud-bottom').toggleClass('ssb-hud-hidden', hide);
+        $('#ssb-para-bm-popover').remove();
+    }
+
+    function ensureStoryBookmarks(story) {
+        if (!story) return [];
+        if (!Array.isArray(story.bookmarks)) story.bookmarks = [];
+        return story.bookmarks;
+    }
+
+    async function toggleBookmarkAtPara(story, paraIdx, excerptText = '') {
+        if (!story) return;
+        const list = ensureStoryBookmarks(story);
+        const idxNum = Math.max(0, Number(paraIdx) || 0);
+        const existingIdx = list.findIndex((b) => Number(b.paraIdx) === idxNum);
+        const $target = $(`#ssb-story-reader [data-para-idx="${idxNum}"]`);
+
+        if (existingIdx >= 0) {
+            list.splice(existingIdx, 1);
+            $target.removeClass('ssb-para-bookmarked');
+            notify('info', '已移除该段落书签');
+        } else {
+            const rawExcerpt = (excerptText || $target.text() || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+            const pct = Number($('#ssb-reader-progress-range').val()) || Math.round((story.scrollProgress || 0) * 100);
+            list.unshift({
+                id: `bm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+                paraIdx: idxNum,
+                excerpt: rawExcerpt || `第 ${idxNum + 1} 段`,
+                progress: pct,
+                createdAt: Date.now(),
+            });
+            $target.addClass('ssb-para-bookmarked');
+            notify('success', '已添加段落书签');
+        }
+        await dbPutStory(story).catch(() => {});
+        const count = list.length;
+        $('#ssb-hud-bm-count').text(count > 0 ? String(count) : '').toggle(count > 0);
+        if ($('#ssb-toc-backdrop').hasClass('open')) {
+            renderTocBookmarksSheet(story);
+        }
+    }
+
+    function addCurrentVisibleBookmark(story) {
+        if (!story) return;
+        const $paras = $('#ssb-story-reader [data-para-idx]');
+        if (!$paras.length) return toggleBookmarkAtPara(story, 0, story.title);
+        const scrollView = document.getElementById('ssb-main-scroll-view') || document.getElementById('ssb-main-paged-stage');
+        const topBound = scrollView ? scrollView.getBoundingClientRect().top + 70 : 120;
+        let chosen = $paras[0];
+        for (const el of $paras) {
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && r.bottom >= topBound && r.left >= -20 && r.left < window.innerWidth) {
+                chosen = el;
+                break;
+            }
+        }
+        const paraIdx = Number(chosen.getAttribute('data-para-idx')) || 0;
+        toggleBookmarkAtPara(story, paraIdx, (chosen.textContent || '').trim());
+    }
+
+    function jumpToStoryParagraph(story, paraIdx) {
+        $('#ssb-toc-backdrop').removeClass('open');
+        const app = getSettings().appearance;
+        const el = document.querySelector(`#ssb-story-reader [data-para-idx="${paraIdx}"]`);
+        if (!el) return;
+        if (app.readingMode === 'paged') {
+            const pState = state.pagedState;
+            const colsEl = document.querySelector('#ssb-main-paged-stage .ssb-paged-columns');
+            if (colsEl && pState.pageWidth > 0) {
+                const step = pState.pageWidth + pState.gap;
+                const targetPage = Math.max(0, Math.min(pState.total - 1, Math.floor(el.offsetLeft / step)));
+                pState.page = targetPage;
+                if (typeof pState.goDelta === 'function') pState.goDelta(0);
+            }
+        } else {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        el.classList.remove('ssb-para-flash');
+        void el.offsetWidth;
+        el.classList.add('ssb-para-flash');
+        setTimeout(() => el.classList.remove('ssb-para-flash'), 1400);
+    }
+
+    function renderTocBookmarksSheet(story) {
+        const $body = $('#ssb-toc-body').empty();
+        $('.ssb-toc-tab-btn').removeClass('active');
+        $(`.ssb-toc-tab-btn[data-toc-tab="${state.tocTab}"]`).addClass('active');
+
+        if (state.tocTab === 'bookmarks') {
+            const bms = ensureStoryBookmarks(story);
+            if (!bms.length) {
+                $body.html(
+                    `<div class="ssb-empty" style="padding:28px 12px;">本卷暂无书签<br/><span style="font-size:11px;opacity:0.7;">阅读时点击任意段落或顶栏书签图标即可打点</span></div>`
+                );
+                return;
+            }
+            for (const bm of bms) {
+                const $row = $(`
+                    <div class="ssb-toc-item" data-jump-para="${bm.paraIdx}">
+                        <div class="ssb-toc-item-main">
+                            <div class="ssb-toc-item-title">${escapeHtml(bm.excerpt || `第 ${bm.paraIdx + 1} 段`)}</div>
+                            <div class="ssb-toc-item-meta">第 ${bm.paraIdx + 1} 段 · 进度 ${bm.progress || 0}% · ${formatTimestamp(bm.createdAt)}</div>
+                        </div>
+                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger ssb-bm-del-btn" data-del-bm="${escapeHtml(bm.id)}" title="删除书签">${iconSvg('trash', 'ssb-icon-xs')}</button>
+                    </div>
+                `);
+                $body.append($row);
+            }
+            $body.off('click', '.ssb-toc-item').on('click', '.ssb-toc-item', function (e) {
+                if ($(e.target).closest('.ssb-bm-del-btn').length) return;
+                const pIdx = Number($(this).attr('data-jump-para'));
+                jumpToStoryParagraph(story, pIdx);
+            });
+            $body.off('click', '.ssb-bm-del-btn').on('click', '.ssb-bm-del-btn', async function (e) {
+                e.stopPropagation();
+                const bid = $(this).attr('data-del-bm');
+                const bmsArr = ensureStoryBookmarks(story);
+                const removed = bmsArr.find((x) => x.id === bid);
+                story.bookmarks = bmsArr.filter((x) => x.id !== bid);
+                if (removed) {
+                    $(`#ssb-story-reader [data-para-idx="${removed.paraIdx}"]`).removeClass('ssb-para-bookmarked');
+                }
+                await dbPutStory(story).catch(() => {});
+                const count = story.bookmarks.length;
+                $('#ssb-hud-bm-count').text(count > 0 ? String(count) : '').toggle(count > 0);
+                renderTocBookmarksSheet(story);
+            });
+        } else {
+            const list = getFilteredStories();
+            for (const item of list) {
+                const isCur = story && item.id === story.id;
+                const bmLen = Array.isArray(item.bookmarks) ? item.bookmarks.length : 0;
+                const $row = $(`
+                    <div class="ssb-toc-item ${isCur ? 'active' : ''}" data-open-story="${escapeHtml(item.id)}">
+                        <div class="ssb-toc-item-main">
+                            <div class="ssb-toc-item-title">${escapeHtml(item.title)}</div>
+                            <div class="ssb-toc-item-meta">${escapeHtml(item.character || '未命名角色')} · ${countWords(item.content)} 字${bmLen ? ` · ${bmLen} 书签` : ''}</div>
+                        </div>
+                        ${isCur ? '<span class="ssb-badge-soft">阅读中</span>' : ''}
+                    </div>
+                `);
+                $body.append($row);
+            }
+            $body.off('click', '[data-open-story]').on('click', '[data-open-story]', function () {
+                const sid = $(this).attr('data-open-story');
+                if (!sid) return;
+                $('#ssb-toc-backdrop').removeClass('open');
+                stopAutoScroll();
+                state.selectedStoryId = sid;
+                state.hallReadingOpen = true;
+                state.hudVisible = true;
+                renderStoriesPanel();
+            });
+        }
+    }
+
+    function openTocBookmarksSheet(story, initialTab = 'bookmarks') {
+        state.tocTab = initialTab;
+        renderTocBookmarksSheet(story);
+        $('#ssb-toc-backdrop').addClass('open');
+    }
+
     function setupPagedReaderEngine($container, story, isFloat = false) {
         const pState = isFloat ? state.floatPagedState : state.pagedState;
         if (pState.resizeObs) {
@@ -3191,9 +3461,10 @@ ${articlesHtml}
 
         const viewportEl = $container.find('.ssb-paged-viewport')[0];
         const colsEl = $container.find('.ssb-paged-columns')[0];
+        const shadowEl = $container.find('.ssb-page-turn-shadow')[0];
         if (!viewportEl || !colsEl) return;
 
-        const gap = isFloat ? 32 : 48;
+        const gap = isFloat ? 32 : 44;
         pState.gap = gap;
 
         const recalcAndApply = (restoreFromProgress = false) => {
@@ -3213,14 +3484,29 @@ ${articlesHtml}
             } else {
                 pState.page = Math.min(totalPages - 1, Math.max(0, pState.page));
             }
-            applyPageTransform(false);
+            applyPageTransform(false, 0);
         };
 
-        const applyPageTransform = (saveProgress = true) => {
+        const triggerSimPageShadow = (dir) => {
+            if (!shadowEl || !dir) return;
+            shadowEl.classList.remove('turn-next', 'turn-prev');
+            void shadowEl.offsetWidth;
+            shadowEl.classList.add(dir > 0 ? 'turn-next' : 'turn-prev');
+            clearTimeout(shadowEl._tm);
+            shadowEl._tm = setTimeout(() => {
+                shadowEl.classList.remove('turn-next', 'turn-prev');
+            }, 380);
+        };
+
+        const applyPageTransform = (saveProgress = true, dir = 0) => {
             const offset = pState.page * (pState.pageWidth + pState.gap);
-            colsEl.style.transform = `translateX(-${offset}px)`;
+            colsEl.style.transition = dir !== 0 ? 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+            colsEl.style.transform = `translate3d(-${offset}px, 0, 0)`;
+            if (dir !== 0) triggerSimPageShadow(dir);
+
             const ratio = pState.total > 1 ? pState.page / (pState.total - 1) : 0;
-            const labelText = `第 ${pState.page + 1} / ${pState.total} 页 (${Math.round(ratio * 100)}%)`;
+            const pct = Math.round(ratio * 100);
+            const labelText = isFloat ? `第 ${pState.page + 1}/${pState.total} 页` : `${pState.page + 1}/${pState.total} · ${pct}%`;
 
             if (isFloat) {
                 $('#ssb-float-progress-label').text(labelText);
@@ -3228,6 +3514,8 @@ ${articlesHtml}
                 $('#ssb-float-page-next').prop('disabled', pState.page >= pState.total - 1);
             } else {
                 $('#ssb-reader-progress-label').text(labelText);
+                $('#ssb-reader-progress-range').val(pct);
+                $('#ssb-reader-top-progress').css('width', `${pct}%`);
                 $('#ssb-page-prev-btn').prop('disabled', pState.page <= 0);
                 $('#ssb-page-next-btn').prop('disabled', pState.page >= pState.total - 1);
             }
@@ -3238,21 +3526,31 @@ ${articlesHtml}
         };
 
         const goDelta = (delta) => {
+            if (delta === 0) {
+                applyPageTransform(false, 0);
+                return;
+            }
             const next = pState.page + delta;
             if (next < 0) {
                 notify('info', '已是本卷第一页');
                 return;
             }
             if (next >= pState.total) {
-                notify('info', '已达本卷末页，可点击「下一卷」继续阅读');
+                notify('info', '已达本卷末页，可在「目录·书签」切换下一卷');
                 return;
             }
             pState.page = next;
-            applyPageTransform(true);
+            applyPageTransform(true, delta);
         };
 
-        $container.find('.ssb-page-tap-zone.prev').on('click', () => goDelta(-1));
-        $container.find('.ssb-page-tap-zone.next').on('click', () => goDelta(1));
+        $container.find('.ssb-page-tap-zone.prev').on('click', (e) => {
+            e.stopPropagation();
+            goDelta(-1);
+        });
+        $container.find('.ssb-page-tap-zone.next').on('click', (e) => {
+            e.stopPropagation();
+            goDelta(1);
+        });
 
         if (isFloat) {
             $('#ssb-float-page-prev').off('click').on('click', () => goDelta(-1));
@@ -3262,19 +3560,37 @@ ${articlesHtml}
             $('#ssb-page-next-btn').off('click').on('click', () => goDelta(1));
             $('#ssb-btn-backtop').off('click').on('click', () => {
                 pState.page = 0;
-                applyPageTransform(true);
+                applyPageTransform(true, -1);
             });
         }
 
-        // 手机端触摸左右滑动翻页手势
+        // 手机端跟手仿真滑动翻页手势
         let touchStartX = 0;
         let touchStartY = 0;
+        let draggingPage = false;
         viewportEl.addEventListener(
             'touchstart',
             (e) => {
                 if (e.touches.length === 1) {
                     touchStartX = e.touches[0].clientX;
                     touchStartY = e.touches[0].clientY;
+                    draggingPage = false;
+                }
+            },
+            { passive: true }
+        );
+        viewportEl.addEventListener(
+            'touchmove',
+            (e) => {
+                if (e.touches.length !== 1) return;
+                const dx = e.touches[0].clientX - touchStartX;
+                const dy = e.touches[0].clientY - touchStartY;
+                if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                    draggingPage = true;
+                    const baseOffset = pState.page * (pState.pageWidth + pState.gap);
+                    const damped = dx * 0.45;
+                    colsEl.style.transition = 'none';
+                    colsEl.style.transform = `translate3d(${-baseOffset + damped}px, 0, 0)`;
                 }
             },
             { passive: true }
@@ -3285,9 +3601,12 @@ ${articlesHtml}
                 if (!e.changedTouches.length) return;
                 const dx = e.changedTouches[0].clientX - touchStartX;
                 const dy = e.changedTouches[0].clientY - touchStartY;
-                if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+                if (Math.abs(dx) > 38 && Math.abs(dx) > Math.abs(dy) * 1.25) {
                     goDelta(dx < 0 ? 1 : -1);
+                } else if (draggingPage) {
+                    applyPageTransform(false, 1);
                 }
+                draggingPage = false;
             },
             { passive: true }
         );
@@ -3303,6 +3622,12 @@ ${articlesHtml}
         }
 
         pState.goDelta = goDelta;
+        pState.jumpToRatio = (ratio) => {
+            const targetPage = Math.min(pState.total - 1, Math.max(0, Math.round(ratio * (pState.total - 1))));
+            const dir = targetPage >= pState.page ? 1 : -1;
+            pState.page = targetPage;
+            applyPageTransform(true, dir);
+        };
     }
 
     // =========================================================================
@@ -3802,16 +4127,15 @@ ${articlesHtml}
 
         const indentClass = app.paragraphIndent ? '' : 'no-indent';
         const isPaged = app.readingMode === 'paged';
-        const renderedBodyHtml = renderStoryContent(current.content, state.readerRegexOverride !== '__OFF__', current.character);
+        const renderedRawHtml = renderStoryContent(current.content, state.readerRegexOverride !== '__OFF__', current.character);
+        const renderedBodyHtml = decorateReaderParagraphsWithBookmarks(renderedRawHtml, ensureStoryBookmarks(current));
+        const bmCount = ensureStoryBookmarks(current).length;
+        const pctNow = Math.round((current.scrollProgress || 0) * 100);
+        const hudHideClass = state.hudVisible ? '' : 'ssb-hud-hidden';
 
         const curIdxInFiltered = filtered.findIndex((s) => s.id === current.id);
         const prevStory = curIdxInFiltered > 0 ? filtered[curIdxInFiltered - 1] : null;
         const nextStory = curIdxInFiltered !== -1 && curIdxInFiltered < filtered.length - 1 ? filtered[curIdxInFiltered + 1] : null;
-
-        const leftBackBtnHtml = isHallMode
-            ? `<button type="button" class="ssb-btn ssb-btn-soft" id="ssb-btn-back-shelf">${iconSvg('arrowLeft')}<span>书架</span></button>`
-            : `<button type="button" class="ssb-btn ssb-mobile-back" id="ssb-btn-mobile-back">${iconSvg('arrowLeft')}<span>书架</span></button>
-               <button type="button" class="ssb-btn" id="ssb-btn-toggle-immersive" title="折叠或展开左侧目录栏">${iconSvg('sidebar')}<span>${app.immersiveSidebarHidden ? '目录' : '展卷'}</span></button>`;
 
         const mainArticleInner = `
             <header class="ssb-book-header">
@@ -3828,44 +4152,33 @@ ${articlesHtml}
             ${promptFoldHtml}
             <div class="ssb-book-content mes_text ${indentClass}">${renderedBodyHtml}</div>
             ${colophonHtml}
+            <div class="ssb-chapter-end-nav">
+                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-prev-story-btn" ${prevStory ? '' : 'disabled'}>${iconSvg('chevronLeft', 'ssb-icon-xs')}<span>上一卷</span></button>
+                <span style="font-size:11px;opacity:0.6;">· 卷终 ·</span>
+                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-next-story-btn" ${nextStory ? '' : 'disabled'}><span>下一卷</span>${iconSvg('chevronRight', 'ssb-icon-xs')}</button>
+            </div>
         `;
 
         $reader.html(`
-            <div class="ssb-reader-bar">
-                <div class="ssb-reader-left-nav">
-                    ${leftBackBtnHtml}
-                </div>
-                <div class="ssb-reader-actions">
-                    <button type="button" class="ssb-btn" id="ssb-btn-switch-readmode" title="在上下滚动与左右翻页之间切换">
-                        ${isPaged ? `${iconSvg('book')}<span>翻页中</span>` : `${iconSvg('scroll')}<span>滚动中</span>`}
-                    </button>
-                    ${!isPaged ? `<button type="button" class="ssb-btn ${state.autoScroll.active && state.autoScroll.target === 'main' ? 'ssb-btn-primary' : ''}" id="ssb-btn-autoscroll">${state.autoScroll.active ? `${iconSvg('pause')}<span>滚屏中</span>` : `${iconSvg('play')}<span>自动阅读</span>`}</button>` : ''}
-                    <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-btn-open-float" title="以悬浮小窗打开，边聊酒馆边看番外">${iconSvg('float')}<span>悬浮窗</span></button>
-                    <select class="ssb-select ssb-reader-rx-select" id="ssb-reader-rx-select" data-picker-title="阅读器正则分组切换" title="一键切换正则分组或查看原文">${rxSelectOptions}</select>
-                    <button type="button" class="ssb-btn" id="ssb-btn-story-tags" title="编辑本篇分类标签">${iconSvg('tag')}<span>标签</span></button>
-                    <button type="button" class="ssb-btn" id="ssb-btn-fav">${iconSvg(current.favorite ? 'starFilled' : 'star')}<span>${current.favorite ? '已藏' : '收藏'}</span></button>
-                    <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-btn-export-doc">${iconSvg('download')}<span>导出</span></button>
-                    <button type="button" class="ssb-btn" id="ssb-btn-copy-story">${iconSvg('copy')}<span>复制</span></button>
-                    <button type="button" class="ssb-btn" id="ssb-btn-edit">${iconSvg('edit')}<span>编辑</span></button>
-                    <button type="button" class="ssb-btn ssb-btn-danger" id="ssb-btn-del-story">${iconSvg('trash')}<span>删除</span></button>
+            <div class="ssb-reader-top-progress-track"><div id="ssb-reader-top-progress" style="width:${pctNow}%;"></div></div>
+
+            <!-- 顶部极简 HUD（点击正文中间自动隐藏/呼出） -->
+            <div class="ssb-reader-hud-top ${hudHideClass}">
+                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-back-shelf" title="返回书架">${iconSvg('arrowLeft')}</button>
+                <span class="ssb-hud-title">${escapeHtml(current.title)}</span>
+                <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-bm" title="添加/移除当前段落书签">${iconSvg('tag')}<span id="ssb-hud-bm-count" style="font-size:10px;${bmCount ? '' : 'display:none;'}">${bmCount || ''}</span></button>
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-open-float" title="切换悬浮窗阅读">${iconSvg('float')}</button>
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-immersive-hide" title="隐藏上下边栏">${iconSvg('maximize')}</button>
                 </div>
             </div>
 
-            <div class="ssb-autoscroll-bar" id="ssb-autoscroll-bar" style="display:${state.autoScroll.active && state.autoScroll.target === 'main' ? 'flex' : 'none'};">
-                <span>自动平滑阅读速度：</span>
-                ${[0.5, 1, 2, 3]
-                    .map(
-                        (sp) =>
-                            `<button type="button" class="ssb-btn ssb-btn-sm ${state.autoScroll.speed === sp ? 'ssb-btn-primary' : ''}" data-aspeed="${sp}">${sp}x</button>`
-                    )
-                    .join('')}
-                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-autoscroll-stop">停止</button>
-            </div>
-
+            <!-- 正文区域（支持上下滚动 & 左右仿真翻页） -->
             ${
                 isPaged
-                    ? `<div class="ssb-scroll-view is-paged-mode">
+                    ? `<div class="ssb-scroll-view is-paged-mode" id="ssb-reader-tap-area" style="padding:52px 0 92px;">
                            <div class="ssb-paged-stage" id="ssb-main-paged-stage">
+                               <div class="ssb-page-turn-shadow"></div>
                                <div class="ssb-page-tap-zone prev" title="点击翻至上一页"><span class="ssb-page-tap-hint">‹</span></div>
                                <div class="ssb-page-tap-zone next" title="点击翻至下一页"><span class="ssb-page-tap-hint">›</span></div>
                                <div class="ssb-paged-viewport">
@@ -3873,36 +4186,31 @@ ${articlesHtml}
                                </div>
                            </div>
                        </div>`
-                    : `<div class="ssb-scroll-view" id="ssb-main-scroll-view">
+                    : `<div class="ssb-scroll-view" id="ssb-main-scroll-view" style="padding:52px 14px 104px;">
                            <article class="ssb-book-sheet">${mainArticleInner}</article>
                        </div>`
             }
 
-            <div class="ssb-reader-footer">
-                <div class="ssb-footer-group">
-                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-prev-story-btn" ${prevStory ? '' : 'disabled'} title="${escapeHtml(prevStory?.title || '')}">${iconSvg('chevronLeft', 'ssb-icon-xs')}<span>上一卷</span></button>
-                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-next-story-btn" ${nextStory ? '' : 'disabled'} title="${escapeHtml(nextStory?.title || '')}"><span>下一卷</span>${iconSvg('chevronRight', 'ssb-icon-xs')}</button>
+            <!-- 底部极简 HUD（参考 p3） -->
+            <div class="ssb-reader-hud-bottom ${hudHideClass}">
+                <div class="ssb-hud-progress-row">
+                    <span id="ssb-reader-progress-label">${pctNow}%</span>
+                    <input type="range" id="ssb-reader-progress-range" min="0" max="100" value="${pctNow}" />
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-backtop">回顶</button>
                 </div>
-                <div class="ssb-footer-group">
-                    ${
-                        isPaged
-                            ? `<button type="button" class="ssb-btn ssb-btn-sm" id="ssb-page-prev-btn">${iconSvg('chevronLeft', 'ssb-icon-xs')}<span>上页</span></button>
-                               <span id="ssb-reader-progress-label">第 1 / 1 页</span>
-                               <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-page-next-btn"><span>下页</span>${iconSvg('chevronRight', 'ssb-icon-xs')}</button>`
-                            : `<span id="ssb-reader-progress-label">阅读进度 ${Math.round((current.scrollProgress || 0) * 100)}%</span>`
-                    }
-                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-backtop" title="一键回滚到文章开头">${iconSvg('arrowUp', 'ssb-icon-xs')}<span>回顶</span></button>
+                <div class="ssb-hud-nav-grid">
+                    <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-toc-btn">${iconSvg('list')}<span>目录·书签</span></button>
+                    <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-bm-btn">${iconSvg('tag')}<span>存书签</span></button>
+                    <button type="button" class="ssb-hud-nav-btn ${isPaged ? 'active' : ''}" id="ssb-btn-switch-readmode">${iconSvg(isPaged ? 'book' : 'scroll')}<span>${isPaged ? '仿真翻页' : '上下滚动'}</span></button>
+                    <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-theme-btn">${iconSvg('palette')}<span>Aa 主题</span></button>
+                    <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-daynight-btn">${iconSvg('sun')}<span>日夜</span></button>
                 </div>
             </div>
         `);
 
-        // 同步底部圆角抽屉选择器触发按钮
         refreshCustomPickers();
-
-        // 挂载 Shadow DOM 样式隔离美化卡片
         hydrateShadowIslands($reader[0]);
 
-        // 绑定滚动进度回滚或左右翻页引擎
         if (isPaged) {
             setupPagedReaderEngine($('#ssb-main-paged-stage'), current, false);
         } else {
@@ -3915,54 +4223,96 @@ ${articlesHtml}
             });
         }
 
-        // 阅读器控制事件
+        // 点击正文中间区域隐藏/呼出上下边栏；双击或长按段落添加/取消书签
+        const $tapArea = isPaged ? $('#ssb-main-paged-stage') : $('#ssb-main-scroll-view');
+        let longPressTimer = null;
+        let longPressTriggered = false;
+
+        $tapArea.on('touchstart', '[data-para-idx]', function () {
+            longPressTriggered = false;
+            const $p = $(this);
+            clearTimeout(longPressTimer);
+            longPressTimer = setTimeout(() => {
+                longPressTriggered = true;
+                toggleBookmarkAtPara(current, Number($p.attr('data-para-idx')), $p.text());
+            }, 460);
+        });
+        $tapArea.on('touchmove touchend touchcancel', () => {
+            clearTimeout(longPressTimer);
+        });
+
+        $tapArea.on('click', (e) => {
+            if (longPressTriggered) {
+                longPressTriggered = false;
+                return;
+            }
+            if ($(e.target).closest('button, a, summary, details, .ssb-page-tap-zone').length) return;
+            const $para = $(e.target).closest('[data-para-idx]');
+            if ($para.length && e.shiftKey) {
+                toggleBookmarkAtPara(current, Number($para.attr('data-para-idx')), $para.text());
+                return;
+            }
+            toggleReaderHud();
+        });
+        $tapArea.on('dblclick', '[data-para-idx]', function (e) {
+            e.stopPropagation();
+            toggleBookmarkAtPara(current, Number($(this).attr('data-para-idx')), $(this).text());
+        });
+
+        // 进度条拖动
+        $('#ssb-reader-progress-range').on('input', function () {
+            const ratio = Number($(this).val()) / 100;
+            if (isPaged && typeof state.pagedState.jumpToRatio === 'function') {
+                state.pagedState.jumpToRatio(ratio);
+            } else {
+                const sv = document.getElementById('ssb-main-scroll-view');
+                if (sv) sv.scrollTop = ratio * Math.max(0, sv.scrollHeight - sv.clientHeight);
+            }
+        });
+
+        // HUD 控制事件
         $('#ssb-btn-back-shelf').on('click', () => {
             stopAutoScroll();
             state.hallReadingOpen = false;
+            state.hudVisible = true;
             $panel.removeClass('hall-reading mobile-reading');
             updateModalReadingClasses();
             renderStoriesPanel();
         });
-        $('#ssb-btn-mobile-back').on('click', () => {
-            stopAutoScroll();
-            $panel.removeClass('mobile-reading');
-            updateModalReadingClasses();
+        $('#ssb-btn-immersive-hide').on('click', (e) => {
+            e.stopPropagation();
+            toggleReaderHud(false);
         });
-        $('#ssb-btn-toggle-immersive').on('click', () => {
-            app.immersiveSidebarHidden = !app.immersiveSidebarHidden;
-            saveGlobalSettings();
-            renderStoriesPanel();
+        $('#ssb-hud-top-bm, #ssb-hud-bm-btn').on('click', (e) => {
+            e.stopPropagation();
+            addCurrentVisibleBookmark(current);
         });
-
-        $('#ssb-btn-switch-readmode').on('click', () => {
+        $('#ssb-hud-toc-btn').on('click', (e) => {
+            e.stopPropagation();
+            openTocBookmarksSheet(current, 'bookmarks');
+        });
+        $('#ssb-hud-theme-btn').on('click', (e) => {
+            e.stopPropagation();
+            applyAppearance();
+            $('#ssb-appearance-backdrop').addClass('open');
+        });
+        $('#ssb-hud-daynight-btn').on('click', (e) => {
+            e.stopPropagation();
+            toggleDayNight();
+        });
+        $('#ssb-btn-switch-readmode').on('click', (e) => {
+            e.stopPropagation();
             stopAutoScroll();
             app.readingMode = app.readingMode === 'paged' ? 'scroll' : 'paged';
             saveGlobalSettings();
             applyAppearance();
             renderStoriesPanel();
         });
-
-        $('#ssb-btn-autoscroll').on('click', () => {
-            if (state.autoScroll.active) stopAutoScroll();
-            else startAutoScroll('main');
+        $('#ssb-btn-open-float').on('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openFloatingReader(current.id);
         });
-        $('#ssb-autoscroll-bar').on('click', '[data-aspeed]', function () {
-            state.autoScroll.speed = Number($(this).data('aspeed')) || 1;
-            $('#ssb-autoscroll-bar [data-aspeed]').removeClass('ssb-btn-primary');
-            $(this).addClass('ssb-btn-primary');
-        });
-        $('#ssb-autoscroll-stop').on('click', stopAutoScroll);
-
-        $('#ssb-btn-open-float').on('click', () => openFloatingReader(current.id));
-
-        $('#ssb-reader-rx-select').on('change', function () {
-            const sv = document.getElementById('ssb-main-scroll-view');
-            if (sv) state.preserveScrollOnRerender = sv.scrollTop;
-            state.readerRegexOverride = $(this).val();
-            renderStoriesPanel();
-        });
-
-        $('#ssb-btn-story-tags').on('click', () => openStoryTaggingModal([current.id]));
 
         $('#ssb-btn-ingest-prompt').on('click', (e) => {
             e.preventDefault();
@@ -3980,27 +4330,6 @@ ${articlesHtml}
             const ok = await copyText(current.promptText || '');
             notify(ok ? 'success' : 'error', ok ? '已复制该篇番外指令' : '复制失败');
         });
-
-        $('#ssb-btn-fav').on('click', async () => {
-            const sv = document.getElementById('ssb-main-scroll-view');
-            if (sv) state.preserveScrollOnRerender = sv.scrollTop;
-            current.favorite = !current.favorite;
-            await dbPutStory(current);
-            renderStoriesPanel();
-        });
-
-        $('#ssb-btn-export-doc').on('click', () => openExportSheet('single', current));
-        $('#ssb-btn-edit').on('click', () => {
-            stopAutoScroll();
-            state.editingStory = true;
-            renderStoriesPanel();
-        });
-        $('#ssb-btn-copy-story').on('click', async () => {
-            const clean = Boolean(app.exportCleanFolded);
-            const ok = await copyText(getProcessedBody(current, clean));
-            notify(ok ? 'success' : 'error', ok ? '已复制正文到剪贴板' : '复制失败');
-        });
-        $('#ssb-btn-del-story').on('click', () => deleteStoryDirectly(current));
 
         $('#ssb-prev-story-btn').on('click', () => {
             if (!prevStory) return;
@@ -4021,8 +4350,19 @@ ${articlesHtml}
     // =========================================================================
     function clampFloatWindowBounds(winEl) {
         if (!winEl) return;
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
+        const vw = window.innerWidth || document.documentElement.clientWidth || 390;
+        const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+        if (vw <= 768 && winEl.dataset.userDragged !== '1') {
+            Object.assign(winEl.style, {
+                left: '4vw',
+                right: 'auto',
+                top: 'calc(56px + env(safe-area-inset-top, 0px))',
+                bottom: 'auto',
+                width: '92vw',
+                height: '58vh',
+            });
+            return;
+        }
         const rect = winEl.getBoundingClientRect();
         const maxW = Math.max(260, vw - 16);
         const maxH = Math.max(220, vh - 24);
@@ -4039,23 +4379,63 @@ ${articlesHtml}
         }
     }
 
-    function openFloatingReader(storyId) {
-        const targetId = storyId || state.selectedStoryId || state.stories[0]?.id || null;
-        if (!targetId) {
-            notify('warning', '书架暂无可阅读的番外');
-            return;
-        }
-        stopAutoScroll();
-        state.floatReader.storyId = targetId;
-        state.floatReader.open = true;
-        state.floatReader.minimized = false;
+    async function openFloatingReader(storyId) {
+        try {
+            if (!state.stories.length) {
+                await loadGlobalShelf();
+            }
+            const targetId = storyId || state.selectedStoryId || state.stories[0]?.id || null;
+            if (!targetId) {
+                notify('warning', '书架暂无可阅读的番外，请先收录一篇番外');
+                return;
+            }
+            stopAutoScroll();
+            state.floatReader.storyId = targetId;
+            state.floatReader.open = true;
+            state.floatReader.minimized = false;
 
-        closeModal();
-        $('#ssb-float-mini-pill').removeClass('open');
-        const $fw = $('#ssb-float-reader').addClass('open');
-        applyAppearance();
-        clampFloatWindowBounds($fw[0]);
-        renderFloatingReader();
+            closeModal();
+            $('#ssb-float-mini-pill').removeClass('open').css('display', 'none');
+            const $fw = $('#ssb-float-reader');
+            if (!$fw.length) return;
+            const winEl = $fw[0];
+
+            // 手机端网页 & ST-Ctrl 容器强制安全定位与最高层级
+            if (window.innerWidth <= 768) {
+                winEl.dataset.userDragged = '0';
+                Object.assign(winEl.style, {
+                    position: 'fixed',
+                    display: 'flex',
+                    left: '4vw',
+                    right: 'auto',
+                    top: 'calc(56px + env(safe-area-inset-top, 0px))',
+                    bottom: 'auto',
+                    width: '92vw',
+                    height: '58vh',
+                    zIndex: '2147483000',
+                    visibility: 'visible',
+                    pointerEvents: 'auto',
+                });
+            } else {
+                Object.assign(winEl.style, {
+                    display: 'flex',
+                    zIndex: '2147483000',
+                    visibility: 'visible',
+                    pointerEvents: 'auto',
+                });
+            }
+            $fw.addClass('open');
+            try {
+                applyAppearance();
+            } catch (e) {
+                console.warn('[番外录] 悬浮窗主题同步降级:', e);
+            }
+            clampFloatWindowBounds(winEl);
+            renderFloatingReader();
+        } catch (err) {
+            console.error('[番外录] 打开悬浮窗异常:', err);
+            notify('error', `打开悬浮窗失败：${err?.message || '未知错误'}`);
+        }
     }
 
     function minimizeFloatingReader() {
@@ -4153,6 +4533,7 @@ ${articlesHtml}
         };
         const moveDrag = (cx, cy) => {
             if (!dragging) return;
+            winEl.dataset.userDragged = '1';
             const rect = winEl.getBoundingClientRect();
             const maxL = Math.max(8, window.innerWidth - rect.width - 8);
             const maxT = Math.max(8, window.innerHeight - rect.height - 8);
@@ -5159,7 +5540,87 @@ ${articlesHtml}
         }
     }
 
+    function injectMinimalOverridesCss() {
+        if (document.getElementById('ssb-v31-minimal-css')) return;
+        const style = document.createElement('style');
+        style.id = 'ssb-v31-minimal-css';
+        style.textContent = `
+            /* 1. 顶部与主界面精简（参考 ui.html / p1） */
+            #ssb-modal .ssb-header { padding: 10px 14px; min-height: 46px; }
+            #ssb-modal .ssb-capture-bar { padding: 0 14px 10px; }
+            #ssb-modal .ssb-sidebar-tools { padding: 10px 14px 6px; gap: 8px; }
+            #ssb-modal .ssb-shelf-search-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+            #ssb-modal .ssb-shelf-search-row .ssb-input { flex: 1; min-width: 0; border-radius: 10px; }
+
+            /* 2. 沉浸阅读器 HUD 上下边栏（参考 p3） */
+            #ssb-story-reader { position: relative; display: flex; flex-direction: column; overflow: hidden; }
+            .ssb-reader-top-progress-track { position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 30; background: transparent; pointer-events: none; }
+            #ssb-reader-top-progress { height: 100%; width: 0%; background: var(--ssb-accent); transition: width 0.15s ease; }
+            .ssb-reader-hud-top, .ssb-reader-hud-bottom {
+                position: absolute; left: 0; right: 0; z-index: 25;
+                background: var(--ssb-bg-header); border-color: var(--ssb-border);
+                backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+                transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+            }
+            .ssb-reader-hud-top {
+                top: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+                padding: 10px 12px; border-bottom: 1px solid var(--ssb-border);
+            }
+            .ssb-reader-hud-bottom {
+                bottom: 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+                border-top: 1px solid var(--ssb-border); display: flex; flex-direction: column; gap: 10px;
+            }
+            .ssb-reader-hud-top.ssb-hud-hidden { transform: translateY(-115%); opacity: 0; pointer-events: none; }
+            .ssb-reader-hud-bottom.ssb-hud-hidden { transform: translateY(115%); opacity: 0; pointer-events: none; }
+            .ssb-hud-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .ssb-hud-progress-row { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--ssb-text-muted); }
+            .ssb-hud-progress-row input[type="range"] { flex: 1; accent-color: var(--ssb-accent); height: 3px; cursor: pointer; }
+            .ssb-hud-nav-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+            .ssb-hud-nav-btn {
+                display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+                padding: 4px 2px; border: none; background: transparent; color: var(--ssb-text-muted);
+                font-size: 10.5px; cursor: pointer; border-radius: 8px;
+            }
+            .ssb-hud-nav-btn:hover, .ssb-hud-nav-btn.active { color: var(--ssb-accent); background: var(--ssb-accent-soft); }
+            .ssb-chapter-end-nav { margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--ssb-border); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+            /* 3. 段落书签高亮与闪烁定位 */
+            .ssb-bookmarkable { position: relative; transition: background-color 0.2s ease; border-radius: 6px; }
+            .ssb-para-bookmarked { border-left: 2.5px solid var(--ssb-accent); padding-left: 8px; background: var(--ssb-accent-soft); }
+            .ssb-para-flash { animation: ssbBmFlash 1.2s ease-out; }
+            @keyframes ssbBmFlash { 0% { background: var(--ssb-accent-soft); } 100% { background: transparent; } }
+
+            /* 4. 仿真翻页折页阴影 */
+            .ssb-page-turn-shadow { position: absolute; inset: 0; pointer-events: none; z-index: 15; opacity: 0; }
+            .ssb-page-turn-shadow.turn-next { background: linear-gradient(90deg, transparent 70%, rgba(0,0,0,0.28) 100%); animation: ssbPageTurnNext 0.36s ease-out; }
+            .ssb-page-turn-shadow.turn-prev { background: linear-gradient(270deg, transparent 70%, rgba(0,0,0,0.28) 100%); animation: ssbPageTurnPrev 0.36s ease-out; }
+            @keyframes ssbPageTurnNext { 0% { opacity: 0.85; transform: translateX(0); } 100% { opacity: 0; transform: translateX(-18%); } }
+            @keyframes ssbPageTurnPrev { 0% { opacity: 0.85; transform: translateX(0); } 100% { opacity: 0; transform: translateX(18%); } }
+
+            /* 5. 目录·书签抽屉条目 */
+            .ssb-toc-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--ssb-border); background: var(--ssb-bg-card); cursor: pointer; }
+            .ssb-toc-item.active { border-color: var(--ssb-accent); background: var(--ssb-accent-soft); }
+            .ssb-toc-item-main { flex: 1; min-width: 0; }
+            .ssb-toc-item-title { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .ssb-toc-item-meta { font-size: 11px; color: var(--ssb-text-muted); margin-top: 2px; }
+            .ssb-toc-story-ops { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--ssb-border); }
+
+            /* 6. 修复手机端网页 & ST-Ctrl 容器悬浮窗无法点开 */
+            #ssb-float-reader { display: none; }
+            #ssb-float-reader.open {
+                display: flex !important; flex-direction: column !important;
+                position: fixed !important; z-index: 2147483000 !important;
+                visibility: visible !important; pointer-events: auto !important;
+            }
+            #ssb-float-mini-pill.open {
+                display: inline-flex !important; position: fixed !important; z-index: 2147483001 !important;
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
     function mountUI() {
+        injectMinimalOverridesCss();
         // 1. 抓取状态悬浮徽章
         const $badge = $(`
             <div id="ssb-capture-badge" title="点击打开番外录（可拖动调整位置）">
@@ -5257,12 +5718,11 @@ ${articlesHtml}
                         <div class="ssb-title-wrap">
                             <span class="ssb-brand-seal">藏</span>
                             <span class="ssb-brand">番外录</span>
-                            <span class="ssb-shelf-count" id="ssb-shelf-count">0 卷</span>
                         </div>
                         <div class="ssb-header-actions">
-                            <button type="button" class="ssb-btn" id="ssb-header-float-btn" title="切换为悬浮小窗阅读">${iconSvg('float')}<span class="ssb-btn-label-pc">悬浮阅读</span></button>
-                            <button type="button" class="ssb-btn" id="ssb-daynight-btn" title="快速切换日间/夜间模式">${iconSvg('sun')}<span class="ssb-btn-label-pc">日间</span></button>
-                            <button type="button" class="ssb-btn" id="ssb-appearance-btn" title="14款主题材质、翻页模式、字号、行距与段落间距">${iconSvg('palette')}<span class="ssb-btn-label-pc">Aa 主题</span></button>
+                            <button type="button" class="ssb-btn" id="ssb-daynight-btn" title="切换日间/夜间模式">${iconSvg('sun')}</button>
+                            <button type="button" class="ssb-btn" id="ssb-appearance-btn" title="主题与排版设置">${iconSvg('sliders')}</button>
+                            <button type="button" class="ssb-btn" id="ssb-header-float-btn" title="切为悬浮小窗阅读">${iconSvg('float')}</button>
                             <button type="button" class="ssb-close-btn" id="ssb-close-modal" title="关闭">${iconSvg('close')}</button>
                         </div>
                     </div>
@@ -5591,35 +6051,45 @@ ${articlesHtml}
                         </div>
                     </div>
 
+                    <!-- 浮层 10：目录、书签与本卷快捷操作抽屉 -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-toc-backdrop">
+                        <div class="ssb-subsheet-card">
+                            <div class="ssb-subsheet-head">
+                                <span class="ssb-subsheet-title">目录与书签</span>
+                                <button type="button" class="ssb-close-btn" id="ssb-toc-close">${iconSvg('close')}</button>
+                            </div>
+                            <div class="ssb-seg-group" style="margin-bottom:10px;">
+                                <button type="button" class="ssb-seg-btn ssb-toc-tab-btn" data-toc-tab="bookmarks">本卷书签</button>
+                                <button type="button" class="ssb-seg-btn ssb-toc-tab-btn" data-toc-tab="chapters">全部目录</button>
+                            </div>
+                            <div id="ssb-toc-body" style="max-height:48vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;"></div>
+                            <div class="ssb-toc-story-ops">
+                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toc-op-edit">${iconSvg('edit', 'ssb-icon-xs')}<span>编辑</span></button>
+                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toc-op-copy">${iconSvg('copy', 'ssb-icon-xs')}<span>复制</span></button>
+                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-toc-op-export">${iconSvg('download', 'ssb-icon-xs')}<span>导出</span></button>
+                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-toc-op-del">${iconSvg('trash', 'ssb-icon-xs')}<span>删除</span></button>
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="ssb-body">
                         <!-- 模块一：藏书阁与阅读器 -->
                         <div class="ssb-panel active" id="ssb-panel-stories">
                             <aside class="ssb-sidebar">
                                 <div class="ssb-sidebar-tools">
-                                    <div class="ssb-hall-filter-row">
-                                        <div class="ssb-multifilter-wrap ssb-flex-1">
-                                            <div class="ssb-multifilter-trigger" id="ssb-filter-trigger">
-                                                <span id="ssb-filter-trigger-label">${iconSvg('search', 'ssb-icon-xs')}<span>全部藏书筛选</span></span>
-                                                <span>▾</span>
-                                            </div>
+                                    <div class="ssb-shelf-search-row">
+                                        <div class="ssb-multifilter-wrap" style="flex-shrink:0;">
+                                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-trigger" title="多维分类筛选">${iconSvg('tag', 'ssb-icon-xs')}</button>
                                             <div class="ssb-multifilter-dropdown" id="ssb-multifilter-dropdown"></div>
                                         </div>
-                                        <input class="ssb-input ssb-flex-1" id="ssb-search-input" placeholder="搜索标题、角色、标签、模型或正文..." />
-                                        <div class="ssb-shelf-mode-group">
-                                            <button type="button" class="ssb-theme-badge-btn" id="ssb-shelf-theme-badge" title="点击切换主题与排版">
-                                                ${iconSvg('palette', 'ssb-icon-xs')}
-                                                <span id="ssb-shelf-theme-name">跟随</span>
-                                            </button>
-                                            <div class="ssb-view-mode-pills" id="ssb-shelf-view-pills" title="切换拟物书封书架或经典分栏目录">
-                                                <button type="button" class="ssb-view-pill active" data-vmode="hall">${iconSvg('grid', 'ssb-icon-xs')}<span>书封</span></button>
-                                                <button type="button" class="ssb-view-pill" data-vmode="split">${iconSvg('list', 'ssb-icon-xs')}<span>目录</span></button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="ssb-tool-row">
-                                        <button type="button" class="ssb-btn" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复与执笔模型">${iconSvg('bolt', 'ssb-icon-xs')}<span>补抓末楼</span></button>
-                                        <button type="button" class="ssb-btn" id="ssb-toggle-batch" title="批量删除、批量打标签或批量导出">${iconSvg('checkSquare', 'ssb-icon-xs')}<span>批量管理</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-export-all">${iconSvg('download', 'ssb-icon-xs')}<span>导出合集</span></button>
+                                        <input class="ssb-input" id="ssb-search-input" placeholder="搜索番外标题、角色或标签..." />
+                                        <button type="button" class="ssb-theme-badge-btn" id="ssb-shelf-theme-badge" title="切换主题">
+                                            ${iconSvg('palette', 'ssb-icon-xs')}
+                                            <span id="ssb-shelf-theme-name">酒馆</span>
+                                        </button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-shelf-view" title="切换列表/书封视图">
+                                            ${iconSvg('list', 'ssb-icon-xs')}
+                                        </button>
                                     </div>
                                     <div class="ssb-active-filters" id="ssb-active-filters" style="display:none;width:100%;"></div>
                                 </div>
@@ -5637,9 +6107,12 @@ ${articlesHtml}
                                 <div class="ssb-sidebar-scroll">
                                     <div class="ssb-eink-ornament"><span>—</span><span>✦</span><span>藏书阁</span><span>✦</span><span>—</span></div>
                                     <div class="ssb-list" id="ssb-story-list"></div>
-                                    <div class="ssb-sidebar-footer">
-                                        <button type="button" class="ssb-btn" id="ssb-open-catmgr">${iconSvg('tag', 'ssb-icon-xs')}<span>自定义分类/类型</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-open-backup">${iconSvg('smartphone', 'ssb-icon-xs')}<span>备份与移动端互通</span></button>
+                                    <div class="ssb-sidebar-footer" style="flex-wrap:wrap;">
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复">${iconSvg('bolt', 'ssb-icon-xs')}<span>补抓末楼</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-batch" title="批量管理">${iconSvg('checkSquare', 'ssb-icon-xs')}<span>批量管理</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-export-all">${iconSvg('download', 'ssb-icon-xs')}<span>导出合集</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-open-catmgr">${iconSvg('tag', 'ssb-icon-xs')}<span>分类管理</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-open-backup">${iconSvg('smartphone', 'ssb-icon-xs')}<span>备份互通</span></button>
                                     </div>
                                 </div>
                             </aside>
@@ -5895,8 +6368,53 @@ ${articlesHtml}
             }
         });
 
-        // 顶栏按钮与悬浮窗交互
-        $('#ssb-header-float-btn').on('click', () => openFloatingReader(state.selectedStoryId));
+        // 顶栏按钮与悬浮窗交互（防冒泡，兼容手机端与 ST-Ctrl）
+        $('#ssb-header-float-btn').on('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openFloatingReader(state.selectedStoryId);
+        });
+        $('#ssb-toggle-shelf-view').on('click', () => {
+            const app = getSettings().appearance;
+            app.shelfViewMode = app.shelfViewMode === 'hall' ? 'split' : 'hall';
+            if (app.shelfViewMode === 'hall') state.hallReadingOpen = false;
+            saveGlobalSettings();
+            applyAppearance();
+            renderStoriesPanel();
+        });
+        $('#ssb-toc-close').on('click', () => $('#ssb-toc-backdrop').removeClass('open'));
+        $('#ssb-toc-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) $('#ssb-toc-backdrop').removeClass('open');
+        });
+        $('.ssb-toc-tab-btn').on('click', function () {
+            state.tocTab = $(this).data('toc-tab');
+            const cur = state.stories.find((s) => s.id === state.selectedStoryId) || state.stories[0];
+            renderTocBookmarksSheet(cur);
+        });
+        $('#ssb-toc-op-edit').on('click', () => {
+            $('#ssb-toc-backdrop').removeClass('open');
+            stopAutoScroll();
+            state.editingStory = true;
+            renderStoriesPanel();
+        });
+        $('#ssb-toc-op-copy').on('click', async () => {
+            const cur = state.stories.find((s) => s.id === state.selectedStoryId);
+            if (!cur) return;
+            const ok = await copyText(getProcessedBody(cur, Boolean(getSettings().appearance.exportCleanFolded)));
+            notify(ok ? 'success' : 'error', ok ? '已复制正文到剪贴板' : '复制失败');
+        });
+        $('#ssb-toc-op-export').on('click', () => {
+            const cur = state.stories.find((s) => s.id === state.selectedStoryId);
+            if (!cur) return;
+            $('#ssb-toc-backdrop').removeClass('open');
+            openExportSheet('single', cur);
+        });
+        $('#ssb-toc-op-del').on('click', () => {
+            const cur = state.stories.find((s) => s.id === state.selectedStoryId);
+            if (!cur) return;
+            $('#ssb-toc-backdrop').removeClass('open');
+            deleteStoryDirectly(cur);
+        });
         $('#ssb-float-expand-modal').on('click', () => {
             const sid = state.floatReader.storyId;
             closeFloatingReader();
