@@ -4400,12 +4400,11 @@ ${articlesHtml}
             if (!$fw.length) return;
             const winEl = $fw[0];
 
-            // 手机端网页 & ST-Ctrl 容器强制安全定位与最高层级
-            if (window.innerWidth <= 768) {
-                winEl.dataset.userDragged = '0';
+            // 手机端网页 & ST-Ctrl 容器安全定位（不写内联 display，完全由 .open 控制显隐）
+            winEl.style.display = '';
+            if (window.innerWidth <= 768 && winEl.dataset.userDragged !== '1') {
                 Object.assign(winEl.style, {
                     position: 'fixed',
-                    display: 'flex',
                     left: '4vw',
                     right: 'auto',
                     top: 'calc(56px + env(safe-area-inset-top, 0px))',
@@ -4418,7 +4417,7 @@ ${articlesHtml}
                 });
             } else {
                 Object.assign(winEl.style, {
-                    display: 'flex',
+                    position: 'fixed',
                     zIndex: '2147483000',
                     visibility: 'visible',
                     pointerEvents: 'auto',
@@ -4441,18 +4440,18 @@ ${articlesHtml}
     function minimizeFloatingReader() {
         stopAutoScroll();
         state.floatReader.minimized = true;
-        $('#ssb-float-reader').removeClass('open');
+        $('#ssb-float-reader').removeClass('open').css('display', 'none');
         const cur = state.stories.find((s) => s.id === state.floatReader.storyId);
         $('#ssb-float-mini-text').html(`${iconSvg('book', 'ssb-icon-xs')}<span>${escapeHtml(cur ? cur.title.slice(0, 12) : '悬浮阅读')}</span>`);
-        $('#ssb-float-mini-pill').addClass('open');
+        $('#ssb-float-mini-pill').css('display', '').addClass('open');
     }
 
     function closeFloatingReader() {
         stopAutoScroll();
         state.floatReader.open = false;
         state.floatReader.minimized = false;
-        $('#ssb-float-reader').removeClass('open');
-        $('#ssb-float-mini-pill').removeClass('open');
+        $('#ssb-float-reader').removeClass('open').css('display', 'none');
+        $('#ssb-float-mini-pill').removeClass('open').css('display', 'none');
     }
 
     function renderFloatingReader() {
@@ -4571,7 +4570,7 @@ ${articlesHtml}
         }, { passive: false });
         headEl.addEventListener('touchend', endDrag);
 
-        // 2. 右下角自由缩放尺寸
+        // 2. 右下角自由缩放尺寸（桌面端 + 手机端丝滑跟手）
         let resizing = false;
         let rx = 0;
         let ry = 0;
@@ -4580,6 +4579,12 @@ ${articlesHtml}
         const startResize = (cx, cy) => {
             const rect = winEl.getBoundingClientRect();
             resizing = true;
+            winEl.dataset.userDragged = '1';
+            // 锁定当前位置为 px，避免缩放时发生跳动
+            winEl.style.left = `${rect.left}px`;
+            winEl.style.top = `${rect.top}px`;
+            winEl.style.right = 'auto';
+            winEl.style.bottom = 'auto';
             rx = cx;
             ry = cy;
             rw = rect.width;
@@ -4587,10 +4592,13 @@ ${articlesHtml}
         };
         const moveResize = (cx, cy) => {
             if (!resizing) return;
-            const nw = Math.max(290, Math.min(window.innerWidth - 16, rw + (cx - rx)));
-            const nh = Math.max(260, Math.min(window.innerHeight - 24, rh + (cy - ry)));
-            winEl.style.width = `${nw}px`;
-            winEl.style.height = `${nh}px`;
+            const rect = winEl.getBoundingClientRect();
+            const maxW = Math.max(220, window.innerWidth - rect.left - 6);
+            const maxH = Math.max(180, window.innerHeight - rect.top - 8);
+            const nw = Math.max(220, Math.min(maxW, rw + (cx - rx)));
+            const nh = Math.max(180, Math.min(maxH, rh + (cy - ry)));
+            winEl.style.width = `${Math.round(nw)}px`;
+            winEl.style.height = `${Math.round(nh)}px`;
         };
         const endResize = () => {
             resizing = false;
@@ -4611,23 +4619,27 @@ ${articlesHtml}
         });
         resizerEl.addEventListener('touchstart', (e) => {
             if (e.touches.length === 1) {
+                e.preventDefault();
                 e.stopPropagation();
                 startResize(e.touches[0].clientX, e.touches[0].clientY);
             }
-        }, { passive: true });
+        }, { passive: false });
         resizerEl.addEventListener('touchmove', (e) => {
             if (resizing && e.touches.length === 1) {
-                moveResize(e.touches[0].clientX, e.touches[0].clientY);
                 e.preventDefault();
+                e.stopPropagation();
+                moveResize(e.touches[0].clientX, e.touches[0].clientY);
             }
         }, { passive: false });
         resizerEl.addEventListener('touchend', endResize);
+        resizerEl.addEventListener('touchcancel', endResize);
 
         // 3. 迷你浮球可拖拽 + 点击恢复悬浮窗
         setupDraggableBadge($miniPill, () => {
             state.floatReader.minimized = false;
-            $miniPill.removeClass('open');
-            $floatWin.addClass('open');
+            $miniPill.removeClass('open').css('display', 'none');
+            $floatWin.css('display', '').addClass('open');
+            clampFloatWindowBounds(winEl);
             renderFloatingReader();
         });
     }
@@ -5605,15 +5617,25 @@ ${articlesHtml}
             .ssb-toc-item-meta { font-size: 11px; color: var(--ssb-text-muted); margin-top: 2px; }
             .ssb-toc-story-ops { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--ssb-border); }
 
-            /* 6. 修复手机端网页 & ST-Ctrl 容器悬浮窗无法点开 */
-            #ssb-float-reader { display: none; }
+            /* 6. 悬浮窗显隐与移动端可拖拽缩放手柄 */
+            #ssb-float-reader { display: none !important; }
             #ssb-float-reader.open {
                 display: flex !important; flex-direction: column !important;
                 position: fixed !important; z-index: 2147483000 !important;
                 visibility: visible !important; pointer-events: auto !important;
             }
+            #ssb-float-mini-pill { display: none !important; }
             #ssb-float-mini-pill.open {
                 display: inline-flex !important; position: fixed !important; z-index: 2147483001 !important;
+            }
+            #ssb-float-reader .ssb-float-header { touch-action: none; }
+            #ssb-float-reader .ssb-float-footer { padding-right: 34px !important; }
+            #ssb-float-reader .ssb-float-resizer {
+                display: block !important; position: absolute !important; right: 0; bottom: 0;
+                width: 32px !important; height: 32px !important; z-index: 30 !important;
+                cursor: nwse-resize; touch-action: none !important;
+                background: linear-gradient(135deg, transparent 52%, var(--ssb-border-strong, rgba(255,255,255,0.35)) 52%, var(--ssb-border-strong, rgba(255,255,255,0.35)) 58%, transparent 58%, transparent 68%, var(--ssb-accent, #cdb39b) 68%, var(--ssb-accent, #cdb39b) 75%, transparent 75%);
+                border-bottom-right-radius: inherit;
             }
         `;
         document.head.appendChild(style);
@@ -5652,8 +5674,9 @@ ${articlesHtml}
                         </span>
                     </div>
                     <div style="display:flex;gap:5px;align-items:center;">
-                        <span style="font-size:10.5px;color:var(--ssb-text-muted);">透明度</span>
-                        <input type="range" id="ssb-float-opacity" min="0.65" max="1" step="0.03" value="0.96" style="width:58px;accent-color:var(--ssb-accent);" />
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-size-cycle" title="快捷切换小/中/大尺寸（也可拖右下角自由缩放）">尺寸</button>
+                        <span style="font-size:10.5px;color:var(--ssb-text-muted);">透明</span>
+                        <input type="range" id="ssb-float-opacity" min="0.65" max="1" step="0.03" value="0.96" style="width:50px;accent-color:var(--ssb-accent);" />
                     </div>
                 </div>
                 <div class="ssb-float-body" id="ssb-float-body"></div>
@@ -6415,7 +6438,9 @@ ${articlesHtml}
             $('#ssb-toc-backdrop').removeClass('open');
             deleteStoryDirectly(cur);
         });
-        $('#ssb-float-expand-modal').on('click', () => {
+        $('#ssb-float-expand-modal').on('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
             const sid = state.floatReader.storyId;
             closeFloatingReader();
             if (sid) {
@@ -6424,8 +6449,35 @@ ${articlesHtml}
             }
             openModal('stories');
         });
-        $('#ssb-float-min-btn').on('click', minimizeFloatingReader);
-        $('#ssb-float-close-btn').on('click', closeFloatingReader);
+        $('#ssb-float-min-btn').on('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            minimizeFloatingReader();
+        });
+        $('#ssb-float-close-btn').on('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            closeFloatingReader();
+        });
+        let floatSizePresetIdx = 1;
+        $('#ssb-float-size-cycle').on('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const winEl = document.getElementById('ssb-float-reader');
+            if (!winEl) return;
+            const presets = [
+                { label: '小', w: Math.round(Math.min(300, window.innerWidth * 0.78)), h: Math.round(window.innerHeight * 0.36) },
+                { label: '中', w: Math.round(Math.min(420, window.innerWidth * 0.92)), h: Math.round(window.innerHeight * 0.56) },
+                { label: '大', w: Math.round(Math.min(540, window.innerWidth * 0.96)), h: Math.round(window.innerHeight * 0.78) },
+            ];
+            floatSizePresetIdx = (floatSizePresetIdx + 1) % presets.length;
+            const p = presets[floatSizePresetIdx];
+            winEl.dataset.userDragged = '1';
+            winEl.style.width = `${p.w}px`;
+            winEl.style.height = `${p.h}px`;
+            clampFloatWindowBounds(winEl);
+            notify('info', `悬浮窗尺寸：${p.label}`);
+        });
         $('#ssb-float-mode-btn').on('click', () => {
             stopAutoScroll();
             const app = getSettings().appearance;
