@@ -5509,43 +5509,57 @@ details[open] > summary .ssb-fold-arrow {
     background: var(--ssb-border-strong);
 }
 
-/* 3. 双列书架卡片 5 快捷图标防挤压适配 */
+/* 3. 书架卡片顶部双行错落排布（角色名完整显示 + 操作按钮右对齐可折行） */
+.ssb-book-card {
+    padding: 11px 12px 10px 20px;
+}
+
 .ssb-book-card-top {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 4px;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 6px;
     min-width: 0;
 }
 
 .ssb-book-card-char-wrap {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 4px;
+    justify-content: flex-start;
+    gap: 5px;
+    width: 100%;
     min-width: 0;
-    flex: 1 1 auto;
-    overflow: hidden;
 }
 
 .ssb-book-char-band {
-    max-width: 100%;
+    max-width: min(100%, 11.5em);
+    font-size: 11px;
+    padding: 2px 7px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.ssb-card-quick-ops {
-    display: inline-flex;
+.ssb-book-card .ssb-card-quick-ops {
+    display: flex;
     align-items: center;
-    flex-wrap: nowrap;
-    gap: 1px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+    width: 100%;
     flex-shrink: 0;
 }
 
 .ssb-book-card .ssb-quick-icon-btn {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     flex-shrink: 0;
+}
+
+.ssb-book-cover-body {
+    margin: 6px 0 6px;
+    gap: 5px;
 }
 
 @media (max-width: 768px) {
@@ -5569,18 +5583,25 @@ details[open] > summary .ssb-fold-arrow {
         gap: 3px;
     }
     .ssb-book-card {
-        padding: 10px 9px;
+        padding: 10px 10px 9px 18px;
     }
     .ssb-book-card-top {
-        gap: 2px;
+        gap: 5px;
     }
     .ssb-book-char-band {
-        max-width: 56px;
-        font-size: 10px;
-        padding: 1px 4px;
+        max-width: min(100%, 11em);
+        font-size: 11px;
+        padding: 2px 6px;
+    }
+    .ssb-book-card .ssb-card-quick-ops {
+        gap: 5px;
     }
     .ssb-book-card .ssb-quick-icon-btn {
-        width: 20px;
-        height: 20px;
+        width: 24px;
+        height: 24px;
+    }
+    .ssb-book-cover-body {
+        margin: 5px 0 5px;
+        gap: 4px;
     }
 }
