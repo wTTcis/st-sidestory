@@ -2812,6 +2812,36 @@ ${articlesHtml}
         $(`#ssb-app-pane-${tabName}`).addClass('active');
     }
 
+    function applyFloatBackdropOpacity(floatEl, app, rawOpacity) {
+        if (!floatEl) return;
+        const clamped = Math.max(0.45, Math.min(1, Number(rawOpacity ?? app?.floatOpacity ?? 0.96)));
+        const isOpaque = clamped >= 0.96;
+        const effectiveAlpha = isOpaque ? 1 : Math.min(0.99, Math.pow(clamped, 0.46));
+
+        const isFollow = app?.theme === 'follow-st';
+        const themeMeta = THEMES.find((t) => t.id === app?.theme);
+        const isLight = floatEl.getAttribute('data-mode') === 'light' || themeMeta?.mode === 'light';
+        const baseColorCandidate =
+            (app?.useCustomColors && app?.customBg) ||
+            app?.customThemeBg ||
+            (isFollow ? stThemeSnapshot.sheetBg || stThemeSnapshot.bg : themeMeta?.bg) ||
+            (isLight ? '#f6f4ef' : '#18161a');
+
+        const parsedRgb =
+            parseCssColor(baseColorCandidate) ||
+            parseHex(baseColorCandidate) ||
+            (isLight ? { r: 246, g: 244, b: 239 } : { r: 24, g: 22, b: 26 });
+
+        const solidBg = toRgbStr(parsedRgb);
+        const surfaceBg = isOpaque ? solidBg : toRgbaStr(parsedRgb, Number(effectiveAlpha.toFixed(3)));
+
+        floatEl.style.removeProperty('opacity');
+        floatEl.style.setProperty('--ssb-float-bg-alpha', isOpaque ? '1' : effectiveAlpha.toFixed(3));
+        floatEl.style.setProperty('--ssb-float-solid-bg', solidBg);
+        floatEl.style.setProperty('--ssb-float-surface-bg', surfaceBg);
+        floatEl.classList.toggle('ssb-float-opaque', isOpaque);
+    }
+
     function applyAppearance() {
         const app = getSettings().appearance;
         const modalEl = document.getElementById('ssb-modal');
@@ -2842,8 +2872,7 @@ ${articlesHtml}
 
         if (floatEl) {
             const opVal = app.floatOpacity ?? 0.96;
-            floatEl.style.opacity = String(opVal);
-            floatEl.classList.toggle('ssb-float-opaque', Number(opVal) >= 0.99);
+            applyFloatBackdropOpacity(floatEl, app, opVal);
             $('#ssb-float-opacity').val(String(opVal));
             $('#ssb-float-opacity-val').text(`${Math.round(Number(opVal) * 100)}%`);
         }
@@ -7125,10 +7154,9 @@ ${articlesHtml}
         });
         $('#ssb-float-opacity').on('input', function () {
             const val = Number($(this).val());
-            getSettings().appearance.floatOpacity = val;
-            const $fw = $('#ssb-float-reader');
-            $fw.css('opacity', String(val));
-            $fw.toggleClass('ssb-float-opaque', val >= 0.99);
+            const app = getSettings().appearance;
+            app.floatOpacity = val;
+            applyFloatBackdropOpacity(document.getElementById('ssb-float-reader'), app, val);
             $('#ssb-float-opacity-val').text(`${Math.round(val * 100)}%`);
             saveGlobalSettings();
         });

@@ -3332,19 +3332,15 @@ details[open] > summary .ssb-fold-arrow {
     max-width: calc(100vw - 16px);
     max-height: calc(100dvh - 24px);
     z-index: 9994;
-    background-color: transparent !important;
-    background-image: linear-gradient(
-        160deg,
-        color-mix(in srgb, var(--ssb-bg-sheet) 88%, transparent) 0%,
-        color-mix(in srgb, var(--ssb-bg-sheet) 66%, transparent) 55%,
-        color-mix(in srgb, var(--ssb-bg-sheet) 46%, transparent) 100%
-    ) !important;
-    backdrop-filter: blur(22px) saturate(145%) !important;
-    -webkit-backdrop-filter: blur(22px) saturate(145%) !important;
+    opacity: 1 !important;
+    background-color: var(--ssb-float-surface-bg, var(--ssb-bg-sheet)) !important;
+    background-image: none !important;
+    backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
     border: 1px var(--ssb-border-style) var(--ssb-border-strong) !important;
     border-radius: var(--ssb-radius-card);
     box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        inset 0 1px 0 rgba(255, 255, 255, 0.14),
         var(--ssb-shadow);
     display: none;
     flex-direction: column;
@@ -3354,7 +3350,7 @@ details[open] > summary .ssb-fold-arrow {
 
 #ssb-float-reader[data-mode="light"] {
     box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.72),
+        inset 0 1px 0 rgba(255, 255, 255, 0.65),
         var(--ssb-shadow);
 }
 
@@ -3364,7 +3360,7 @@ details[open] > summary .ssb-fold-arrow {
 
 .ssb-float-header {
     padding: 8px 11px;
-    background: linear-gradient(180deg, color-mix(in srgb, var(--ssb-bg-header) 45%, transparent), transparent);
+    background: transparent;
     border-bottom: 1px var(--ssb-border-style) var(--ssb-border);
     display: flex;
     align-items: center;
@@ -3393,7 +3389,7 @@ details[open] > summary .ssb-fold-arrow {
 
 .ssb-float-toolbar {
     padding: 6px 10px;
-    background: color-mix(in srgb, var(--ssb-bg-header) 28%, transparent);
+    background: transparent;
     border-bottom: 1px solid var(--ssb-border);
     display: flex;
     align-items: center;
@@ -3411,6 +3407,7 @@ details[open] > summary .ssb-fold-arrow {
     -webkit-overflow-scrolling: touch;
     padding: 16px 18px 28px;
     position: relative;
+    background: transparent;
 }
 
 .ssb-float-body.is-paged-mode {
@@ -3422,7 +3419,7 @@ details[open] > summary .ssb-fold-arrow {
 
 .ssb-float-footer {
     padding: 6px 10px;
-    background: color-mix(in srgb, var(--ssb-bg-header) 42%, transparent);
+    background: transparent;
     border-top: 1px solid var(--ssb-border);
     display: flex;
     align-items: center;
@@ -4855,10 +4852,10 @@ details[open] > summary .ssb-fold-arrow {
     box-shadow: none;
 }
 
-/* 悬浮窗 100% 纯不透明模式（覆盖毛玻璃透明渐变） */
+/* 悬浮窗 100% 纯不透明模式（使用主题纯实色基底并关闭背景模糊） */
 #ssb-float-reader.ssb-float-opaque {
     opacity: 1 !important;
-    background-color: var(--ssb-bg) !important;
+    background-color: var(--ssb-float-solid-bg, var(--ssb-bg)) !important;
     background-image: none !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
@@ -4866,14 +4863,11 @@ details[open] > summary .ssb-fold-arrow {
 
 #ssb-float-reader.ssb-float-opaque .ssb-float-header,
 #ssb-float-reader.ssb-float-opaque .ssb-float-toolbar,
+#ssb-float-reader.ssb-float-opaque .ssb-float-body,
 #ssb-float-reader.ssb-float-opaque .ssb-float-footer {
-    background: var(--ssb-bg-header) !important;
+    background: transparent !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
-}
-
-#ssb-float-reader.ssb-float-opaque .ssb-float-body {
-    background: var(--ssb-bg-sheet) !important;
 }
 
 /* 指令台与正则页精简顶行工具条（与下方组合台卡片左右保持一致呼吸间距） */
