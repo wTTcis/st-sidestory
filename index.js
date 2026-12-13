@@ -6451,10 +6451,20 @@ ${articlesHtml}
             #ssb-modal .ssb-book-card .ssb-book-card-top .ssb-card-quick-ops {
                 width: 100% !important;
                 display: flex !important;
-                flex-wrap: wrap !important;
-                justify-content: flex-end !important;
+                flex-wrap: nowrap !important;
+                justify-content: space-between !important;
                 align-items: center !important;
-                gap: 6px !important;
+                gap: 2px !important;
+            }
+            #ssb-modal .ssb-book-card .ssb-quick-icon-btn {
+                width: 24px !important;
+                height: 24px !important;
+                min-width: 22px !important;
+                padding: 0 !important;
+                flex: 0 0 auto !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
             }
         `;
         document.head.appendChild(style);

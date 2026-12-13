@@ -878,10 +878,17 @@ body.ssb-lock-scroll {
     border-top: 2.5px solid var(--ssb-text) !important;
     border-radius: 0 !important;
     box-shadow: none !important;
-    padding-top: 28px !important;
+}
+
+.ssb-theme-scope[data-style="magazine"] .ssb-card,
+.ssb-theme-scope[data-style="magazine"] .ssb-tpl-chip-card,
+.ssb-theme-scope[data-style="magazine"] .ssb-composer-slot,
+.ssb-theme-scope[data-style="magazine"] .ssb-rx-group-panel {
+    padding-top: 11px !important;
 }
 
 .ssb-theme-scope[data-style="magazine"] .ssb-book-card {
+    padding-top: 20px !important;
     padding-left: 14px !important;
 }
 
@@ -906,26 +913,28 @@ body.ssb-lock-scroll {
     pointer-events: none;
 }
 
-.ssb-theme-scope[data-style="magazine"] .ssb-book-card::after,
-.ssb-theme-scope[data-style="magazine"] .ssb-card::after,
-.ssb-theme-scope[data-style="magazine"] .ssb-tpl-chip-card::after,
-.ssb-theme-scope[data-style="magazine"] .ssb-composer-slot::after {
+.ssb-theme-scope[data-style="magazine"] .ssb-book-card::after {
     content: "EDITION · 番外刊";
     position: absolute;
-    top: 6px;
-    right: 12px;
+    top: 4px;
+    right: 10px;
     font-family: "Noto Serif SC", Georgia, serif;
-    font-size: 9px;
-    letter-spacing: 0.14em;
+    font-size: 8.5px;
+    letter-spacing: 0.12em;
     color: var(--ssb-text-muted);
+    opacity: 0.72;
     pointer-events: none;
 }
 
-.ssb-theme-scope[data-style="magazine"] .ssb-book-card:nth-child(even)::after,
-.ssb-theme-scope[data-style="magazine"] .ssb-card:nth-child(even)::after,
-.ssb-theme-scope[data-style="magazine"] .ssb-tpl-chip-card:nth-child(even)::after,
-.ssb-theme-scope[data-style="magazine"] .ssb-composer-slot:nth-child(even)::after {
+.ssb-theme-scope[data-style="magazine"] .ssb-book-card:nth-child(even)::after {
     content: "NO. 02 · ARCHIVE";
+}
+
+.ssb-theme-scope[data-style="magazine"] .ssb-card::after,
+.ssb-theme-scope[data-style="magazine"] .ssb-tpl-chip-card::after,
+.ssb-theme-scope[data-style="magazine"] .ssb-composer-slot::after {
+    content: none !important;
+    display: none !important;
 }
 
 .ssb-theme-scope[data-style="magazine"] .ssb-input,
@@ -5994,10 +6003,21 @@ details[open] > summary .ssb-fold-arrow {
 #ssb-modal .ssb-book-card .ssb-book-card-top .ssb-card-quick-ops {
     width: 100% !important;
     display: flex !important;
-    flex-wrap: wrap !important;
-    justify-content: flex-end !important;
+    flex-wrap: nowrap !important;
+    justify-content: space-between !important;
     align-items: center !important;
-    gap: 6px !important;
+    gap: 2px !important;
+}
+
+#ssb-modal .ssb-book-card .ssb-quick-icon-btn {
+    width: 24px !important;
+    height: 24px !important;
+    min-width: 22px !important;
+    padding: 0 !important;
+    flex: 0 0 auto !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
 }
 
 /* 4. 全局多行文本框「放大编辑」包裹容器与通用模态浮层 */
