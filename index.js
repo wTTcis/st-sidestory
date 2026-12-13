@@ -806,6 +806,7 @@
         rotateCcw: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
         sidebar: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
         maximize: '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>',
+        minimize: '<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" x2="21" y1="10" y2="3"/><line x1="3" x2="10" y1="21" y2="14"/>',
         minus: '<path d="M5 12h14"/>',
         grip: '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
         pipette: '<path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/>',
@@ -4336,7 +4337,7 @@ ${articlesHtml}
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-tag" title="设置分类标签">${iconSvg('tag')}</button>
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-copy" title="复制正文">${iconSvg('copy')}</button>
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-edit" title="编辑本篇番外">${iconSvg('edit')}</button>
-                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-immersive-hide" title="全屏幕隐藏上下边栏">${iconSvg('maximize')}</button>
+                    <button type="button" class="ssb-btn ssb-btn-sm ${state.desktopFullscreen ? 'ssb-btn-soft' : ''}" id="ssb-btn-immersive-hide" title="${state.desktopFullscreen ? '退出全屏' : '全屏幕'}">${iconSvg(state.desktopFullscreen ? 'minimize' : 'maximize')}</button>
                 </div>
             </div>
 
@@ -4438,6 +4439,10 @@ ${articlesHtml}
 
         // HUD 控制事件
         $('#ssb-btn-back-shelf').on('click', () => {
+            if (state.desktopFullscreen) {
+                setDesktopReaderFullscreen(false);
+                return;
+            }
             stopAutoScroll();
             state.hallReadingOpen = false;
             state.hudVisible = true;
@@ -4484,7 +4489,11 @@ ${articlesHtml}
         });
         $('#ssb-btn-immersive-hide').on('click', (e) => {
             e.stopPropagation();
-            toggleReaderHud(false);
+            if (window.innerWidth > 768) {
+                setDesktopReaderFullscreen(!state.desktopFullscreen);
+            } else {
+                toggleReaderHud(false);
+            }
         });
         $('#ssb-hud-top-bm, #ssb-hud-bm-btn').on('click', (e) => {
             e.stopPropagation();
@@ -5907,7 +5916,41 @@ ${articlesHtml}
         renderAll();
     }
 
+    function setDesktopReaderFullscreen(active, { syncNative = true } = {}) {
+        const next = Boolean(active);
+        state.desktopFullscreen = next;
+        $('#ssb-modal-overlay, #ssb-modal').toggleClass('ssb-desktop-fullscreen', next);
+
+        const $fsBtn = $('#ssb-btn-immersive-hide');
+        if ($fsBtn.length) {
+            $fsBtn
+                .html(iconSvg(next ? 'minimize' : 'maximize'))
+                .attr('title', next ? '退出全屏' : '全屏幕')
+                .toggleClass('ssb-btn-soft', next);
+        }
+
+        if (next) {
+            state.hudVisible = true;
+            $('.ssb-reader-hud-top, .ssb-reader-hud-bottom').removeClass('ssb-hud-hidden');
+        }
+
+        if (syncNative) {
+            try {
+                if (next && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+                    const ret = document.documentElement.requestFullscreen();
+                    if (ret && typeof ret.catch === 'function') ret.catch(() => {});
+                } else if (!next && document.fullscreenElement && document.exitFullscreen) {
+                    const ret = document.exitFullscreen();
+                    if (ret && typeof ret.catch === 'function') ret.catch(() => {});
+                }
+            } catch {}
+        }
+    }
+
     function closeModal() {
+        if (state.desktopFullscreen) {
+            setDesktopReaderFullscreen(false);
+        }
         stopAutoScroll();
         state.filterDropdownOpen = false;
         $('.ssb-subsheet-backdrop').removeClass('open');
@@ -6244,6 +6287,40 @@ ${articlesHtml}
                 cursor: nwse-resize; touch-action: none !important;
                 background: linear-gradient(135deg, transparent 52%, var(--ssb-border-strong, rgba(255,255,255,0.35)) 52%, var(--ssb-border-strong, rgba(255,255,255,0.35)) 58%, transparent 58%, transparent 68%, var(--ssb-accent, #cdb39b) 68%, var(--ssb-accent, #cdb39b) 75%, transparent 75%);
                 border-bottom-right-radius: inherit;
+            }
+
+            /* 7. 强制书架卡片双行错落排布（防缓存/主题覆盖导致角色名截断） */
+            #ssb-modal .ssb-book-card .ssb-book-card-top {
+                display: flex !important;
+                flex-direction: column !important;
+                align-items: stretch !important;
+                justify-content: flex-start !important;
+                gap: 6px !important;
+            }
+            #ssb-modal .ssb-book-card .ssb-book-card-char-wrap {
+                width: 100% !important;
+                max-width: 100% !important;
+                flex: 0 0 auto !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: flex-start !important;
+                min-width: 0 !important;
+            }
+            #ssb-modal .ssb-book-card .ssb-book-char-band {
+                max-width: 100% !important;
+                width: auto !important;
+                flex: 0 1 auto !important;
+                white-space: nowrap !important;
+                overflow: hidden !important;
+                text-overflow: ellipsis !important;
+            }
+            #ssb-modal .ssb-book-card .ssb-book-card-top .ssb-card-quick-ops {
+                width: 100% !important;
+                display: flex !important;
+                flex-wrap: wrap !important;
+                justify-content: flex-end !important;
+                align-items: center !important;
+                gap: 6px !important;
             }
         `;
         document.head.appendChild(style);
@@ -6832,66 +6909,69 @@ ${articlesHtml}
                                     <div id="ssb-template-grid-wrap"></div>
                                 </div>
 
-                                <!-- 三段式指令组合拼装台（参考图 3 容器布局） -->
-                                <div class="ssb-composer-section">
-                                    <div class="ssb-deck-bar">
-                                        <div class="ssb-deck-title-group ssb-comp-title-group">
-                                            <h3 class="ssb-deck-title">${iconSvg('layers')}<span>组合台</span></h3>
-                                        </div>
-                                    </div>
-                                    <div class="ssb-composer-grid">
-                                        <div class="ssb-composer-slot">
-                                            <div class="ssb-slot-head">
-                                                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                                                    <input type="checkbox" class="ssb-switch-input" id="ssb-comp-chk-prefix" checked />
-                                                    <span>前段约束</span>
-                                                </label>
-                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-prefix">存为新标签</button>
+                                <!-- 下方主体：移动端单列堆叠，桌面端左右双栏独立滚动 -->
+                                <div class="ssb-prompts-workspace">
+                                    <!-- 三段式指令组合拼装台（参考图 3 容器布局） -->
+                                    <div class="ssb-composer-section">
+                                        <div class="ssb-deck-bar">
+                                            <div class="ssb-deck-title-group ssb-comp-title-group">
+                                                <h3 class="ssb-deck-title">${iconSvg('layers')}<span>组合台</span></h3>
                                             </div>
-                                            <div class="ssb-slot-chips" id="ssb-comp-prefix-chips"></div>
-                                            <textarea class="ssb-textarea" id="ssb-comp-prefix-text" rows="3" placeholder="输入前段系统声明（如：不计入主线、禁状态栏、锁定视角）..."></textarea>
                                         </div>
-
-                                        <div class="ssb-composer-slot">
-                                            <div class="ssb-slot-head">
-                                                <span>内容</span>
+                                        <div class="ssb-composer-grid">
+                                            <div class="ssb-composer-slot">
+                                                <div class="ssb-slot-head">
+                                                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                                        <input type="checkbox" class="ssb-switch-input" id="ssb-comp-chk-prefix" checked />
+                                                        <span>前段约束</span>
+                                                    </label>
+                                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-prefix">存为新标签</button>
+                                                </div>
+                                                <div class="ssb-slot-chips" id="ssb-comp-prefix-chips"></div>
+                                                <textarea class="ssb-textarea" id="ssb-comp-prefix-text" rows="3" placeholder="输入前段系统声明（如：不计入主线、禁状态栏、锁定视角）..."></textarea>
                                             </div>
-                                            <select class="ssb-select" id="ssb-comp-core-picker" data-picker-title="从已有模板 / 指令载入正文"></select>
-                                            <textarea class="ssb-textarea" id="ssb-comp-core-text" rows="3" placeholder="输入本次番外具体情境设定（支持 {{char}}、{{user}}、{{cursor}}）..."></textarea>
-                                            <div id="ssb-comp-core-var-preview" style="display:none;font-size:11px;color:var(--ssb-text-muted);line-height:1.5;"></div>
-                                        </div>
 
-                                        <div class="ssb-composer-slot">
-                                            <div class="ssb-slot-head">
-                                                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                                                    <input type="checkbox" class="ssb-switch-input" id="ssb-comp-chk-suffix" checked />
-                                                    <span>后段约束</span>
-                                                </label>
-                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-suffix">存为新标签</button>
+                                            <div class="ssb-composer-slot">
+                                                <div class="ssb-slot-head">
+                                                    <span>内容</span>
+                                                </div>
+                                                <select class="ssb-select" id="ssb-comp-core-picker" data-picker-title="从已有模板 / 指令载入正文"></select>
+                                                <textarea class="ssb-textarea" id="ssb-comp-core-text" rows="3" placeholder="输入本次番外具体情境设定（支持 {{char}}、{{user}}、{{cursor}}）..."></textarea>
+                                                <div id="ssb-comp-core-var-preview" style="display:none;font-size:11px;color:var(--ssb-text-muted);line-height:1.5;"></div>
                                             </div>
-                                            <div class="ssb-slot-chips" id="ssb-comp-suffix-chips"></div>
-                                            <textarea class="ssb-textarea" id="ssb-comp-suffix-text" rows="3" placeholder="输入后段要求（如：文风笔触、目标字数、结尾留白、禁OOC选项）..."></textarea>
-                                        </div>
-                                    </div>
-                                    <div class="ssb-comp-actions">
-                                        <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-comp-save-prompt">${iconSvg('save')}<span>另存为指令</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-comp-fill-btn">${iconSvg('send')}<span>组合并填入</span></button>
-                                    </div>
-                                </div>
 
-                                <div class="ssb-split-layout">
-                                    <div class="ssb-left-form">
-                                        <div class="ssb-form-label" style="font-weight:700;color:var(--ssb-text);">专项提示词指令库（手动添加 / 阅读器一键入库）</div>
-                                        <label class="ssb-form-label">指令标题</label>
-                                        <input class="ssb-input" id="ssb-prompt-title-input" placeholder="例如：雨夜茶馆日常番外" />
-                                        <label class="ssb-form-label">提示词内容</label>
-                                        <textarea class="ssb-textarea" id="ssb-prompt-content-input" rows="6" placeholder="把你的番外生成提示词粘贴到这里..."></textarea>
-                                        <div class="ssb-tool-row">
-                                            <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-prompt-save-btn">添加到指令库</button>
-                                            <button type="button" class="ssb-btn" id="ssb-prompt-cancel-btn" style="display:none;">取消编辑</button>
+                                            <div class="ssb-composer-slot">
+                                                <div class="ssb-slot-head">
+                                                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                                        <input type="checkbox" class="ssb-switch-input" id="ssb-comp-chk-suffix" checked />
+                                                        <span>后段约束</span>
+                                                    </label>
+                                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-suffix">存为新标签</button>
+                                                </div>
+                                                <div class="ssb-slot-chips" id="ssb-comp-suffix-chips"></div>
+                                                <textarea class="ssb-textarea" id="ssb-comp-suffix-text" rows="3" placeholder="输入后段要求（如：文风笔触、目标字数、结尾留白、禁OOC选项）..."></textarea>
+                                            </div>
+                                        </div>
+                                        <div class="ssb-comp-actions">
+                                            <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-comp-save-prompt">${iconSvg('save')}<span>另存为指令</span></button>
+                                            <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-comp-fill-btn">${iconSvg('send')}<span>组合并填入</span></button>
                                         </div>
                                     </div>
-                                    <div class="ssb-right-cards" id="ssb-prompt-cards"></div>
+
+                                    <div class="ssb-split-layout">
+                                        <div class="ssb-left-form">
+                                            <div class="ssb-form-label" style="font-weight:700;color:var(--ssb-text);">专项提示词指令库（手动添加 / 阅读器一键入库）</div>
+                                            <label class="ssb-form-label">指令标题</label>
+                                            <input class="ssb-input" id="ssb-prompt-title-input" placeholder="例如：雨夜茶馆日常番外" />
+                                            <label class="ssb-form-label">提示词内容</label>
+                                            <textarea class="ssb-textarea" id="ssb-prompt-content-input" rows="5" placeholder="把你的番外生成提示词粘贴到这里..."></textarea>
+                                            <div class="ssb-tool-row">
+                                                <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-prompt-save-btn">添加到指令库</button>
+                                                <button type="button" class="ssb-btn" id="ssb-prompt-cancel-btn" style="display:none;">取消编辑</button>
+                                            </div>
+                                        </div>
+                                        <div class="ssb-right-cards" id="ssb-prompt-cards"></div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -7013,8 +7093,34 @@ ${articlesHtml}
             }
         });
 
-        // 键盘左右方向键翻页支持
+        // 同步浏览器硬件全屏退出事件
+        $(document)
+            .off('fullscreenchange.ssbFs')
+            .on('fullscreenchange.ssbFs', () => {
+                if (state.desktopFullscreen && !document.fullscreenElement) {
+                    setDesktopReaderFullscreen(false, { syncNative: false });
+                }
+            });
+
+        // 键盘快捷键：Esc 优先退出子抽屉/桌面阅读全屏，其次关闭插件；左右方向键翻页
         $(document).on('keydown.ssbPager', (e) => {
+            if (e.key === 'Escape' && $('#ssb-modal-overlay').hasClass('open')) {
+                const $openSub = $('.ssb-subsheet-backdrop.open, #ssb-picker-backdrop.open');
+                if ($openSub.length) {
+                    e.preventDefault();
+                    $openSub.removeClass('open');
+                    return;
+                }
+                if (state.desktopFullscreen) {
+                    e.preventDefault();
+                    setDesktopReaderFullscreen(false);
+                    return;
+                }
+                e.preventDefault();
+                closeModal();
+                return;
+            }
+
             const tag = (e.target?.tagName || '').toUpperCase();
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
             const app = getSettings().appearance;

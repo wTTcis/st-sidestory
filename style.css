@@ -4436,14 +4436,14 @@ details[open] > summary .ssb-fold-arrow {
     }
 
     .ssb-theme-scope .ssb-quick-icon-btn {
-        width: 21px;
-        height: 21px;
+        width: 24px;
+        height: 24px;
     }
 
     .ssb-book-char-band {
-        max-width: 72px;
-        font-size: 10px;
-        padding: 1px 5px;
+        max-width: 100%;
+        font-size: 11px;
+        padding: 2px 6px;
     }
 
     .ssb-reader-footer {
@@ -4537,7 +4537,8 @@ details[open] > summary .ssb-fold-arrow {
     align-items: center;
     gap: 6px;
     min-width: 0;
-    flex: 1;
+    width: 100%;
+    flex: 0 0 auto;
 }
 
 .ssb-book-card-bottom {
@@ -5604,4 +5605,198 @@ details[open] > summary .ssb-fold-arrow {
         margin: 5px 0 5px;
         gap: 4px;
     }
+}
+
+/* =========================================================================
+   桌面端专项优化：真全屏阅读 / 指令台左右双栏 / 书架卡片高权重双行防截断
+   ========================================================================= */
+
+/* 1. 桌面端阅读器真全屏（占满 100vw × 100vh，隐藏顶栏、侧边栏与底部导航舱） */
+#ssb-modal-overlay.ssb-desktop-fullscreen {
+    padding: 0 !important;
+    inset: 0 !important;
+    align-items: stretch !important;
+    justify-content: stretch !important;
+}
+
+#ssb-modal.ssb-desktop-fullscreen {
+    width: 100vw !important;
+    height: 100vh !important;
+    max-width: 100vw !important;
+    max-height: 100vh !important;
+    border-radius: 0 !important;
+    border: none !important;
+    inset: 0 !important;
+    margin: 0 !important;
+}
+
+#ssb-modal.ssb-desktop-fullscreen .ssb-header,
+#ssb-modal.ssb-desktop-fullscreen .ssb-sidebar,
+#ssb-modal.ssb-desktop-fullscreen .ssb-tabs,
+#ssb-modal.ssb-desktop-fullscreen .ssb-tabs-dock {
+    display: none !important;
+}
+
+#ssb-modal.ssb-desktop-fullscreen #ssb-story-reader {
+    width: 100% !important;
+    height: 100% !important;
+    flex: 1 1 auto !important;
+}
+
+/* 2. 桌面端「指令台」左右双栏布局（>= 900px，移动端维持单列上下堆叠） */
+.ssb-prompts-workspace {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+@media (min-width: 900px) {
+    #ssb-panel-prompts .ssb-prompts-column {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        padding-bottom: 0 !important;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-top-bar,
+    #ssb-panel-prompts #ssb-tpl-deck-panel {
+        flex-shrink: 0;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace {
+        display: grid;
+        grid-template-columns: 400px minmax(0, 1fr);
+        gap: 14px;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: hidden;
+        padding: 12px 14px 0;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-composer-section {
+        height: 100%;
+        min-height: 0;
+        overflow-y: auto;
+        border-bottom: none !important;
+        border-right: 1px solid var(--ssb-border);
+        padding: 0 14px 72px 0 !important;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        scrollbar-width: thin;
+        scrollbar-color: transparent transparent;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-composer-section:hover {
+        scrollbar-color: var(--ssb-border-strong) transparent;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-composer-section::-webkit-scrollbar,
+    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-split-layout::-webkit-scrollbar {
+        width: 3px;
+        height: 3px;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-composer-section::-webkit-scrollbar-thumb,
+    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-split-layout::-webkit-scrollbar-thumb {
+        background: transparent;
+        border-radius: 999px;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-composer-section:hover::-webkit-scrollbar-thumb,
+    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-split-layout:hover::-webkit-scrollbar-thumb {
+        background: var(--ssb-border-strong);
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace .ssb-composer-grid {
+        grid-template-columns: 1fr !important;
+        gap: 10px;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace .ssb-comp-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 2px;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace #ssb-comp-save-prompt {
+        flex: 0 0 auto;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace #ssb-comp-fill-btn {
+        flex: 1 1 auto;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-split-layout {
+        display: flex !important;
+        flex-direction: column !important;
+        height: 100%;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 0 2px 72px 0 !important;
+        gap: 12px;
+        scrollbar-width: thin;
+        scrollbar-color: transparent transparent;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-split-layout:hover {
+        scrollbar-color: var(--ssb-border-strong) transparent;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace .ssb-left-form {
+        width: 100% !important;
+        max-width: none !important;
+        border-right: none !important;
+        border-bottom: 1px solid var(--ssb-border);
+        padding: 0 0 12px 0 !important;
+        flex-shrink: 0;
+        overflow: visible !important;
+    }
+
+    #ssb-panel-prompts .ssb-prompts-workspace #ssb-prompt-cards.ssb-right-cards {
+        overflow: visible !important;
+        padding: 0 !important;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+        gap: 10px;
+        align-content: start;
+    }
+}
+
+/* 3. 高权重强制书架卡片双行错落排布（所有 14 款主题 + 移动端均生效，彻底杜绝角色名截断） */
+#ssb-modal .ssb-book-card .ssb-book-card-top {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    gap: 6px !important;
+}
+
+#ssb-modal .ssb-book-card .ssb-book-card-char-wrap {
+    width: 100% !important;
+    max-width: 100% !important;
+    flex: 0 0 auto !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    min-width: 0 !important;
+}
+
+#ssb-modal .ssb-book-card .ssb-book-char-band {
+    max-width: 100% !important;
+    width: auto !important;
+    flex: 0 1 auto !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+}
+
+#ssb-modal .ssb-book-card .ssb-book-card-top .ssb-card-quick-ops {
+    width: 100% !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: flex-end !important;
+    align-items: center !important;
+    gap: 6px !important;
 }
