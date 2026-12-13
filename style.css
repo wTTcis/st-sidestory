@@ -5014,23 +5014,23 @@ details[open] > summary .ssb-fold-arrow {
     content: "▾ ";
 }
 
-/* 多层次柔和分割线体系（两侧渐隐细线 + 虚线/点线替代全屏生硬实线） */
+/* 顶栏与阅读器交界：移除渐隐流光与发光阴影，保留纯粹克制的静态单色细线 */
 .ssb-header,
-.ssb-sidebar-tools {
-    border-bottom: none !important;
+.ssb-sidebar-tools,
+.ssb-reader-hud-top {
+    border-bottom: 1px solid var(--ssb-border) !important;
+    box-shadow: none !important;
     position: relative;
 }
 
+.ssb-header::before,
 .ssb-header::after,
-.ssb-sidebar-tools::after {
-    content: "";
-    position: absolute;
-    left: 14px;
-    right: 14px;
-    bottom: 0;
-    height: 1px;
-    background: linear-gradient(90deg, transparent 0%, var(--ssb-border-strong) 16%, var(--ssb-border-strong) 84%, transparent 100%);
-    pointer-events: none;
+.ssb-sidebar-tools::before,
+.ssb-sidebar-tools::after,
+.ssb-reader-hud-top::before,
+.ssb-reader-hud-top::after {
+    content: none !important;
+    display: none !important;
 }
 
 .ssb-book-card-foot,
@@ -5047,6 +5047,255 @@ details[open] > summary .ssb-fold-arrow {
     border-style: dashed;
 }
 
+/* 2. 主界面顶部 4 列快捷操作栏（补抓 / 导入 / 导出 / 批量管理） */
+.ssb-shelf-quick-row.ssb-shelf-quick-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.ssb-shelf-quick-row.ssb-shelf-quick-4 .ssb-btn {
+    width: 100%;
+    min-width: 0;
+    justify-content: center;
+    padding: 6px 4px;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 3. 导出合集弹窗：自主选择导出篇目区 */
+.ssb-exp-picker-details {
+    border: 1px solid var(--ssb-border);
+    border-radius: 10px;
+    background: var(--ssb-bg-soft);
+    overflow: hidden;
+}
+
+.ssb-exp-picker-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ssb-text);
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+}
+
+.ssb-exp-picker-summary::-webkit-details-marker {
+    display: none;
+}
+
+.ssb-exp-picker-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-top: 1px dashed var(--ssb-border);
+    border-bottom: 1px dashed var(--ssb-border);
+}
+
+.ssb-exp-story-list {
+    max-height: 185px;
+    overflow-y: auto;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.ssb-exp-story-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ssb-exp-story-item:hover {
+    background: var(--ssb-bg-hover);
+    border-color: var(--ssb-border);
+}
+
+.ssb-exp-story-item input[type="checkbox"] {
+    flex-shrink: 0;
+    accent-color: var(--ssb-accent);
+    cursor: pointer;
+}
+
+.ssb-exp-story-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.ssb-exp-story-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ssb-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ssb-exp-story-meta {
+    font-size: 11px;
+    color: var(--ssb-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 5. 目录与书签抽屉顶部提示条 */
+.ssb-toc-tip {
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--ssb-text-muted);
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    border: 1px dashed var(--ssb-border);
+    background: var(--ssb-bg-soft);
+}
+
+/* 6. 编辑页可编辑正则精简卡片 */
+.ssb-rx-clean-card {
+    border: 1px solid var(--ssb-border);
+    border-radius: 10px;
+    background: var(--ssb-bg-soft);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ssb-rx-clean-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ssb-rx-clean-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.ssb-rx-clean-check input[type="checkbox"] {
+    flex-shrink: 0;
+    accent-color: var(--ssb-accent);
+}
+
+.ssb-rx-clean-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--ssb-border);
+}
+
+.ssb-rx-clean-editor .ssb-field {
+    margin: 0;
+}
+
+/* 7. 点击式标签/分组选择按钮与管理浮层卡片 */
+.ssb-compact-picker-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 9px;
+    border: 1px solid var(--ssb-border);
+    background: var(--ssb-bg-soft);
+    color: var(--ssb-text);
+    font-size: 12px;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ssb-compact-picker-btn:hover {
+    border-color: var(--ssb-accent);
+    background: var(--ssb-bg-hover);
+}
+
+.ssb-compact-picker-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+}
+
+.ssb-compact-picker-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ssb-compact-picker-arrow {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--ssb-text-muted);
+}
+
+.ssb-comp-block-card {
+    border: 1px solid var(--ssb-border);
+    border-radius: 10px;
+    background: var(--ssb-bg-soft);
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ssb-comp-block-card.is-active {
+    border-color: var(--ssb-accent);
+}
+
+.ssb-comp-block-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.ssb-comp-block-preview {
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--ssb-text-muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+}
+
+.ssb-comp-block-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--ssb-border);
+}
+
 @media (max-width: 480px) {
     .ssb-header-cap-btn .ssb-cap-short {
         display: none;
@@ -5058,5 +5307,12 @@ details[open] > summary .ssb-fold-arrow {
     }
     .ssb-rx-top-actions {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .ssb-shelf-quick-row.ssb-shelf-quick-4 {
+        gap: 4px;
+    }
+    .ssb-shelf-quick-row.ssb-shelf-quick-4 .ssb-btn {
+        font-size: 11.5px;
+        padding: 6px 2px;
     }
 }

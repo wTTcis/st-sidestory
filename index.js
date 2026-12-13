@@ -2210,12 +2210,22 @@ ${articlesHtml}
         if (ctx.scope === 'single' && ctx.story) {
             stories = [ctx.story];
             baseTitle = ctx.story.title || '番外';
-        } else if (ctx.scope === 'batch' && Array.isArray(ctx.stories)) {
-            stories = [...ctx.stories];
-            baseTitle = `选定番外合集_${stories.length}篇`;
         } else {
-            stories = [...getFilteredStories()].reverse();
-            baseTitle = state.selectedFilters.length ? '筛选番外合集' : '全局番外合集';
+            const pool =
+                ctx.scope === 'batch' && Array.isArray(ctx.stories)
+                    ? [...ctx.stories]
+                    : [...getFilteredStories()].reverse();
+            if (ctx.selectedIds instanceof Set) {
+                stories = pool.filter((s) => ctx.selectedIds.has(s.id));
+            } else {
+                stories = pool;
+            }
+            baseTitle =
+                ctx.scope === 'batch'
+                    ? `选定番外合集_${stories.length}篇`
+                    : state.selectedFilters.length
+                    ? `筛选番外合集_${stories.length}篇`
+                    : `全局番外合集_${stories.length}篇`;
         }
 
         if (!stories.length) return null;
@@ -2896,8 +2906,6 @@ ${articlesHtml}
         $(`.ssb-font-btn[data-font="${app.fontFamily}"]`).addClass('active');
         $('.ssb-readmode-btn').removeClass('active');
         $(`.ssb-readmode-btn[data-rmode="${app.readingMode || 'scroll'}"]`).addClass('active');
-        $('.ssb-export-clean-mode-btn').removeClass('active');
-        $(`.ssb-export-clean-mode-btn[data-clean="${app.exportCleanFolded ? '1' : '0'}"]`).addClass('active');
 
         $('#ssb-opt-indent').prop('checked', Boolean(app.paragraphIndent));
         $('#ssb-opt-colophon').prop('checked', app.showModelColophon !== false);
@@ -3400,28 +3408,48 @@ ${articlesHtml}
 
         if (state.tocTab === 'bookmarks') {
             const bms = ensureStoryBookmarks(story);
+            $body.append(
+                `<div class="ssb-toc-tip">双击或长按正文段落添加/取消书签，可点击编辑自定义书签索引</div>`
+            );
             if (!bms.length) {
-                $body.html(
-                    `<div class="ssb-empty" style="padding:28px 12px;">本卷暂无书签<br/><span style="font-size:11px;opacity:0.7;">阅读时点击任意段落或顶栏书签图标即可打点</span></div>`
+                $body.append(
+                    `<div class="ssb-empty" style="padding:22px 12px;">本卷暂无书签<br/><span style="font-size:11px;opacity:0.75;">双击或长按正文段落添加/取消书签，可点击编辑自定义书签索引</span></div>`
                 );
                 return;
             }
             for (const bm of bms) {
+                const displayTitle = bm.label || bm.excerpt || `第 ${bm.paraIdx + 1} 段`;
+                const subNote = bm.label && bm.excerpt ? ` · ${bm.excerpt.slice(0, 20)}` : '';
                 const $row = $(`
                     <div class="ssb-toc-item" data-jump-para="${bm.paraIdx}">
                         <div class="ssb-toc-item-main">
-                            <div class="ssb-toc-item-title">${escapeHtml(bm.excerpt || `第 ${bm.paraIdx + 1} 段`)}</div>
-                            <div class="ssb-toc-item-meta">第 ${bm.paraIdx + 1} 段 · 进度 ${bm.progress || 0}% · ${formatTimestamp(bm.createdAt)}</div>
+                            <div class="ssb-toc-item-title">${escapeHtml(displayTitle)}</div>
+                            <div class="ssb-toc-item-meta">第 ${bm.paraIdx + 1} 段 · 进度 ${bm.progress || 0}% · ${formatTimestamp(bm.createdAt)}${escapeHtml(subNote)}</div>
                         </div>
-                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger ssb-bm-del-btn" data-del-bm="${escapeHtml(bm.id)}" title="删除书签">${iconSvg('trash', 'ssb-icon-xs')}</button>
+                        <div style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
+                            <button type="button" class="ssb-btn ssb-btn-sm ssb-bm-edit-btn" data-edit-bm="${escapeHtml(bm.id)}" title="编辑自定义书签索引">${iconSvg('edit', 'ssb-icon-xs')}</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger ssb-bm-del-btn" data-del-bm="${escapeHtml(bm.id)}" title="删除书签">${iconSvg('trash', 'ssb-icon-xs')}</button>
+                        </div>
                     </div>
                 `);
                 $body.append($row);
             }
             $body.off('click', '.ssb-toc-item').on('click', '.ssb-toc-item', function (e) {
-                if ($(e.target).closest('.ssb-bm-del-btn').length) return;
+                if ($(e.target).closest('.ssb-bm-del-btn, .ssb-bm-edit-btn').length) return;
                 const pIdx = Number($(this).attr('data-jump-para'));
                 jumpToStoryParagraph(story, pIdx);
+            });
+            $body.off('click', '.ssb-bm-edit-btn').on('click', '.ssb-bm-edit-btn', async function (e) {
+                e.stopPropagation();
+                const bid = $(this).attr('data-edit-bm');
+                const targetBm = ensureStoryBookmarks(story).find((x) => x.id === bid);
+                if (!targetBm) return;
+                const nextLabel = prompt('编辑自定义书签索引名称（留空则恢复默认段落摘要）：', targetBm.label || targetBm.excerpt || '');
+                if (nextLabel === null) return;
+                targetBm.label = nextLabel.trim();
+                await dbPutStory(story).catch(() => {});
+                renderTocBookmarksSheet(story);
+                notify('success', '书签索引已更新');
             });
             $body.off('click', '.ssb-bm-del-btn').on('click', '.ssb-bm-del-btn', async function (e) {
                 e.stopPropagation();
@@ -4938,6 +4966,16 @@ ${articlesHtml}
     // =========================================================================
     // 15. 导出浮层、三段式指令组合台、指令导出/导入、正则分组与一键清空
     // =========================================================================
+    function syncExportSelectionCounters() {
+        const ctx = state.exportCtx;
+        if (!ctx || ctx.scope === 'single') return;
+        const total = Array.isArray(ctx.pool) ? ctx.pool.length : 0;
+        const chosen = ctx.selectedIds instanceof Set ? ctx.selectedIds.size : total;
+        $('#ssb-export-sheet-title').text(`导出合集（已选 ${chosen} / ${total} 卷）`);
+        $('#ssb-exp-selected-summary').text(`已选 ${chosen} / ${total} 卷`);
+        $('#ssb-exp-btn-download').html(`${iconSvg('download')}<span>下载文档（${chosen} 卷）</span>`);
+    }
+
     function openExportSheet(scope, story = null, batchStories = null) {
         if (scope === 'collection' && !getFilteredStories().length) {
             notify('warning', '当前筛选条件下没有可导出的番外');
@@ -4947,14 +4985,44 @@ ${articlesHtml}
             notify('warning', '请先选择一篇番外');
             return;
         }
-        state.exportCtx = { scope, story, stories: batchStories };
+        const pool =
+            scope === 'single'
+                ? [story]
+                : scope === 'batch' && Array.isArray(batchStories)
+                ? [...batchStories]
+                : [...getFilteredStories()].reverse();
+        const selectedIds = new Set(pool.map((s) => s.id));
+        state.exportCtx = { scope, story, stories: batchStories, pool, selectedIds };
         const app = getSettings().appearance;
-        const count =
-            scope === 'single' ? 1 : scope === 'batch' ? batchStories.length : getFilteredStories().length;
 
-        $('#ssb-export-sheet-title').text(
-            scope === 'single' ? `导出文档 · ${story.title}` : `导出合集文档（共 ${count} 卷）`
-        );
+        const $pickerSec = $('#ssb-exp-story-picker-sec');
+        if (scope === 'single') {
+            $pickerSec.hide();
+            $('#ssb-export-sheet-title').text(`导出文档 · ${story.title}`);
+            $('#ssb-exp-btn-download').html(`${iconSvg('download')}<span>下载文档到本地</span>`);
+        } else {
+            $pickerSec.show();
+            const $list = $('#ssb-exp-story-list').empty();
+            pool.forEach((item) => {
+                $list.append(`
+                    <label class="ssb-exp-story-item">
+                        <input type="checkbox" class="ssb-exp-story-chk" value="${escapeHtml(item.id)}" checked />
+                        <div class="ssb-exp-story-info">
+                            <div class="ssb-exp-story-title">${escapeHtml(item.title)}</div>
+                            <div class="ssb-exp-story-meta">${escapeHtml(item.character || '未知角色')} · ${countWords(item.content)} 字</div>
+                        </div>
+                    </label>
+                `);
+            });
+            $list.off('change', '.ssb-exp-story-chk').on('change', '.ssb-exp-story-chk', function () {
+                const sid = this.value;
+                if (this.checked) state.exportCtx.selectedIds.add(sid);
+                else state.exportCtx.selectedIds.delete(sid);
+                syncExportSelectionCounters();
+            });
+            syncExportSelectionCounters();
+        }
+
         $('.ssb-format-opt').removeClass('active');
         $(`.ssb-format-opt[data-fmt="${app.exportFormat || 'doc'}"]`).addClass('active');
         $('#ssb-exp-opt-prompt').prop('checked', Boolean(app.exportIncludePrompt));
@@ -5085,29 +5153,18 @@ ${articlesHtml}
         $('#ssb-comp-suffix-text').val(comp.draftSuffix || '');
         syncComposerCoreVarPreview();
 
-        // 前段积木芯片
+        // 前段约束：收口为点击式标签按钮（点击打开抽屉选择/编辑/新增/删除）
+        const activePrefix = comp.prefixBlocks.find((b) => comp.draftPrefix.trim() === b.content.trim());
         const $pChips = $('#ssb-comp-prefix-chips').empty();
-        comp.prefixBlocks.forEach((b) => {
-            const $c = $(`
-                <span class="ssb-slot-chip ${comp.draftPrefix.trim() === b.content.trim() ? 'active' : ''}">
-                    <span>${formatVarsPillHtml(b.title)}</span>
-                    <span class="ssb-slot-chip-del" title="删除此积木">×</span>
-                </span>
-            `);
-            $c.on('click', (e) => {
-                if ($(e.target).hasClass('ssb-slot-chip-del')) {
-                    comp.prefixBlocks = comp.prefixBlocks.filter((x) => x.id !== b.id);
-                    saveGlobalSettings();
-                    renderComposerSection();
-                    return;
-                }
-                comp.draftPrefix = b.content;
-                comp.enablePrefix = true;
-                saveGlobalSettings();
-                renderComposerSection();
-            });
-            $pChips.append($c);
-        });
+        const $pBtn = $(`
+            <button type="button" class="ssb-btn ssb-btn-sm ssb-compact-picker-btn" id="ssb-open-prefix-sheet">
+                ${iconSvg('tag', 'ssb-icon-xs')}
+                <span class="ssb-compact-picker-text">${activePrefix ? `标签：${escapeHtml(activePrefix.title)}` : `选择或编辑前段标签（${comp.prefixBlocks.length}）`}</span>
+                <span class="ssb-compact-picker-arrow">▾</span>
+            </button>
+        `);
+        $pBtn.on('click', () => openComposerBlocksSheet('prefix'));
+        $pChips.append($pBtn);
 
         // 中段快速从模板/专项指令引入下拉框
         const $corePick = $('#ssb-comp-core-picker').empty();
@@ -5115,31 +5172,114 @@ ${articlesHtml}
         cfg.templates.forEach((t) => $corePick.append(`<option value="tpl::${escapeHtml(t.id)}">[模板] ${escapeHtml(t.title)}</option>`));
         cfg.prompts.forEach((p) => $corePick.append(`<option value="pr::${escapeHtml(p.id)}">[专项] ${escapeHtml(p.title)}</option>`));
 
-        // 后段积木芯片
+        // 后段约束：收口为点击式标签按钮
+        const activeSuffix = comp.suffixBlocks.find((b) => comp.draftSuffix.trim() === b.content.trim());
         const $sChips = $('#ssb-comp-suffix-chips').empty();
-        comp.suffixBlocks.forEach((b) => {
-            const $c = $(`
-                <span class="ssb-slot-chip ${comp.draftSuffix.trim() === b.content.trim() ? 'active' : ''}">
-                    <span>${formatVarsPillHtml(b.title)}</span>
-                    <span class="ssb-slot-chip-del" title="删除此积木">×</span>
-                </span>
-            `);
-            $c.on('click', (e) => {
-                if ($(e.target).hasClass('ssb-slot-chip-del')) {
-                    comp.suffixBlocks = comp.suffixBlocks.filter((x) => x.id !== b.id);
-                    saveGlobalSettings();
-                    renderComposerSection();
-                    return;
-                }
-                comp.draftSuffix = b.content;
-                comp.enableSuffix = true;
-                saveGlobalSettings();
-                renderComposerSection();
-            });
-            $sChips.append($c);
-        });
+        const $sBtn = $(`
+            <button type="button" class="ssb-btn ssb-btn-sm ssb-compact-picker-btn" id="ssb-open-suffix-sheet">
+                ${iconSvg('tag', 'ssb-icon-xs')}
+                <span class="ssb-compact-picker-text">${activeSuffix ? `标签：${escapeHtml(activeSuffix.title)}` : `选择或编辑后段标签（${comp.suffixBlocks.length}）`}</span>
+                <span class="ssb-compact-picker-arrow">▾</span>
+            </button>
+        `);
+        $sBtn.on('click', () => openComposerBlocksSheet('suffix'));
+        $sChips.append($sBtn);
 
         refreshCustomPickers();
+    }
+
+    function openComposerBlocksSheet(slotType = 'prefix') {
+        const cfg = getSettings();
+        const comp = cfg.composer;
+        const isPrefix = slotType === 'prefix';
+        const blocksKey = isPrefix ? 'prefixBlocks' : 'suffixBlocks';
+        const draftKey = isPrefix ? 'draftPrefix' : 'draftSuffix';
+        const enableKey = isPrefix ? 'enablePrefix' : 'enableSuffix';
+
+        $('#ssb-comp-blocks-title').text(isPrefix ? '前段约束标签管理' : '后段约束标签管理');
+        const renderList = () => {
+            const $body = $('#ssb-comp-blocks-body').empty();
+            const list = comp[blocksKey] || [];
+            if (!list.length) {
+                $body.append('<div class="ssb-empty" style="padding:18px 8px;">暂无约束标签，可点击上方「+ 新增标签」创建</div>');
+                return;
+            }
+            list.forEach((b) => {
+                const isCur = (comp[draftKey] || '').trim() === (b.content || '').trim();
+                const $item = $(`
+                    <div class="ssb-comp-block-card ${isCur ? 'active' : ''}">
+                        <div class="ssb-comp-block-head">
+                            <span class="ssb-comp-block-name">${formatVarsPillHtml(b.title)}</span>
+                            <div style="display:inline-flex;gap:4px;flex-shrink:0;">
+                                <button type="button" class="ssb-btn ssb-btn-sm ${isCur ? 'ssb-btn-primary' : 'ssb-btn-soft'}" data-bact="use">${isCur ? '使用中' : '选用'}</button>
+                                <button type="button" class="ssb-btn ssb-btn-sm" data-bact="edit" title="编辑名称与内容">${iconSvg('edit', 'ssb-icon-xs')}</button>
+                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-bact="del" title="删除标签">${iconSvg('trash', 'ssb-icon-xs')}</button>
+                            </div>
+                        </div>
+                        <div class="ssb-comp-block-preview">${escapeHtml((b.content || '').slice(0, 90))}${(b.content || '').length > 90 ? '…' : ''}</div>
+                        <div class="ssb-comp-block-editor" style="display:none;">
+                            <input class="ssb-input ssb-blk-edit-title" value="${escapeHtml(b.title)}" placeholder="标签名称" />
+                            <textarea class="ssb-textarea ssb-blk-edit-content" rows="3" placeholder="标签内容">${escapeHtml(b.content || '')}</textarea>
+                            <div class="ssb-tool-row">
+                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary ssb-blk-save-btn">保存</button>
+                                <button type="button" class="ssb-btn ssb-btn-sm ssb-blk-cancel-btn">取消</button>
+                            </div>
+                        </div>
+                    </div>
+                `);
+                $item.on('click', '[data-bact="use"]', () => {
+                    comp[draftKey] = b.content;
+                    comp[enableKey] = true;
+                    saveGlobalSettings();
+                    renderComposerSection();
+                    $('#ssb-comp-blocks-backdrop').removeClass('open');
+                });
+                $item.on('click', '[data-bact="edit"]', () => {
+                    $item.find('.ssb-comp-block-editor').slideToggle(140);
+                });
+                $item.on('click', '.ssb-blk-cancel-btn', () => {
+                    $item.find('.ssb-comp-block-editor').slideUp(120);
+                });
+                $item.on('click', '.ssb-blk-save-btn', () => {
+                    const nt = $item.find('.ssb-blk-edit-title').val().trim();
+                    const nc = $item.find('.ssb-blk-edit-content').val();
+                    if (!nt || !nc.trim()) return notify('warning', '标签名称与内容不能为空');
+                    b.title = nt;
+                    b.content = nc;
+                    if (isCur) comp[draftKey] = nc;
+                    saveGlobalSettings();
+                    renderComposerSection();
+                    renderList();
+                    notify('success', '约束标签已更新');
+                });
+                $item.on('click', '[data-bact="del"]', () => {
+                    comp[blocksKey] = comp[blocksKey].filter((x) => x.id !== b.id);
+                    saveGlobalSettings();
+                    renderComposerSection();
+                    renderList();
+                });
+                $body.append($item);
+            });
+        };
+
+        $('#ssb-comp-blocks-add').off('click').on('click', () => {
+            const title = prompt(`新增${isPrefix ? '前段' : '后段'}约束标签 — 名称：`, isPrefix ? '新前段约束' : '新后段约束');
+            if (!title || !title.trim()) return;
+            const content = prompt('请输入该约束标签的正文内容：', comp[draftKey] || '');
+            if (content === null || !content.trim()) return;
+            comp[blocksKey].push({
+                id: `${isPrefix ? 'pfx' : 'sfx'}_${Date.now().toString(36)}`,
+                title: title.trim(),
+                content: content.trim(),
+            });
+            saveGlobalSettings();
+            renderComposerSection();
+            renderList();
+            notify('success', '已新增约束标签');
+        });
+
+        renderList();
+        $('#ssb-comp-blocks-backdrop').addClass('open');
     }
 
     function renderPromptsPanel() {
@@ -5241,53 +5381,155 @@ ${articlesHtml}
 
     function openRegexCleanSheet(onApply) {
         const cfg = getSettings();
-        const rules = cfg.regexRules || [];
-        if (!rules.length) {
-            notify('warning', '当前没有可用的正则规则，请先在「正则渲染」中添加规则');
-            return;
-        }
-        const $body = $('#ssb-rx-clean-body').empty();
-        const groupMap = new Map((cfg.regexGroups || []).map((g) => [g.id, g]));
-        const grouped = new Map();
-        for (const r of rules) {
-            const gid = r.groupId || '__default__';
-            if (!grouped.has(gid)) grouped.set(gid, []);
-            grouped.get(gid).push(r);
-        }
+        const rawTextForPreview = $('#ssb-edit-content').val() || '';
+        const workingRules = (cfg.regexRules || []).map((r) => ({
+            id: r.id,
+            groupId: r.groupId || '__default__',
+            name: r.name || '未命名规则',
+            pattern: r.pattern || '',
+            flags: r.flags || 'gi',
+            mode: r.mode || 'fold',
+            replaceString: r.replaceString || '',
+            trimStrings: Array.isArray(r.trimStrings) ? [...r.trimStrings] : [],
+            checked: r.enabled !== false && (r.mode === 'fold' || r.mode === 'hide'),
+            isTemp: false,
+            edited: false,
+        }));
 
-        for (const [gid, list] of grouped.entries()) {
-            const grpName = groupMap.get(gid)?.name || '默认分组';
-            const $sec = $(`<div class="ssb-rx-clean-group"><div class="ssb-rx-clean-group-title">${escapeHtml(grpName)}（${list.length}）</div></div>`);
-            for (const r of list) {
-                const defaultChecked = r.enabled !== false && (r.mode === 'fold' || r.mode === 'hide');
-                const modeTag = r.mode === 'render' ? '渲染' : r.mode === 'hide' ? '隐藏/替换' : '折叠';
-                $sec.append(`
-                    <label class="ssb-rx-clean-item">
-                        <input type="checkbox" class="ssb-rx-clean-chk" value="${escapeHtml(r.id)}" ${defaultChecked ? 'checked' : ''} />
-                        <div class="ssb-rx-clean-item-info">
-                            <div class="ssb-rx-clean-item-head">
-                                <span>${escapeHtml(r.name)}</span>
-                                <span class="ssb-badge-soft">${modeTag}</span>
-                            </div>
-                            <div class="ssb-rx-clean-item-pat">${escapeHtml(r.pattern)}</div>
-                        </div>
-                    </label>
-                `);
+        const countRuleHits = (rule) => {
+            if (!rule.pattern) return 0;
+            try {
+                const flags = rule.flags.includes('g') ? rule.flags : `${rule.flags}g`;
+                const rx = buildSafeRegex(rule.pattern, flags);
+                const m = rawTextForPreview.match(rx);
+                return m ? m.length : 0;
+            } catch {
+                return -1;
             }
-            $body.append($sec);
-        }
+        };
 
-        $('#ssb-rx-clean-all').off('click').on('click', () => $body.find('.ssb-rx-clean-chk').prop('checked', true));
-        $('#ssb-rx-clean-none').off('click').on('click', () => $body.find('.ssb-rx-clean-chk').prop('checked', false));
+        const renderCleanBody = () => {
+            const $body = $('#ssb-rx-clean-body').empty();
+            if (!workingRules.length) {
+                $body.append('<div class="ssb-empty" style="padding:18px 8px;">暂无正则规则，可点击「+ 临时规则」直接添加</div>');
+                return;
+            }
+            const groupMap = new Map((cfg.regexGroups || []).map((g) => [g.id, g]));
+            const grouped = new Map();
+            for (const r of workingRules) {
+                const gid = r.isTemp ? '__temp__' : r.groupId || '__default__';
+                if (!grouped.has(gid)) grouped.set(gid, []);
+                grouped.get(gid).push(r);
+            }
+
+            for (const [gid, list] of grouped.entries()) {
+                const grpName = gid === '__temp__' ? '临时自定义规则' : groupMap.get(gid)?.name || '默认分组';
+                const $sec = $(`<div class="ssb-rx-clean-group"><div class="ssb-rx-clean-group-title">${escapeHtml(grpName)}（${list.length}）</div></div>`);
+                for (const r of list) {
+                    const hits = countRuleHits(r);
+                    const hitBadge = hits < 0 ? '语法有误' : hits > 0 ? `命中 ${hits} 处` : '未命中';
+                    const $row = $(`
+                        <div class="ssb-rx-clean-card">
+                            <div class="ssb-rx-clean-item">
+                                <input type="checkbox" class="ssb-rx-clean-chk" ${r.checked ? 'checked' : ''} />
+                                <div class="ssb-rx-clean-item-info">
+                                    <div class="ssb-rx-clean-item-head">
+                                        <span>${escapeHtml(r.name)}</span>
+                                        <span class="ssb-badge-soft">${hitBadge}</span>
+                                    </div>
+                                    <div class="ssb-rx-clean-item-pat">${escapeHtml(r.pattern)}</div>
+                                </div>
+                                <button type="button" class="ssb-btn ssb-btn-sm ssb-rx-clean-edit-btn" title="编辑此条规则">${iconSvg('edit', 'ssb-icon-xs')}</button>
+                            </div>
+                            <div class="ssb-rx-clean-editor" style="display:none;">
+                                <div class="ssb-tool-row">
+                                    <input class="ssb-input ssb-flex-1 ssb-rxc-name" value="${escapeHtml(r.name)}" placeholder="规则名称" />
+                                    <input class="ssb-input ssb-rxc-flags" value="${escapeHtml(r.flags)}" style="width:68px;" placeholder="gi" />
+                                </div>
+                                <textarea class="ssb-textarea ssb-rxc-pat" rows="2" placeholder="查找正则表达式">${escapeHtml(r.pattern)}</textarea>
+                                <textarea class="ssb-textarea ssb-rxc-rep" rows="2" placeholder="替换为（留空即删除匹配内容）">${escapeHtml(r.replaceString)}</textarea>
+                            </div>
+                        </div>
+                    `);
+                    $row.find('.ssb-rx-clean-chk').on('change', function () {
+                        r.checked = this.checked;
+                    });
+                    $row.find('.ssb-rx-clean-edit-btn').on('click', () => {
+                        $row.find('.ssb-rx-clean-editor').slideToggle(130);
+                    });
+                    $row.find('.ssb-rxc-name, .ssb-rxc-flags, .ssb-rxc-pat, .ssb-rxc-rep').on('input', () => {
+                        r.name = $row.find('.ssb-rxc-name').val().trim() || '自定义规则';
+                        r.flags = $row.find('.ssb-rxc-flags').val().trim() || 'gi';
+                        r.pattern = $row.find('.ssb-rxc-pat').val();
+                        r.replaceString = $row.find('.ssb-rxc-rep').val();
+                        r.edited = true;
+                        const h = countRuleHits(r);
+                        $row.find('.ssb-rx-clean-item-head .ssb-badge-soft').text(h < 0 ? '语法有误' : h > 0 ? `命中 ${h} 处` : '未命中');
+                        $row.find('.ssb-rx-clean-item-head span:first').text(r.name);
+                        $row.find('.ssb-rx-clean-item-pat').text(r.pattern);
+                    });
+                    $sec.append($row);
+                }
+                $body.append($sec);
+            }
+        };
+
+        renderCleanBody();
+        $('#ssb-rx-clean-sync-lib').prop('checked', false);
+        $('#ssb-rx-clean-all').off('click').on('click', () => {
+            workingRules.forEach((r) => (r.checked = true));
+            renderCleanBody();
+        });
+        $('#ssb-rx-clean-none').off('click').on('click', () => {
+            workingRules.forEach((r) => (r.checked = false));
+            renderCleanBody();
+        });
+        $('#ssb-rx-clean-add-temp').off('click').on('click', () => {
+            workingRules.unshift({
+                id: `rx_tmp_${Date.now().toString(36)}`,
+                groupId: cfg.regexGroups[0]?.id || 'grp_default',
+                name: '临时去水规则',
+                pattern: '',
+                flags: 'gi',
+                mode: 'hide',
+                replaceString: '',
+                trimStrings: [],
+                checked: true,
+                isTemp: true,
+                edited: true,
+            });
+            renderCleanBody();
+            $('#ssb-rx-clean-body .ssb-rx-clean-editor').first().show();
+        });
         $('#ssb-rx-clean-apply').off('click').on('click', () => {
-            const checkedIds = new Set(
-                $body
-                    .find('.ssb-rx-clean-chk:checked')
-                    .map((_, el) => el.value)
-                    .get()
-            );
-            const selected = rules.filter((r) => checkedIds.has(r.id));
-            if (!selected.length) return notify('warning', '请至少勾选一条正则规则');
+            const selected = workingRules.filter((r) => r.checked && r.pattern.trim());
+            if (!selected.length) return notify('warning', '请至少勾选一条包含有效正则的规则');
+            if ($('#ssb-rx-clean-sync-lib').is(':checked')) {
+                for (const r of workingRules) {
+                    if (!r.edited || !r.pattern.trim()) continue;
+                    const exist = cfg.regexRules.find((x) => x.id === r.id);
+                    if (exist) {
+                        exist.name = r.name;
+                        exist.pattern = r.pattern;
+                        exist.flags = r.flags;
+                        exist.replaceString = r.replaceString;
+                    } else if (r.isTemp) {
+                        cfg.regexRules.push({
+                            id: `rx_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                            groupId: cfg.regexGroups[0]?.id || 'grp_default',
+                            name: r.name,
+                            pattern: r.pattern,
+                            flags: r.flags,
+                            mode: r.replaceString ? 'render' : 'hide',
+                            replaceString: r.replaceString,
+                            trimStrings: [],
+                            enabled: true,
+                        });
+                    }
+                }
+                saveGlobalSettings();
+                renderRegexPanel();
+            }
             $('#ssb-rx-clean-backdrop').removeClass('open');
             if (typeof onApply === 'function') onApply(selected);
         });
@@ -5318,44 +5560,24 @@ ${articlesHtml}
         }
         refreshCustomPickers();
 
-        // 渲染右侧顶部「正则分组管理与一键切换面板」
+        // 正则分组：收口为点击式分组管理按钮（点击弹出分组管理抽屉）
         const $groupTabs = $('#ssb-rx-group-tabs').empty();
-        const $allPill = $(`
-            <div class="ssb-rx-group-pill ${state.viewingRegexGroupId === '__ALL__' ? 'viewing' : ''} group-on">
-                <span>全部规则 (${cfg.regexRules.length})</span>
-            </div>
-        `);
-        $allPill.on('click', () => {
-            state.viewingRegexGroupId = '__ALL__';
-            renderRegexPanel();
-        });
-        $groupTabs.append($allPill);
-
-        cfg.regexGroups.forEach((grp) => {
-            const count = cfg.regexRules.filter((r) => r.groupId === grp.id).length;
-            const $pill = $(`
-                <div class="ssb-rx-group-pill ${state.viewingRegexGroupId === grp.id ? 'viewing' : ''} ${grp.enabled !== false ? 'group-on' : ''}" title="点击切换查看此分组；点击绿点启停整组">
-                    <span class="ssb-rx-group-dot" data-gact="toggle-grp" title="点击一键启停该组正则"></span>
-                    <span>${escapeHtml(grp.name)} (${count})</span>
-                </div>
-            `);
-            $pill.on('click', (e) => {
-                if ($(e.target).attr('data-gact') === 'toggle-grp') {
-                    grp.enabled = grp.enabled === false;
-                    saveGlobalSettings();
-                    renderRegexPanel();
-                    notify('info', `分组「${grp.name}」已${grp.enabled ? '开启' : '关闭'}`);
-                    return;
-                }
-                state.viewingRegexGroupId = grp.id;
-                renderRegexPanel();
-            });
-            $groupTabs.append($pill);
-        });
-
         const viewingGrp = cfg.regexGroups.find((g) => g.id === state.viewingRegexGroupId) || null;
-        $('#ssb-rx-grp-solo-btn').toggle(Boolean(viewingGrp));
-        $('#ssb-rx-grp-del-btn').toggle(Boolean(viewingGrp && cfg.regexGroups.length > 1));
+        const viewingCount = viewingGrp
+            ? cfg.regexRules.filter((r) => r.groupId === viewingGrp.id).length
+            : cfg.regexRules.length;
+        const curGrpLabel = viewingGrp
+            ? `分组：${viewingGrp.name} (${viewingCount})`
+            : `分组：全部规则 (${viewingCount})`;
+        const $grpPickerBtn = $(`
+            <button type="button" class="ssb-btn ssb-btn-sm ssb-compact-picker-btn" id="ssb-open-rx-groups-sheet">
+                ${iconSvg('folder', 'ssb-icon-xs')}
+                <span class="ssb-compact-picker-text">${escapeHtml(curGrpLabel)}</span>
+                <span class="ssb-compact-picker-arrow">▾</span>
+            </button>
+        `);
+        $grpPickerBtn.on('click', openRegexGroupsSheet);
+        $groupTabs.append($grpPickerBtn);
 
         const $cards = $('#ssb-regex-cards').empty();
 
@@ -5505,6 +5727,100 @@ ${articlesHtml}
             }
             $cards.append($grpBox);
         });
+    }
+
+    function openRegexGroupsSheet() {
+        const cfg = getSettings();
+        const renderGroupsList = () => {
+            const $body = $('#ssb-rx-groups-body').empty();
+            const isAll = state.viewingRegexGroupId === '__ALL__';
+            const $allRow = $(`
+                <div class="ssb-comp-block-card ${isAll ? 'active' : ''}">
+                    <div class="ssb-comp-block-head">
+                        <span class="ssb-comp-block-name">全部规则（${cfg.regexRules.length} 条）</span>
+                        <button type="button" class="ssb-btn ssb-btn-sm ${isAll ? 'ssb-btn-primary' : 'ssb-btn-soft'}" data-gview="__ALL__">${isAll ? '当前查看' : '查看全部'}</button>
+                    </div>
+                </div>
+            `);
+            $allRow.on('click', '[data-gview]', () => {
+                state.viewingRegexGroupId = '__ALL__';
+                renderRegexPanel();
+                $('#ssb-rx-groups-backdrop').removeClass('open');
+            });
+            $body.append($allRow);
+
+            cfg.regexGroups.forEach((grp) => {
+                const count = cfg.regexRules.filter((r) => r.groupId === grp.id).length;
+                const isViewing = state.viewingRegexGroupId === grp.id;
+                const $row = $(`
+                    <div class="ssb-comp-block-card ${isViewing ? 'active' : ''}">
+                        <div class="ssb-comp-block-head">
+                            <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;min-width:0;">
+                                <input type="checkbox" class="ssb-switch-input" data-gtoggle="${escapeHtml(grp.id)}" ${grp.enabled !== false ? 'checked' : ''} />
+                                <span class="ssb-comp-block-name">${escapeHtml(grp.name)}（${count}）</span>
+                            </label>
+                            <div style="display:inline-flex;gap:4px;flex-shrink:0;">
+                                <button type="button" class="ssb-btn ssb-btn-sm ${isViewing ? 'ssb-btn-primary' : 'ssb-btn-soft'}" data-gact="view">${isViewing ? '查看中' : '查看'}</button>
+                                <button type="button" class="ssb-btn ssb-btn-sm" data-gact="solo" title="仅开启此分组">独享</button>
+                                <button type="button" class="ssb-btn ssb-btn-sm" data-gact="rename" title="重命名">${iconSvg('edit', 'ssb-icon-xs')}</button>
+                                ${cfg.regexGroups.length > 1 ? `<button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-gact="del" title="删除分组">${iconSvg('trash', 'ssb-icon-xs')}</button>` : ''}
+                            </div>
+                        </div>
+                    </div>
+                `);
+                $row.find('[data-gtoggle]').on('change', function () {
+                    grp.enabled = this.checked;
+                    saveGlobalSettings();
+                    renderRegexPanel();
+                });
+                $row.on('click', '[data-gact="view"]', () => {
+                    state.viewingRegexGroupId = grp.id;
+                    renderRegexPanel();
+                    $('#ssb-rx-groups-backdrop').removeClass('open');
+                });
+                $row.on('click', '[data-gact="solo"]', () => {
+                    cfg.regexGroups.forEach((g) => (g.enabled = g.id === grp.id));
+                    state.readerRegexOverride = '__ACTIVE__';
+                    saveGlobalSettings();
+                    renderRegexPanel();
+                    renderGroupsList();
+                    notify('success', `已独享开启分组「${grp.name}」`);
+                });
+                $row.on('click', '[data-gact="rename"]', () => {
+                    const nextName = prompt('重命名正则分组：', grp.name);
+                    if (!nextName || !nextName.trim()) return;
+                    grp.name = nextName.trim();
+                    saveGlobalSettings();
+                    renderRegexPanel();
+                    renderGroupsList();
+                });
+                $row.on('click', '[data-gact="del"]', () => {
+                    if (!confirm(`确定删除正则分组「${grp.name}」及其组内规则吗？`)) return;
+                    cfg.regexRules = cfg.regexRules.filter((r) => r.groupId !== grp.id);
+                    cfg.regexGroups = cfg.regexGroups.filter((g) => g.id !== grp.id);
+                    if (state.viewingRegexGroupId === grp.id) state.viewingRegexGroupId = '__ALL__';
+                    saveGlobalSettings();
+                    renderRegexPanel();
+                    renderGroupsList();
+                });
+                $body.append($row);
+            });
+        };
+
+        $('#ssb-rx-groups-add').off('click').on('click', () => {
+            const name = prompt('新建正则分组 — 请输入分组名称：');
+            if (!name || !name.trim()) return;
+            const created = { id: `grp_${Date.now().toString(36)}`, name: name.trim(), enabled: true };
+            cfg.regexGroups.push(created);
+            state.viewingRegexGroupId = created.id;
+            saveGlobalSettings();
+            renderRegexPanel();
+            renderGroupsList();
+            notify('success', `已新建分组「${created.name}」`);
+        });
+
+        renderGroupsList();
+        $('#ssb-rx-groups-backdrop').addClass('open');
     }
 
     function resetRegexForm() {
@@ -5811,17 +6127,22 @@ ${articlesHtml}
 
             /* 2. 沉浸阅读器 HUD 上下边栏（参考 p3） */
             #ssb-story-reader { position: relative; display: flex; flex-direction: column; overflow: hidden; }
-            .ssb-reader-top-progress-track { position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 30; background: transparent; pointer-events: none; }
-            #ssb-reader-top-progress { height: 100%; width: 0%; background: var(--ssb-accent); transition: width 0.15s ease; }
+            .ssb-reader-top-progress-track { position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 30; background: transparent; pointer-events: none; box-shadow: none; }
+            #ssb-reader-top-progress { height: 100%; width: 0%; background: var(--ssb-accent); box-shadow: none; transition: width 0.15s ease; }
             .ssb-reader-hud-top, .ssb-reader-hud-bottom {
                 position: absolute; left: 0; right: 0; z-index: 25;
                 background: var(--ssb-bg-header); border-color: var(--ssb-border);
+                box-shadow: none;
                 backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
                 transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
             }
             .ssb-reader-hud-top {
                 top: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
                 padding: 10px 12px; border-bottom: 1px solid var(--ssb-border);
+                box-shadow: none !important;
+            }
+            .ssb-reader-hud-top::before, .ssb-reader-hud-top::after {
+                content: none !important; display: none !important;
             }
             .ssb-reader-hud-bottom {
                 bottom: 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
@@ -5832,7 +6153,7 @@ ${articlesHtml}
             .ssb-hud-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
             .ssb-hud-progress-row { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--ssb-text-muted); }
             .ssb-hud-progress-row input[type="range"] { flex: 1; accent-color: var(--ssb-accent); height: 3px; cursor: pointer; }
-            .ssb-hud-nav-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+            .ssb-hud-nav-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
             .ssb-hud-nav-btn {
                 display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
                 padding: 4px 2px; border: none; background: transparent; color: var(--ssb-text-muted);
@@ -6094,14 +6415,6 @@ ${articlesHtml}
                                 </div>
 
                                 <div class="ssb-pop-section">
-                                    <div class="ssb-pop-label"><span>导出去水模式</span></div>
-                                    <div class="ssb-seg-group">
-                                        <button type="button" class="ssb-seg-btn ssb-export-clean-mode-btn" data-clean="0">保留原文</button>
-                                        <button type="button" class="ssb-seg-btn ssb-export-clean-mode-btn" data-clean="1">去水精简（剔除折叠/隐藏）</button>
-                                    </div>
-                                </div>
-
-                                <div class="ssb-pop-section">
                                     <label class="ssb-custom-color-row">
                                         <span>防双倍空格（段首自动两字符缩进）</span>
                                         <input type="checkbox" class="ssb-switch-input" id="ssb-opt-indent" checked />
@@ -6109,10 +6422,6 @@ ${articlesHtml}
                                     <label class="ssb-custom-color-row">
                                         <span>显示执笔模型与字数铭牌</span>
                                         <input type="checkbox" class="ssb-switch-input" id="ssb-opt-colophon" checked />
-                                    </label>
-                                    <label class="ssb-custom-color-row">
-                                        <span>导出/复制时剔除已折叠内容</span>
-                                        <input type="checkbox" class="ssb-switch-input" id="ssb-opt-export-clean" />
                                     </label>
                                     <div class="ssb-custom-color-row">
                                         <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;">
@@ -6135,6 +6444,20 @@ ${articlesHtml}
                             <div class="ssb-subsheet-head">
                                 <span class="ssb-subsheet-title" id="ssb-export-sheet-title">导出文档</span>
                                 <button type="button" class="ssb-close-btn" id="ssb-export-close">${iconSvg('close')}</button>
+                            </div>
+                            <div class="ssb-pop-section" id="ssb-exp-story-picker-sec" style="display:none;">
+                                <details class="ssb-exp-picker-details" open>
+                                    <summary class="ssb-exp-picker-summary">
+                                        <span>选择导出篇目</span>
+                                        <span class="ssb-badge-soft" id="ssb-exp-selected-summary">已选 0 / 0 卷</span>
+                                    </summary>
+                                    <div class="ssb-tool-row" style="margin:8px 0 6px;">
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-exp-sel-all">全选</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-exp-sel-none">取消全选</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-exp-sel-invert">反选</button>
+                                    </div>
+                                    <div class="ssb-exp-story-list" id="ssb-exp-story-list"></div>
+                                </details>
                             </div>
                             <div class="ssb-pop-section">
                                 <div class="ssb-pop-label"><span>选择文档格式</span></div>
@@ -6332,23 +6655,56 @@ ${articlesHtml}
                         </div>
                     </div>
 
-                    <!-- 浮层 10：编辑页可选正则去水/精简抽屉 -->
+                    <!-- 浮层 10：编辑页可选可编辑正则去水/精简抽屉 -->
                     <div class="ssb-subsheet-backdrop" id="ssb-rx-clean-backdrop">
                         <div class="ssb-subsheet-card">
                             <div class="ssb-subsheet-head">
-                                <span class="ssb-subsheet-title">选择要执行的去水 / 正则规则</span>
+                                <span class="ssb-subsheet-title">按正则精简 / 去水（支持编辑）</span>
                                 <button type="button" class="ssb-close-btn" id="ssb-rx-clean-close">${iconSvg('close')}</button>
                             </div>
                             <div class="ssb-tool-row" style="margin-bottom:8px;">
                                 <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-clean-all">全选</button>
-                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-clean-none">取消全选</button>
-                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-rx-clean-apply" style="margin-left:auto;">执行所选去水</button>
+                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-clean-none">取消</button>
+                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-rx-clean-add-temp">+ 临时规则</button>
+                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-rx-clean-apply" style="margin-left:auto;">执行去水</button>
                             </div>
-                            <div id="ssb-rx-clean-body" style="display:flex;flex-direction:column;gap:10px;max-height:55vh;overflow-y:auto;"></div>
+                            <div id="ssb-rx-clean-body" style="display:flex;flex-direction:column;gap:10px;max-height:50vh;overflow-y:auto;"></div>
+                            <label class="ssb-custom-color-row" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--ssb-border);">
+                                <span style="font-size:12px;">将本次编辑或新增的规则同步保存回正则库</span>
+                                <input type="checkbox" class="ssb-switch-input" id="ssb-rx-clean-sync-lib" />
+                            </label>
                         </div>
                     </div>
 
-                    <!-- 浮层 10：目录、书签与本卷快捷操作抽屉 -->
+                    <!-- 浮层 11：组合台前段/后段约束标签管理抽屉 -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-comp-blocks-backdrop">
+                        <div class="ssb-subsheet-card">
+                            <div class="ssb-subsheet-head">
+                                <span class="ssb-subsheet-title" id="ssb-comp-blocks-title">约束标签管理</span>
+                                <div style="display:inline-flex;gap:6px;">
+                                    <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-comp-blocks-add">+ 新增标签</button>
+                                    <button type="button" class="ssb-close-btn" id="ssb-comp-blocks-close">${iconSvg('close')}</button>
+                                </div>
+                            </div>
+                            <div id="ssb-comp-blocks-body" style="display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto;"></div>
+                        </div>
+                    </div>
+
+                    <!-- 浮层 12：正则分组管理抽屉 -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-rx-groups-backdrop">
+                        <div class="ssb-subsheet-card">
+                            <div class="ssb-subsheet-head">
+                                <span class="ssb-subsheet-title">正则分组管理</span>
+                                <div style="display:inline-flex;gap:6px;">
+                                    <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-rx-groups-add">+ 新建分组</button>
+                                    <button type="button" class="ssb-close-btn" id="ssb-rx-groups-close">${iconSvg('close')}</button>
+                                </div>
+                            </div>
+                            <div id="ssb-rx-groups-body" style="display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto;"></div>
+                        </div>
+                    </div>
+
+                    <!-- 浮层 10：目录与书签抽屉 -->
                     <div class="ssb-subsheet-backdrop" id="ssb-toc-backdrop">
                         <div class="ssb-subsheet-card">
                             <div class="ssb-subsheet-head">
@@ -6359,13 +6715,7 @@ ${articlesHtml}
                                 <button type="button" class="ssb-seg-btn ssb-toc-tab-btn" data-toc-tab="bookmarks">本卷书签</button>
                                 <button type="button" class="ssb-seg-btn ssb-toc-tab-btn" data-toc-tab="chapters">全部目录</button>
                             </div>
-                            <div id="ssb-toc-body" style="max-height:48vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;"></div>
-                            <div class="ssb-toc-story-ops">
-                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toc-op-edit">${iconSvg('edit', 'ssb-icon-xs')}<span>编辑</span></button>
-                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toc-op-copy">${iconSvg('copy', 'ssb-icon-xs')}<span>复制</span></button>
-                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-toc-op-export">${iconSvg('download', 'ssb-icon-xs')}<span>导出</span></button>
-                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-toc-op-del">${iconSvg('trash', 'ssb-icon-xs')}<span>删除</span></button>
-                            </div>
+                            <div id="ssb-toc-body" style="max-height:56vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;"></div>
                         </div>
                     </div>
 
@@ -6384,9 +6734,10 @@ ${articlesHtml}
                                             ${iconSvg('list', 'ssb-icon-xs')}
                                         </button>
                                     </div>
-                                    <div class="ssb-shelf-quick-row">
+                                    <div class="ssb-shelf-quick-row ssb-shelf-quick-4">
                                         <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复">${iconSvg('bolt', 'ssb-icon-xs')}<span>补抓</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-export-all" title="导出合集或备份互通">${iconSvg('download', 'ssb-icon-xs')}<span>导出</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-import-btn" title="导入备份 JSON 或安卓/iOS 互通包">${iconSvg('upload', 'ssb-icon-xs')}<span>导入</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-export-all" title="导出合集文档">${iconSvg('download', 'ssb-icon-xs')}<span>导出</span></button>
                                         <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-batch" title="批量管理">${iconSvg('checkSquare', 'ssb-icon-xs')}<span>批量管理</span></button>
                                     </div>
                                     <div class="ssb-active-filters" id="ssb-active-filters" style="display:none;width:100%;"></div>
@@ -7125,7 +7476,37 @@ ${articlesHtml}
         });
 
         // 备份恢复 & 安卓/iOS 番外录双向互通事件
-        $('#ssb-open-backup').on('click', () => $('#ssb-restore-backdrop').addClass('open'));
+        $('#ssb-open-backup, #ssb-import-btn').on('click', () => $('#ssb-restore-backdrop').addClass('open'));
+        $('#ssb-comp-blocks-close').on('click', () => $('#ssb-comp-blocks-backdrop').removeClass('open'));
+        $('#ssb-comp-blocks-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) $('#ssb-comp-blocks-backdrop').removeClass('open');
+        });
+        $('#ssb-rx-groups-close').on('click', () => $('#ssb-rx-groups-backdrop').removeClass('open'));
+        $('#ssb-rx-groups-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) $('#ssb-rx-groups-backdrop').removeClass('open');
+        });
+        $('#ssb-exp-sel-all').on('click', () => {
+            if (!state.exportCtx || !Array.isArray(state.exportCtx.pool)) return;
+            state.exportCtx.selectedIds = new Set(state.exportCtx.pool.map((s) => s.id));
+            $('#ssb-exp-story-list .ssb-exp-story-chk').prop('checked', true);
+            syncExportSelectionCounters();
+        });
+        $('#ssb-exp-sel-none').on('click', () => {
+            if (!state.exportCtx) return;
+            state.exportCtx.selectedIds = new Set();
+            $('#ssb-exp-story-list .ssb-exp-story-chk').prop('checked', false);
+            syncExportSelectionCounters();
+        });
+        $('#ssb-exp-sel-invert').on('click', () => {
+            if (!state.exportCtx || !Array.isArray(state.exportCtx.pool)) return;
+            const nextSet = new Set();
+            $('#ssb-exp-story-list .ssb-exp-story-chk').each(function () {
+                this.checked = !this.checked;
+                if (this.checked) nextSet.add(this.value);
+            });
+            state.exportCtx.selectedIds = nextSet;
+            syncExportSelectionCounters();
+        });
         $('#ssb-restore-close').on('click', () => $('#ssb-restore-backdrop').removeClass('open'));
         $('#ssb-restore-backdrop').on('click', (e) => {
             if (e.target === e.currentTarget) $('#ssb-restore-backdrop').removeClass('open');
