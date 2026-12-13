@@ -5611,43 +5611,211 @@ details[open] > summary .ssb-fold-arrow {
    桌面端专项优化：真全屏阅读 / 指令台左右双栏 / 书架卡片高权重双行防截断
    ========================================================================= */
 
-/* 1. 桌面端阅读器真全屏（占满 100vw × 100vh，隐藏顶栏、侧边栏与底部导航舱） */
+/* 1. 桌面端阅读器全屏（网页全屏 & 显示器真全屏，盖住酒馆外部悬浮图标、修复底部HUD裁切、舒展纸面） */
 #ssb-modal-overlay.ssb-desktop-fullscreen {
+    position: fixed !important;
     padding: 0 !important;
     inset: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    z-index: 2147483500 !important;
     align-items: stretch !important;
     justify-content: stretch !important;
 }
 
 #ssb-modal.ssb-desktop-fullscreen {
+    position: fixed !important;
     width: 100vw !important;
-    height: 100vh !important;
-    max-width: 100vw !important;
-    max-height: 100vh !important;
+    height: 100dvh !important;
+    max-width: none !important;
+    max-height: none !important;
     border-radius: 0 !important;
     border: none !important;
     inset: 0 !important;
     margin: 0 !important;
+    overflow: hidden !important;
 }
 
 #ssb-modal.ssb-desktop-fullscreen .ssb-header,
 #ssb-modal.ssb-desktop-fullscreen .ssb-sidebar,
+#ssb-modal.ssb-desktop-fullscreen #ssb-panel-stories .ssb-sidebar,
+#ssb-modal.ssb-desktop-fullscreen #ssb-panel-stories.hall-mode .ssb-sidebar,
 #ssb-modal.ssb-desktop-fullscreen .ssb-tabs,
 #ssb-modal.ssb-desktop-fullscreen .ssb-tabs-dock {
     display: none !important;
 }
 
-#ssb-modal.ssb-desktop-fullscreen #ssb-story-reader {
+#ssb-modal.ssb-desktop-fullscreen .ssb-body,
+#ssb-modal.ssb-desktop-fullscreen #ssb-panel-stories {
     width: 100% !important;
     height: 100% !important;
-    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
 }
 
-/* 2. 桌面端「指令台」左右双栏布局（>= 900px，移动端维持单列上下堆叠） */
+#ssb-modal.ssb-desktop-fullscreen #ssb-story-reader {
+    position: relative !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    flex: 1 1 auto !important;
+    overflow: hidden !important;
+    background: var(--ssb-bg-sheet) !important;
+}
+
+#ssb-modal.ssb-desktop-fullscreen .ssb-reader-hud-bottom {
+    position: absolute !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    height: auto !important;
+    box-sizing: border-box !important;
+    padding: 10px 18px 12px !important;
+}
+
+#ssb-modal.ssb-desktop-fullscreen .ssb-scroll-view {
+    height: 100% !important;
+    box-sizing: border-box !important;
+    padding: 58px 24px 124px !important;
+    background: var(--ssb-bg-sheet) !important;
+}
+
+#ssb-modal.ssb-desktop-fullscreen .ssb-book-sheet {
+    max-width: min(960px, 86vw) !important;
+    width: 100% !important;
+    margin: 0 auto !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+}
+
+/* 1.5 桌面端书架卡片视图（hall-mode）同样保持左书架 + 右阅读器同步预览（>= 900px） */
+@media (min-width: 900px) {
+    #ssb-modal:not(.ssb-desktop-fullscreen) #ssb-panel-stories.hall-mode .ssb-sidebar,
+    #ssb-modal:not(.ssb-desktop-fullscreen) #ssb-panel-stories.hall-mode.hall-reading .ssb-sidebar {
+        display: flex !important;
+        width: clamp(380px, 36vw, 440px) !important;
+        min-width: 380px !important;
+        max-width: 440px !important;
+        flex-shrink: 0 !important;
+        border-right: 1px solid var(--ssb-border) !important;
+    }
+
+    #ssb-modal:not(.ssb-desktop-fullscreen) #ssb-panel-stories.hall-mode .ssb-reader,
+    #ssb-modal:not(.ssb-desktop-fullscreen) #ssb-panel-stories.hall-mode:not(.hall-reading) .ssb-reader {
+        display: flex !important;
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+        width: auto !important;
+    }
+
+    #ssb-modal:not(.ssb-desktop-fullscreen) #ssb-panel-stories.hall-mode .ssb-list {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 10px !important;
+        padding: 12px 14px 76px !important;
+    }
+}
+
+/* 2. 桌面端「指令台」左右双栏布局（>= 900px）+ 严格防右侧溢出 + 组合台悬浮窗放大编辑 */
+#ssb-panel-prompts,
+#ssb-panel-prompts .ssb-prompts-column,
+#ssb-panel-prompts .ssb-prompts-top-bar,
+#ssb-panel-prompts .ssb-prompts-workspace,
+#ssb-panel-prompts .ssb-composer-section,
+#ssb-panel-prompts .ssb-split-layout,
+#ssb-panel-prompts .ssb-left-form,
+#ssb-panel-prompts .ssb-right-cards {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+}
+
+#ssb-panel-prompts .ssb-prompts-column,
+#ssb-panel-prompts .ssb-prompts-workspace {
+    overflow-x: hidden !important;
+}
+
+#ssb-panel-prompts .ssb-left-form .ssb-input,
+#ssb-panel-prompts .ssb-left-form .ssb-textarea,
+#ssb-panel-prompts .ssb-left-form .ssb-tool-row {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+}
+
 .ssb-prompts-workspace {
     display: block;
     width: 100%;
     box-sizing: border-box;
+}
+
+/* 组合台放大/悬浮窗遮罩与弹窗形态 */
+.ssb-comp-float-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 2147483580;
+    background: rgba(0, 0, 0, 0.48);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+}
+
+.ssb-comp-float-backdrop.open {
+    display: block;
+}
+
+#ssb-panel-prompts .ssb-composer-section.ssb-composer-floating {
+    position: fixed !important;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(920px, 92vw) !important;
+    height: min(82dvh, 760px) !important;
+    max-width: 94vw !important;
+    max-height: 88dvh !important;
+    z-index: 2147483600 !important;
+    background: var(--ssb-bg-sheet) !important;
+    border: 1px solid var(--ssb-border-strong) !important;
+    border-radius: 16px !important;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.42) !important;
+    padding: 16px 20px 18px !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+    resize: both;
+}
+
+#ssb-panel-prompts .ssb-composer-section.ssb-composer-floating .ssb-deck-bar {
+    cursor: move;
+    user-select: none;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--ssb-border);
+}
+
+#ssb-panel-prompts .ssb-composer-section.ssb-composer-floating .ssb-composer-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+    flex: 1 1 auto;
+}
+
+#ssb-panel-prompts .ssb-composer-section.ssb-composer-floating .ssb-textarea {
+    min-height: 120px !important;
+    line-height: 1.65;
+}
+
+#ssb-panel-prompts .ssb-composer-section.ssb-composer-floating .ssb-comp-actions {
+    position: sticky;
+    bottom: 0;
+    background: var(--ssb-bg-sheet);
+    padding-top: 10px;
+    border-top: 1px solid var(--ssb-border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
 }
 
 @media (min-width: 900px) {
@@ -5665,7 +5833,7 @@ details[open] > summary .ssb-fold-arrow {
 
     #ssb-panel-prompts .ssb-prompts-workspace {
         display: grid;
-        grid-template-columns: 400px minmax(0, 1fr);
+        grid-template-columns: minmax(320px, 370px) minmax(0, 1fr);
         gap: 14px;
         flex: 1 1 auto;
         min-height: 0;
@@ -5673,10 +5841,11 @@ details[open] > summary .ssb-fold-arrow {
         padding: 12px 14px 0;
     }
 
-    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-composer-section {
+    #ssb-panel-prompts .ssb-prompts-workspace > .ssb-composer-section:not(.ssb-composer-floating) {
         height: 100%;
         min-height: 0;
         overflow-y: auto;
+        overflow-x: hidden;
         border-bottom: none !important;
         border-right: 1px solid var(--ssb-border);
         padding: 0 14px 72px 0 !important;
@@ -5734,6 +5903,7 @@ details[open] > summary .ssb-fold-arrow {
         height: 100%;
         min-height: 0;
         overflow-y: auto;
+        overflow-x: hidden;
         padding: 0 2px 72px 0 !important;
         gap: 12px;
         scrollbar-width: thin;
@@ -5746,7 +5916,7 @@ details[open] > summary .ssb-fold-arrow {
 
     #ssb-panel-prompts .ssb-prompts-workspace .ssb-left-form {
         width: 100% !important;
-        max-width: none !important;
+        max-width: 100% !important;
         border-right: none !important;
         border-bottom: 1px solid var(--ssb-border);
         padding: 0 0 12px 0 !important;
@@ -5758,9 +5928,15 @@ details[open] > summary .ssb-fold-arrow {
         overflow: visible !important;
         padding: 0 !important;
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
         gap: 10px;
         align-content: start;
+    }
+}
+
+@media (min-width: 1220px) {
+    #ssb-panel-prompts .ssb-prompts-workspace {
+        grid-template-columns: 400px minmax(0, 1fr);
     }
 }
 

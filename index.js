@@ -807,6 +807,7 @@
         sidebar: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
         maximize: '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>',
         minimize: '<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" x2="21" y1="10" y2="3"/><line x1="3" x2="10" y1="21" y2="14"/>',
+        monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>',
         minus: '<path d="M5 12h14"/>',
         grip: '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
         pipette: '<path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/>',
@@ -4120,8 +4121,8 @@ ${articlesHtml}
             });
         }
 
-        // 若处于藏书阁大厅网格且尚未点开某本书，无需重绘右侧阅读器
-        if (isHallMode && !state.hallReadingOpen) {
+        // 移动端大厅网格尚未点开某本书时无需重绘阅读器；桌面端（>=900px）始终右侧同步预览
+        if (isHallMode && !state.hallReadingOpen && window.innerWidth < 900) {
             return;
         }
 
@@ -4337,7 +4338,8 @@ ${articlesHtml}
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-tag" title="设置分类标签">${iconSvg('tag')}</button>
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-copy" title="复制正文">${iconSvg('copy')}</button>
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-edit" title="编辑本篇番外">${iconSvg('edit')}</button>
-                    <button type="button" class="ssb-btn ssb-btn-sm ${state.desktopFullscreen ? 'ssb-btn-soft' : ''}" id="ssb-btn-immersive-hide" title="${state.desktopFullscreen ? '退出全屏' : '全屏幕'}">${iconSvg(state.desktopFullscreen ? 'minimize' : 'maximize')}</button>
+                    <button type="button" class="ssb-btn ssb-btn-sm ${state.desktopFsMode === 'native' ? 'ssb-btn-soft' : ''}" id="ssb-btn-native-fs" title="${state.desktopFsMode === 'native' ? '切回网页全屏' : '真全屏（占满显示器）'}" style="${state.desktopFullscreen && window.innerWidth > 768 ? '' : 'display:none;'}">${iconSvg('monitor')}</button>
+                    <button type="button" class="ssb-btn ssb-btn-sm ${state.desktopFullscreen ? 'ssb-btn-soft' : ''}" id="ssb-btn-immersive-hide" title="${state.desktopFullscreen ? '退出全屏' : '网页全屏（占满浏览器）'}">${iconSvg(state.desktopFullscreen ? 'minimize' : 'maximize')}</button>
                 </div>
             </div>
 
@@ -4487,10 +4489,15 @@ ${articlesHtml}
             state.selectedStoryId = nextStory.id;
             renderStoriesPanel();
         });
+        $('#ssb-btn-native-fs').on('click', (e) => {
+            e.stopPropagation();
+            const nextMode = state.desktopFsMode === 'native' ? 'web' : 'native';
+            setDesktopReaderFullscreen(nextMode);
+        });
         $('#ssb-btn-immersive-hide').on('click', (e) => {
             e.stopPropagation();
             if (window.innerWidth > 768) {
-                setDesktopReaderFullscreen(!state.desktopFullscreen);
+                setDesktopReaderFullscreen(state.desktopFullscreen ? 'none' : 'web');
             } else {
                 toggleReaderHud(false);
             }
@@ -5916,30 +5923,48 @@ ${articlesHtml}
         renderAll();
     }
 
-    function setDesktopReaderFullscreen(active, { syncNative = true } = {}) {
-        const next = Boolean(active);
-        state.desktopFullscreen = next;
-        $('#ssb-modal-overlay, #ssb-modal').toggleClass('ssb-desktop-fullscreen', next);
+    function setDesktopReaderFullscreen(modeOrBool, { syncNative = true } = {}) {
+        const mode =
+            modeOrBool === true
+                ? 'web'
+                : modeOrBool === false || !modeOrBool
+                  ? 'none'
+                  : modeOrBool;
+        const isFs = mode === 'web' || mode === 'native';
+        state.desktopFsMode = mode;
+        state.desktopFullscreen = isFs;
+        $('#ssb-modal-overlay, #ssb-modal').toggleClass('ssb-desktop-fullscreen', isFs);
 
         const $fsBtn = $('#ssb-btn-immersive-hide');
         if ($fsBtn.length) {
             $fsBtn
-                .html(iconSvg(next ? 'minimize' : 'maximize'))
-                .attr('title', next ? '退出全屏' : '全屏幕')
-                .toggleClass('ssb-btn-soft', next);
+                .html(iconSvg(isFs ? 'minimize' : 'maximize'))
+                .attr('title', isFs ? '退出全屏' : '网页全屏（占满浏览器）')
+                .toggleClass('ssb-btn-soft', isFs);
+        }
+        const $nativeBtn = $('#ssb-btn-native-fs');
+        if ($nativeBtn.length) {
+            const showNative = isFs && window.innerWidth > 768;
+            $nativeBtn
+                .toggle(showNative)
+                .toggleClass('ssb-btn-soft', mode === 'native')
+                .attr('title', mode === 'native' ? '切回网页全屏' : '真全屏（占满显示器）');
         }
 
-        if (next) {
+        if (isFs) {
             state.hudVisible = true;
             $('.ssb-reader-hud-top, .ssb-reader-hud-bottom').removeClass('ssb-hud-hidden');
         }
 
         if (syncNative) {
             try {
-                if (next && !document.fullscreenElement && document.documentElement.requestFullscreen) {
-                    const ret = document.documentElement.requestFullscreen();
-                    if (ret && typeof ret.catch === 'function') ret.catch(() => {});
-                } else if (!next && document.fullscreenElement && document.exitFullscreen) {
+                if (mode === 'native' && !document.fullscreenElement) {
+                    const targetEl = document.getElementById('ssb-modal-overlay') || document.documentElement;
+                    if (targetEl?.requestFullscreen) {
+                        const ret = targetEl.requestFullscreen();
+                        if (ret && typeof ret.catch === 'function') ret.catch(() => {});
+                    }
+                } else if (mode !== 'native' && document.fullscreenElement && document.exitFullscreen) {
                     const ret = document.exitFullscreen();
                     if (ret && typeof ret.catch === 'function') ret.catch(() => {});
                 }
@@ -5947,9 +5972,31 @@ ${articlesHtml}
         }
     }
 
+    function setComposerFloating(active) {
+        const next = Boolean(active);
+        state.composerFloating = next;
+        const $comp = $('#ssb-panel-prompts .ssb-composer-section');
+        const $bd = $('#ssb-comp-float-backdrop');
+        $comp.toggleClass('ssb-composer-floating', next);
+        $bd.toggleClass('open', next);
+        if (!next) {
+            $comp.css({ left: '', top: '', transform: '', width: '', height: '' });
+        }
+        const $btn = $('#ssb-comp-float-btn');
+        if ($btn.length) {
+            $btn
+                .html(`${iconSvg(next ? 'minimize' : 'maximize', 'ssb-icon-xs')}<span>${next ? '收起悬浮' : '放大编辑'}</span>`)
+                .attr('title', next ? '收起组合台悬浮窗' : '放大为悬浮窗舒适编辑')
+                .toggleClass('ssb-btn-soft', next);
+        }
+    }
+
     function closeModal() {
+        if (state.composerFloating) {
+            setComposerFloating(false);
+        }
         if (state.desktopFullscreen) {
-            setDesktopReaderFullscreen(false);
+            setDesktopReaderFullscreen('none');
         }
         stopAutoScroll();
         state.filterDropdownOpen = false;
@@ -6910,13 +6957,15 @@ ${articlesHtml}
                                 </div>
 
                                 <!-- 下方主体：移动端单列堆叠，桌面端左右双栏独立滚动 -->
+                                <div class="ssb-comp-float-backdrop" id="ssb-comp-float-backdrop"></div>
                                 <div class="ssb-prompts-workspace">
-                                    <!-- 三段式指令组合拼装台（参考图 3 容器布局） -->
+                                    <!-- 三段式指令组合拼装台（参考图 3 容器布局，支持放大悬浮窗） -->
                                     <div class="ssb-composer-section">
-                                        <div class="ssb-deck-bar">
+                                        <div class="ssb-deck-bar" id="ssb-comp-drag-handle">
                                             <div class="ssb-deck-title-group ssb-comp-title-group">
                                                 <h3 class="ssb-deck-title">${iconSvg('layers')}<span>组合台</span></h3>
                                             </div>
+                                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-float-btn" title="放大为悬浮窗舒适编辑">${iconSvg('maximize', 'ssb-icon-xs')}<span>放大编辑</span></button>
                                         </div>
                                         <div class="ssb-composer-grid">
                                             <div class="ssb-composer-slot">
@@ -7097,12 +7146,47 @@ ${articlesHtml}
         $(document)
             .off('fullscreenchange.ssbFs')
             .on('fullscreenchange.ssbFs', () => {
-                if (state.desktopFullscreen && !document.fullscreenElement) {
-                    setDesktopReaderFullscreen(false, { syncNative: false });
+                if (state.desktopFsMode === 'native' && !document.fullscreenElement) {
+                    setDesktopReaderFullscreen('web', { syncNative: false });
                 }
             });
 
-        // 键盘快捷键：Esc 优先退出子抽屉/桌面阅读全屏，其次关闭插件；左右方向键翻页
+        // 组合台放大/悬浮窗切换与拖拽
+        $('#ssb-comp-float-btn').on('click', (e) => {
+            e.stopPropagation();
+            setComposerFloating(!state.composerFloating);
+        });
+        $('#ssb-comp-float-backdrop').on('click', () => {
+            if (state.composerFloating) setComposerFloating(false);
+        });
+        $('#ssb-comp-drag-handle').on('mousedown', (e) => {
+            if (!state.composerFloating) return;
+            if ($(e.target).closest('button, input, textarea, select').length) return;
+            const compEl = document.querySelector('#ssb-panel-prompts .ssb-composer-section');
+            if (!compEl) return;
+            const rect = compEl.getBoundingClientRect();
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const origLeft = rect.left;
+            const origTop = rect.top;
+            compEl.style.left = `${origLeft}px`;
+            compEl.style.top = `${origTop}px`;
+            compEl.style.transform = 'none';
+            const onMove = (mv) => {
+                const nx = Math.max(8, Math.min(window.innerWidth - 120, origLeft + (mv.clientX - startX)));
+                const ny = Math.max(8, Math.min(window.innerHeight - 80, origTop + (mv.clientY - startY)));
+                compEl.style.left = `${nx}px`;
+                compEl.style.top = `${ny}px`;
+            };
+            const onUp = () => {
+                document.removeEventListener('mousemove', onMove);
+                document.removeEventListener('mouseup', onUp);
+            };
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+        });
+
+        // 键盘快捷键：Esc 优先退出子抽屉/组合台悬浮/桌面阅读全屏，其次关闭插件；左右方向键翻页
         $(document).on('keydown.ssbPager', (e) => {
             if (e.key === 'Escape' && $('#ssb-modal-overlay').hasClass('open')) {
                 const $openSub = $('.ssb-subsheet-backdrop.open, #ssb-picker-backdrop.open');
@@ -7111,9 +7195,14 @@ ${articlesHtml}
                     $openSub.removeClass('open');
                     return;
                 }
+                if (state.composerFloating) {
+                    e.preventDefault();
+                    setComposerFloating(false);
+                    return;
+                }
                 if (state.desktopFullscreen) {
                     e.preventDefault();
-                    setDesktopReaderFullscreen(false);
+                    setDesktopReaderFullscreen('none');
                     return;
                 }
                 e.preventDefault();
