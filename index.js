@@ -2826,7 +2826,11 @@ ${articlesHtml}
         applyThemeVarsToScope(miniEl, app, palette, resolvedFont);
 
         if (floatEl) {
-            floatEl.style.opacity = String(app.floatOpacity ?? 0.96);
+            const opVal = app.floatOpacity ?? 0.96;
+            floatEl.style.opacity = String(opVal);
+            floatEl.classList.toggle('ssb-float-opaque', Number(opVal) >= 0.99);
+            $('#ssb-float-opacity').val(String(opVal));
+            $('#ssb-float-opacity-val').text(`${Math.round(Number(opVal) * 100)}%`);
         }
 
         $('.ssb-book-content').toggleClass('no-indent', !app.paragraphIndent);
@@ -3045,9 +3049,7 @@ ${articlesHtml}
         const on = state.captureEnabled;
         $('#ssb-capture-badge').toggleClass('active', on);
         const $sw = $('#ssb-modal-capture-switch').toggleClass('on', on);
-        $sw.find('.ssb-switch-text').text(on ? '自动抓取：已开启' : '自动抓取：已关闭');
-        $sw.find('.ssb-capture-desc').text(on ? '· 监听酒馆新回复' : '· 暂停收录新番外');
-        $sw.find('.ssb-capture-pill').text(on ? '点击暂停' : '点击开启');
+        $sw.attr('title', on ? '自动抓取：已开启（点击暂停）' : '自动抓取：已关闭（点击开启）');
         $('#ssb-ext-capture-toggle').prop('checked', on);
     }
 
@@ -4217,7 +4219,6 @@ ${articlesHtml}
                 <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-back-shelf" title="返回书架">${iconSvg('arrowLeft')}</button>
                 <span class="ssb-hud-title">${escapeHtml(current.title)}</span>
                 <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-bm" title="添加/移除当前段落书签">${iconSvg('tag')}<span id="ssb-hud-bm-count" style="font-size:10px;${bmCount ? '' : 'display:none;'}">${bmCount || ''}</span></button>
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-open-float" title="切换悬浮窗阅读">${iconSvg('float')}</button>
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-immersive-hide" title="隐藏上下边栏">${iconSvg('maximize')}</button>
                 </div>
@@ -5095,7 +5096,6 @@ ${articlesHtml}
                             <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" data-act="tocomp">送入组合台</button>
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="copy">复制</button>
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="exp-one" title="单独导出此条指令">导出</button>
-                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="totpl">转模板</button>
                         </div>
                         <div class="ssb-prompt-card-ops-right">
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="edit">编辑</button>
@@ -5778,8 +5778,8 @@ ${articlesHtml}
                     </div>
                     <div style="display:flex;gap:5px;align-items:center;">
                         <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-size-cycle" title="快捷切换小/中/大尺寸（也可拖右下角自由缩放）">尺寸</button>
-                        <span style="font-size:10.5px;color:var(--ssb-text-muted);">透明</span>
-                        <input type="range" id="ssb-float-opacity" min="0.65" max="1" step="0.03" value="0.96" style="width:50px;accent-color:var(--ssb-accent);" />
+                        <span style="font-size:10.5px;color:var(--ssb-text-muted);" id="ssb-float-opacity-val">96%</span>
+                        <input type="range" id="ssb-float-opacity" min="0.45" max="1" step="0.01" value="0.96" title="调节悬浮窗不透明度（最右为 100% 纯不透明）" style="width:54px;accent-color:var(--ssb-accent);" />
                     </div>
                 </div>
                 <div class="ssb-float-body" id="ssb-float-body"></div>
@@ -5846,23 +5846,15 @@ ${articlesHtml}
                             <span class="ssb-brand">番外录</span>
                         </div>
                         <div class="ssb-header-actions">
+                            <button type="button" class="ssb-btn ssb-header-cap-btn" id="ssb-modal-capture-switch" title="自动抓取：已关闭（点击开启）">
+                                <span class="ssb-capture-dot"></span>
+                                <span class="ssb-cap-short">抓取</span>
+                            </button>
+                            <button type="button" class="ssb-btn" id="ssb-appearance-btn" title="主题材质与排版设置">${iconSvg('palette')}</button>
                             <button type="button" class="ssb-btn" id="ssb-daynight-btn" title="切换日间/夜间模式">${iconSvg('sun')}</button>
-                            <button type="button" class="ssb-btn" id="ssb-appearance-btn" title="主题与排版设置">${iconSvg('sliders')}</button>
                             <button type="button" class="ssb-btn" id="ssb-header-float-btn" title="切为悬浮小窗阅读">${iconSvg('float')}</button>
                             <button type="button" class="ssb-close-btn" id="ssb-close-modal" title="关闭">${iconSvg('close')}</button>
                         </div>
-                    </div>
-
-                    <!-- 独立自动抓取状态条（移动端阅读正文态自动隐藏） -->
-                    <div class="ssb-capture-bar" id="ssb-capture-bar">
-                        <button type="button" class="ssb-switch-wrap" id="ssb-modal-capture-switch" title="开启后，AI 每次回复完毕自动收录并抓取执笔模型">
-                            <span class="ssb-capture-left">
-                                <span class="ssb-capture-dot"></span>
-                                <span class="ssb-switch-text">自动抓取：已关闭</span>
-                                <span class="ssb-capture-desc">· 暂停收录新番外</span>
-                            </span>
-                            <span class="ssb-capture-pill">点击开启</span>
-                        </button>
                     </div>
 
                     <!-- 浮层 1：主题材质 & 排版翻页分离抽屉 -->
@@ -6225,21 +6217,17 @@ ${articlesHtml}
                                 <div class="ssb-sidebar-tools">
                                     <div class="ssb-shelf-search-row">
                                         <div class="ssb-multifilter-wrap" style="flex-shrink:0;">
-                                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-trigger" title="多维分类筛选">${iconSvg('tag', 'ssb-icon-xs')}</button>
+                                            <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-trigger" title="标签筛选与分类管理">${iconSvg('tag', 'ssb-icon-xs')}</button>
                                             <div class="ssb-multifilter-dropdown" id="ssb-multifilter-dropdown"></div>
                                         </div>
                                         <input class="ssb-input" id="ssb-search-input" placeholder="搜索番外标题、角色或标签..." />
-                                        <button type="button" class="ssb-theme-badge-btn" id="ssb-shelf-theme-badge" title="切换主题">
-                                            ${iconSvg('palette', 'ssb-icon-xs')}
-                                            <span id="ssb-shelf-theme-name">酒馆</span>
-                                        </button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-shelf-view" title="切换列表/书封视图">
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-shelf-view" title="切换详细列表 / 书籍卡片">
                                             ${iconSvg('list', 'ssb-icon-xs')}
                                         </button>
                                     </div>
                                     <div class="ssb-shelf-quick-row">
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复">${iconSvg('bolt', 'ssb-icon-xs')}<span>补抓末楼</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-export-all">${iconSvg('download', 'ssb-icon-xs')}<span>导出合集</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复">${iconSvg('bolt', 'ssb-icon-xs')}<span>补抓</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-export-all" title="导出合集或备份互通">${iconSvg('download', 'ssb-icon-xs')}<span>导出</span></button>
                                         <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-batch" title="批量管理">${iconSvg('checkSquare', 'ssb-icon-xs')}<span>批量管理</span></button>
                                     </div>
                                     <div class="ssb-active-filters" id="ssb-active-filters" style="display:none;width:100%;"></div>
@@ -6258,10 +6246,6 @@ ${articlesHtml}
                                 <div class="ssb-sidebar-scroll">
                                     <div class="ssb-eink-ornament"><span>—</span><span>✦</span><span>藏书阁</span><span>✦</span><span>—</span></div>
                                     <div class="ssb-list" id="ssb-story-list"></div>
-                                    <div class="ssb-sidebar-footer">
-                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-flex-1" id="ssb-open-catmgr">${iconSvg('tag', 'ssb-icon-xs')}<span>分类管理</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft ssb-flex-1" id="ssb-open-backup">${iconSvg('smartphone', 'ssb-icon-xs')}<span>备份互通</span></button>
-                                    </div>
                                 </div>
                             </aside>
                             <section class="ssb-reader" id="ssb-story-reader"></section>
@@ -6270,17 +6254,14 @@ ${articlesHtml}
                         <!-- 模块二：通用模板 + 三段式指令组合器 + 专项指令库 -->
                         <div class="ssb-panel" id="ssb-panel-prompts">
                             <div class="ssb-prompts-column">
-                                <div class="ssb-template-deck">
-                                    <div class="ssb-deck-bar">
-                                        <div class="ssb-deck-title-group">
-                                            <h3 class="ssb-deck-title">${iconSvg('bolt')}<span>番外通用模板</span></h3>
-                                            <span class="ssb-deck-sub">点击卡片直接填入聊天框，或点「拼」送入下方组合台</span>
-                                        </div>
-                                        <div class="ssb-deck-controls">
-                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-open-prompts-io">${iconSvg('arrowUpDown', 'ssb-icon-xs')}<span>导入导出</span></button>
-                                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-tpl-add-btn">+ 新建</button>
-                                        </div>
-                                    </div>
+                                <!-- 顶行精简 3 项操作条（参考图 3：导入导出 | 通用模板 | 新建） -->
+                                <div class="ssb-prompts-top-bar">
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-open-prompts-io">${iconSvg('arrowUpDown', 'ssb-icon-xs')}<span>导入导出</span></button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-tpl-deck">${iconSvg('bolt', 'ssb-icon-xs')}<span>通用模板</span></button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-tpl-add-btn">+ 新建模板</button>
+                                </div>
+
+                                <div class="ssb-template-deck ssb-deck-collapsible" id="ssb-tpl-deck-panel" style="display:none;">
                                     <div class="ssb-tpl-opts-row">
                                         <div class="ssb-mini-seg" title="填入酒馆聊天框的方式">
                                             <button type="button" class="ssb-tpl-mode-btn active" data-mode="replace">覆盖</button>
@@ -6298,19 +6279,11 @@ ${articlesHtml}
                                     <div id="ssb-template-grid-wrap"></div>
                                 </div>
 
-                                <!-- 三段式指令组合拼装台 -->
+                                <!-- 三段式指令组合拼装台（参考图 3 容器布局） -->
                                 <div class="ssb-composer-section">
                                     <div class="ssb-deck-bar">
                                         <div class="ssb-deck-title-group ssb-comp-title-group">
-                                            <h3 class="ssb-deck-title">${iconSvg('layers')}<span>三段式指令组合台</span></h3>
-                                            <div class="ssb-comp-step-pills">
-                                                <span class="ssb-step-pill">① 前段约束</span>
-                                                <span class="ssb-step-plus">+</span>
-                                                <span class="ssb-step-pill">② 核心主题</span>
-                                                <span class="ssb-step-plus">+</span>
-                                                <span class="ssb-step-pill">③ 后段收束</span>
-                                            </div>
-                                            <span class="ssb-deck-sub">自由积木化拼接，一键发送至酒馆输入框或另存为新指令</span>
+                                            <h3 class="ssb-deck-title">${iconSvg('layers')}<span>组合台</span></h3>
                                         </div>
                                     </div>
                                     <div class="ssb-composer-grid">
@@ -6318,20 +6291,20 @@ ${articlesHtml}
                                             <div class="ssb-slot-head">
                                                 <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
                                                     <input type="checkbox" class="ssb-switch-input" id="ssb-comp-chk-prefix" checked />
-                                                    <span>① 前段约束 · 起手声明</span>
+                                                    <span>前段约束</span>
                                                 </label>
-                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-prefix">+ 存积木</button>
+                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-prefix">存为新标签</button>
                                             </div>
                                             <div class="ssb-slot-chips" id="ssb-comp-prefix-chips"></div>
-                                            <textarea class="ssb-textarea" id="ssb-comp-prefix-text" rows="4" placeholder="输入前段系统声明（如：不计入主线、禁状态栏、锁定视角）..."></textarea>
+                                            <textarea class="ssb-textarea" id="ssb-comp-prefix-text" rows="3" placeholder="输入前段系统声明（如：不计入主线、禁状态栏、锁定视角）..."></textarea>
                                         </div>
 
                                         <div class="ssb-composer-slot">
                                             <div class="ssb-slot-head">
-                                                <span>② 核心番外主题 · 剧情</span>
+                                                <span>内容</span>
                                             </div>
                                             <select class="ssb-select" id="ssb-comp-core-picker" data-picker-title="从已有模板 / 指令载入正文"></select>
-                                            <textarea class="ssb-textarea" id="ssb-comp-core-text" rows="4" placeholder="输入本次番外具体情境设定（支持 {{char}}、{{user}}、{{cursor}}）..."></textarea>
+                                            <textarea class="ssb-textarea" id="ssb-comp-core-text" rows="3" placeholder="输入本次番外具体情境设定（支持 {{char}}、{{user}}、{{cursor}}）..."></textarea>
                                             <div id="ssb-comp-core-var-preview" style="display:none;font-size:11px;color:var(--ssb-text-muted);line-height:1.5;"></div>
                                         </div>
 
@@ -6339,17 +6312,16 @@ ${articlesHtml}
                                             <div class="ssb-slot-head">
                                                 <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
                                                     <input type="checkbox" class="ssb-switch-input" id="ssb-comp-chk-suffix" checked />
-                                                    <span>③ 后段约束 · 文风字数</span>
+                                                    <span>后段约束</span>
                                                 </label>
-                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-suffix">+ 存积木</button>
+                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-suffix">存为新标签</button>
                                             </div>
                                             <div class="ssb-slot-chips" id="ssb-comp-suffix-chips"></div>
-                                            <textarea class="ssb-textarea" id="ssb-comp-suffix-text" rows="4" placeholder="输入后段要求（如：文风笔触、目标字数、结尾留白、禁OOC选项）..."></textarea>
+                                            <textarea class="ssb-textarea" id="ssb-comp-suffix-text" rows="3" placeholder="输入后段要求（如：文风笔触、目标字数、结尾留白、禁OOC选项）..."></textarea>
                                         </div>
                                     </div>
                                     <div class="ssb-comp-actions">
                                         <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-comp-save-prompt">${iconSvg('save')}<span>另存为指令</span></button>
-                                        <button type="button" class="ssb-btn" id="ssb-comp-copy-btn" title="复制完整组合指令">${iconSvg('copy')}<span>复制</span></button>
                                         <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-comp-fill-btn">${iconSvg('send')}<span>组合并填入</span></button>
                                     </div>
                                 </div>
@@ -6385,75 +6357,68 @@ ${articlesHtml}
                                         </div>
                                     </div>
 
-                                    <div class="ssb-section-head-row">
-                                        <span class="ssb-form-label" style="font-weight:700;color:var(--ssb-text);">新增 / 编辑独立正则</span>
-                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-rx-open-import">${iconSvg('arrowUpDown', 'ssb-icon-xs')}<span>导入 / 导出 JSON</span></button>
+                                    <div class="ssb-rx-top-actions">
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-restore-defaults" title="恢复内置默认正则">${iconSvg('rotateCcw', 'ssb-icon-xs')}<span>恢复默认</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-grp-add-btn">+ 新建分组</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-rx-clear-all-btn" title="一键清空当前组或全部独立正则">${iconSvg('trash', 'ssb-icon-xs')}<span>一键清空</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-rx-open-import">${iconSvg('arrowUpDown', 'ssb-icon-xs')}<span>导入/导出</span></button>
                                     </div>
 
-                                    <div class="ssb-tool-row">
-                                        <div class="ssb-flex-1">
-                                            <label class="ssb-form-label">规则名称</label>
-                                            <input class="ssb-input" id="ssb-rx-name" placeholder="例如：古风信笺卡" />
+                                    <div class="ssb-rx-new-card">
+                                        <div class="ssb-form-label" style="font-weight:700;color:var(--ssb-text);">新建 / 编辑正则</div>
+                                        <div class="ssb-tool-row">
+                                            <div class="ssb-flex-1">
+                                                <label class="ssb-form-label">名称</label>
+                                                <input class="ssb-input" id="ssb-rx-name" placeholder="例如：古风信笺卡" />
+                                            </div>
+                                            <div class="ssb-flex-1">
+                                                <label class="ssb-form-label">分组</label>
+                                                <select class="ssb-select" id="ssb-rx-group-select" data-picker-title="选择归属正则分组"></select>
+                                            </div>
                                         </div>
-                                        <div class="ssb-flex-1">
-                                            <label class="ssb-form-label">归属正则分组</label>
-                                            <select class="ssb-select" id="ssb-rx-group-select" data-picker-title="选择归属正则分组"></select>
+
+                                        <label class="ssb-form-label">查找（正则表达式）</label>
+                                        <textarea class="ssb-textarea" id="ssb-rx-pattern" rows="2" placeholder="例如：<letter title=&quot;(.*?)&quot;>([\\s\\S]*?)</letter>"></textarea>
+
+                                        <div class="ssb-tool-row">
+                                            <div class="ssb-flex-1">
+                                                <label class="ssb-form-label">修饰符</label>
+                                                <input class="ssb-input" id="ssb-rx-flags" value="gi" />
+                                            </div>
+                                            <div class="ssb-flex-1">
+                                                <label class="ssb-form-label">处理方式</label>
+                                                <select class="ssb-select" id="ssb-rx-mode" data-picker-title="选择正则处理方式">
+                                                    <option value="fold">折叠显示（可展开）</option>
+                                                    <option value="render">HTML 隔离渲染</option>
+                                                    <option value="hide">阅读时隐藏</option>
+                                                </select>
+                                            </div>
                                         </div>
-                                    </div>
 
-                                    <label class="ssb-form-label">正则表达式 (支持 /.../gi)</label>
-                                    <textarea class="ssb-textarea" id="ssb-rx-pattern" rows="3" placeholder="例如：<letter title=&quot;(.*?)&quot;>([\\s\\S]*?)</letter>"></textarea>
-
-                                    <div class="ssb-tool-row">
-                                        <div class="ssb-flex-1">
-                                            <label class="ssb-form-label">修饰符</label>
-                                            <input class="ssb-input" id="ssb-rx-flags" value="gi" />
+                                        <div id="ssb-rx-replace-group" style="display:none;flex-direction:column;gap:6px;">
+                                            <label class="ssb-form-label">替换（HTML 模板）</label>
+                                            <textarea class="ssb-textarea" id="ssb-rx-replace" rows="3" placeholder='<div style="border:1px solid #8a7e6b;padding:12px;border-radius:8px;"><b>$1</b><div>$2</div></div>'></textarea>
                                         </div>
-                                        <div class="ssb-flex-1">
-                                            <label class="ssb-form-label">处理方式</label>
-                                            <select class="ssb-select" id="ssb-rx-mode" data-picker-title="选择正则处理方式">
-                                                <option value="fold">折叠显示（可展开）</option>
-                                                <option value="render">HTML 隔离渲染</option>
-                                                <option value="hide">阅读时隐藏</option>
-                                            </select>
+
+                                        <div class="ssb-tool-row">
+                                            <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-rx-save-btn">保存规则</button>
+                                            <button type="button" class="ssb-btn" id="ssb-rx-cancel-btn" style="display:none;">取消编辑</button>
                                         </div>
-                                    </div>
 
-                                    <div id="ssb-rx-replace-group" style="display:none;flex-direction:column;gap:6px;">
-                                        <label class="ssb-form-label">替换模板 HTML（支持 $1、$2、$& 与 {{match}}，含 &lt;style&gt; 自动隔离）</label>
-                                        <textarea class="ssb-textarea" id="ssb-rx-replace" rows="4" placeholder='<div style="border:1px solid #8a7e6b;padding:12px;border-radius:8px;"><b>$1</b><div>$2</div></div>'></textarea>
-                                    </div>
-
-                                    <div class="ssb-tool-row">
-                                        <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-rx-save-btn">添加正则规则</button>
-                                        <button type="button" class="ssb-btn" id="ssb-rx-cancel-btn" style="display:none;">取消编辑</button>
-                                    </div>
-
-                                    <div class="ssb-regex-test-box">
-                                        <label class="ssb-form-label">即时测试与隔离渲染预览</label>
-                                        <textarea class="ssb-textarea" id="ssb-rx-test-input" rows="3" placeholder="粘贴包含多行 HTML、状态栏或标签的文本测试渲染效果..."></textarea>
-                                        <button type="button" class="ssb-btn" id="ssb-rx-test-btn">运行测试</button>
-                                        <div class="ssb-test-result" id="ssb-rx-test-output">等待测试…</div>
-                                        <div class="ssb-test-render-preview mes_text" id="ssb-rx-test-preview" style="display:none;"></div>
+                                        <details class="ssb-rx-test-fold">
+                                            <summary>即时测试预览</summary>
+                                            <div class="ssb-regex-test-box">
+                                                <textarea class="ssb-textarea" id="ssb-rx-test-input" rows="2" placeholder="粘贴测试文本…"></textarea>
+                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-test-btn">运行测试</button>
+                                                <div class="ssb-test-result" id="ssb-rx-test-output">等待测试…</div>
+                                                <div class="ssb-test-render-preview mes_text" id="ssb-rx-test-preview" style="display:none;"></div>
+                                            </div>
+                                        </details>
                                     </div>
                                 </div>
 
                                 <div class="ssb-right-cards">
-                                    <!-- 正则分组一键切换 & 一键清空控制栏 -->
-                                    <div class="ssb-rx-group-panel">
-                                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                                            <span style="font-size:12.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;">${iconSvg('folder', 'ssb-icon-xs')}<span>正则分组管理（点击绿点可叠加启停，或一键独享切换）</span></span>
-                                            <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-rx-grp-solo-btn" style="display:none;">${iconSvg('bolt', 'ssb-icon-xs')}<span>仅开启此组</span></button>
-                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-grp-add-btn">+ 新建分组</button>
-                                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-rx-grp-del-btn" style="display:none;">删除分组</button>
-                                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-restore-defaults" title="补回内置默认思维链等规则">${iconSvg('rotateCcw', 'ssb-icon-xs')}<span>恢复默认</span></button>
-                                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-rx-clear-all-btn" title="一键清空当前组或全部独立正则">${iconSvg('trash', 'ssb-icon-xs')}<span>一键清空</span></button>
-                                            </div>
-                                        </div>
-                                        <div class="ssb-rx-group-tabs" id="ssb-rx-group-tabs"></div>
-                                    </div>
-
+                                    <div class="ssb-rx-group-tabs" id="ssb-rx-group-tabs"></div>
                                     <div id="ssb-regex-cards" style="display:flex;flex-direction:column;gap:10px;"></div>
                                 </div>
                             </div>
@@ -6631,8 +6596,16 @@ ${articlesHtml}
         $('#ssb-float-opacity').on('input', function () {
             const val = Number($(this).val());
             getSettings().appearance.floatOpacity = val;
-            $('#ssb-float-reader').css('opacity', String(val));
+            const $fw = $('#ssb-float-reader');
+            $fw.css('opacity', String(val));
+            $fw.toggleClass('ssb-float-opaque', val >= 0.99);
+            $('#ssb-float-opacity-val').text(`${Math.round(val * 100)}%`);
             saveGlobalSettings();
+        });
+        $('#ssb-toggle-tpl-deck').on('click', function () {
+            const $deck = $('#ssb-tpl-deck-panel');
+            $deck.slideToggle(160);
+            $(this).toggleClass('ssb-btn-soft');
         });
         $('#ssb-float-prev-story, #ssb-float-next-story').on('click', function () {
             const isNext = this.id === 'ssb-float-next-story';
