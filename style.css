@@ -1283,7 +1283,7 @@ body.ssb-lock-scroll {
     border-color: var(--ssb-accent);
 }
 
-.ssb-theme-scope input[type="checkbox"]:checked::after {
+.ssb-theme-scope input[type="checkbox"]:not(.ssb-switch-input):checked::after {
     content: "";
     position: absolute;
     left: 4.5px;
@@ -1296,11 +1296,20 @@ body.ssb-lock-scroll {
 }
 
 .ssb-theme-scope input[type="checkbox"].ssb-switch-input {
-    width: 34px;
-    height: 19px;
+    box-sizing: border-box !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 36px;
+    height: 20px;
     border-radius: 999px;
     border: 1px solid var(--ssb-border-strong);
     background: var(--ssb-bg-fold);
+    background-image: none !important;
+}
+
+.ssb-theme-scope input[type="checkbox"].ssb-switch-input::before {
+    content: none !important;
+    display: none !important;
 }
 
 .ssb-theme-scope input[type="checkbox"].ssb-switch-input::after {
@@ -1308,13 +1317,15 @@ body.ssb-lock-scroll {
     position: absolute;
     top: 2px;
     left: 2px;
-    width: 13px;
-    height: 13px;
+    width: 14px;
+    height: 14px;
     border-radius: 50%;
-    border: none;
-    transform: none;
+    border: none !important;
+    border-width: 0 !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    transform: translateX(0);
     background: var(--ssb-text-muted);
-    transition: transform 0.2s ease, background-color 0.2s ease;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease;
 }
 
 .ssb-theme-scope input[type="checkbox"].ssb-switch-input:checked {
@@ -1323,7 +1334,13 @@ body.ssb-lock-scroll {
 }
 
 .ssb-theme-scope input[type="checkbox"].ssb-switch-input:checked::after {
-    transform: translateX(15px);
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border: none !important;
+    border-width: 0 !important;
+    transform: translateX(16px);
     background: var(--ssb-accent-text);
 }
 
@@ -3175,6 +3192,19 @@ details[open] > summary .ssb-fold-arrow {
     display: none;
 }
 
+/* 修复酒馆原生 <q> 标签与正文原有引号叠加产生双倍引号的 Bug */
+.ssb-book-content q,
+.ssb-book-content.mes_text q {
+    quotes: none !important;
+}
+
+.ssb-book-content q::before,
+.ssb-book-content q::after,
+.ssb-book-content.mes_text q::before,
+.ssb-book-content.mes_text q::after {
+    content: none !important;
+}
+
 .ssb-book-content.mes_text blockquote {
     margin: 14px 0;
     padding: 8px 14px;
@@ -4433,5 +4463,365 @@ details[open] > summary .ssb-fold-arrow {
     .ssb-reader-footer .ssb-btn-sm {
         padding: 4px 7px;
         font-size: 11px;
+    }
+}
+
+/* ==========================================================================
+   12. 主题/排版职责分离抽屉、草图容器布局对齐、去拖尾与仿真翻页增强
+   ========================================================================== */
+.ssb-book-progress-track {
+    display: none !important;
+}
+
+.ssb-theme-scope .ssb-tab.active,
+.ssb-theme-scope .ssb-book-card.selected,
+.ssb-theme-scope .ssb-list-item.selected,
+.ssb-theme-scope .ssb-card.active-card {
+    box-shadow: none;
+}
+
+/* 双 Tab 抽屉头部（主题材质 | 排版与翻页） */
+.ssb-app-tab-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--ssb-bg-fold);
+    border: 1px solid var(--ssb-border);
+}
+
+.ssb-app-tab-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--ssb-text-muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.ssb-app-tab-btn.active {
+    background: var(--ssb-accent);
+    color: var(--ssb-accent-text);
+}
+
+.ssb-app-pane {
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.ssb-app-pane.active {
+    display: flex;
+}
+
+.ssb-seg-group.ssb-seg-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+/* 书架顶部两行规整对齐（搜索行 + 3等分快捷操作条） */
+.ssb-shelf-quick-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+    margin-top: 8px;
+}
+
+.ssb-shelf-quick-row .ssb-btn {
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+}
+
+.ssb-book-card-char-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+}
+
+.ssb-book-card-bottom {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: auto;
+}
+
+.ssb-book-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+.ssb-book-foot-words {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.ssb-book-foot-model {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+    opacity: 0.78;
+}
+
+/* 详细列表卡片（左标题+摘要+角色，右操作+字数模型） */
+.ssb-item-excerpt {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ssb-text-muted);
+    margin-top: 5px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.ssb-item-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.ssb-item-meta-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--ssb-text-muted);
+}
+
+.ssb-item-model {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.85;
+}
+
+/* 编辑页严格对齐容器（草图6布局） */
+.ssb-edit-top-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.ssb-edit-form-wrap {
+    max-width: var(--ssb-sheet-max-width, 720px);
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-bottom: 32px;
+}
+
+.ssb-edit-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.ssb-edit-field .ssb-form-label {
+    display: block;
+    margin: 0;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ssb-edit-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    align-items: end;
+}
+
+.ssb-edit-tag-trigger {
+    width: 100%;
+    height: 36px;
+    justify-content: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ssb-edit-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ssb-edit-field-ops {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+/* 指令台对称底栏与指令卡片双翼操作条（草图8布局） */
+.ssb-comp-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+}
+
+.ssb-comp-actions #ssb-comp-fill-btn {
+    margin-left: auto;
+}
+
+.ssb-prompt-card-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 6px 0 8px;
+}
+
+.ssb-prompt-card-ops-left,
+.ssb-prompt-card-ops-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+/* 正则可折叠分组卡片容器（草图10布局） */
+.ssb-rx-group-card {
+    border: 1px solid var(--ssb-border);
+    border-radius: 14px;
+    background: var(--ssb-bg-card);
+    overflow: hidden;
+}
+
+.ssb-rx-group-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 14px;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+    border-bottom: 1px solid transparent;
+}
+
+.ssb-rx-group-summary::-webkit-details-marker {
+    display: none;
+}
+
+.ssb-rx-group-card[open] > .ssb-rx-group-summary {
+    border-bottom-color: var(--ssb-border);
+}
+
+.ssb-rx-group-card[open] > .ssb-rx-group-summary .ssb-fold-arrow {
+    transform: rotate(90deg);
+}
+
+.ssb-rx-group-summary-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.ssb-rx-group-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ssb-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ssb-rx-group-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+}
+
+.ssb-rx-rule-item {
+    margin: 0;
+}
+
+.ssb-rx-toggle-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+}
+
+.ssb-rx-field-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ssb-text-muted);
+    margin: 6px 0 3px;
+}
+
+/* 仿真翻页模式立体纸张折影特效 */
+.ssb-paged-stage.is-sim-turn .ssb-page-turn-shadow {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 6;
+    opacity: 0;
+}
+
+.ssb-paged-stage.is-sim-turn .ssb-page-turn-shadow.turn-next {
+    background: linear-gradient(90deg, transparent 58%, rgba(0, 0, 0, 0.22) 86%, rgba(255, 255, 255, 0.14) 94%, transparent 100%);
+    animation: ssbSimTurnNext 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ssb-paged-stage.is-sim-turn .ssb-page-turn-shadow.turn-prev {
+    background: linear-gradient(270deg, transparent 58%, rgba(0, 0, 0, 0.22) 86%, rgba(255, 255, 255, 0.14) 94%, transparent 100%);
+    animation: ssbSimTurnPrev 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes ssbSimTurnNext {
+    0% { opacity: 0.9; transform: translateX(18%); }
+    100% { opacity: 0; transform: translateX(-100%); }
+}
+
+@keyframes ssbSimTurnPrev {
+    0% { opacity: 0.9; transform: translateX(-18%); }
+    100% { opacity: 0; transform: translateX(100%); }
+}
+
+/* 底部悬浮导航安全留白，防止遮挡列表与表单最后一行 */
+.ssb-sidebar-scroll,
+.ssb-prompts-column,
+#ssb-panel-regex .ssb-split-layout {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+@media (max-width: 520px) {
+    .ssb-edit-meta-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .ssb-edit-meta-grid > :last-child {
+        grid-column: 1 / -1;
     }
 }

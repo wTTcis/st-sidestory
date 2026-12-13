@@ -2790,6 +2790,13 @@ ${articlesHtml}
         return isDarkNow;
     }
 
+    function switchAppearanceTab(tabName = 'theme') {
+        $('.ssb-app-tab-btn').removeClass('active');
+        $(`.ssb-app-tab-btn[data-app-tab="${tabName}"]`).addClass('active');
+        $('.ssb-app-pane').removeClass('active');
+        $(`#ssb-app-pane-${tabName}`).addClass('active');
+    }
+
     function applyAppearance() {
         const app = getSettings().appearance;
         const modalEl = document.getElementById('ssb-modal');
@@ -2880,6 +2887,8 @@ ${articlesHtml}
         $(`.ssb-font-btn[data-font="${app.fontFamily}"]`).addClass('active');
         $('.ssb-readmode-btn').removeClass('active');
         $(`.ssb-readmode-btn[data-rmode="${app.readingMode || 'scroll'}"]`).addClass('active');
+        $('.ssb-default-export-btn').removeClass('active');
+        $(`.ssb-default-export-btn[data-exfmt="${app.exportFormat || 'doc'}"]`).addClass('active');
 
         $('#ssb-opt-indent').prop('checked', Boolean(app.paragraphIndent));
         $('#ssb-opt-colophon').prop('checked', app.showModelColophon !== false);
@@ -3489,13 +3498,15 @@ ${articlesHtml}
 
         const triggerSimPageShadow = (dir) => {
             if (!shadowEl || !dir) return;
+            const isSimMode = getSettings().appearance.readingMode === 'sim-paged';
+            if (!isSimMode) return;
             shadowEl.classList.remove('turn-next', 'turn-prev');
             void shadowEl.offsetWidth;
             shadowEl.classList.add(dir > 0 ? 'turn-next' : 'turn-prev');
             clearTimeout(shadowEl._tm);
             shadowEl._tm = setTimeout(() => {
                 shadowEl.classList.remove('turn-next', 'turn-prev');
-            }, 380);
+            }, 420);
         };
 
         const applyPageTransform = (saveProgress = true, dir = 0) => {
@@ -3880,11 +3891,11 @@ ${articlesHtml}
                     .join('');
 
                 if (isHallMode) {
-                    // 拟物立体书封网格卡片（右上角直接显示星标与删除按钮，无需点进正文）
+                    // 书籍卡片（参照草图9容器层级：顶部角色+操作，中间标题+摘要，底部字数+模型，去除底边进度拖尾条）
                     const $book = $(`
                         <div class="ssb-book-card ${isSelected ? 'selected' : ''}">
                             <div class="ssb-book-card-top">
-                                <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
+                                <div class="ssb-book-card-char-wrap">
                                     ${state.batchMode ? `<input type="checkbox" class="ssb-batch-chk" ${isChecked ? 'checked' : ''} />` : ''}
                                     <span class="ssb-book-char-band" title="${escapeHtml(story.character)}">${escapeHtml(story.character || '未知')}</span>
                                 </div>
@@ -3898,15 +3909,12 @@ ${articlesHtml}
                                 <div class="ssb-book-cover-title">${escapeHtml(story.title)}</div>
                                 <div class="ssb-book-cover-excerpt">${escapeHtml(extractCleanExcerpt(story.content, 54))}</div>
                             </div>
-                            <div>
+                            <div class="ssb-book-card-bottom">
                                 ${tagsHtml ? `<div class="ssb-book-tags-row">${tagsHtml}</div>` : ''}
                                 <div class="ssb-book-card-foot">
-                                    <span>${story.content.length} 字${pct > 0 ? ` · 读至${pct}%` : ''}</span>
-                                    <span title="${escapeHtml(story.model || '')}">${story.model ? `✦ ${escapeHtml(story.model.slice(0, 14))}` : escapeHtml((story.createdAt || '').slice(5, 10))}</span>
+                                    <span class="ssb-book-foot-words">${story.content.length} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
+                                    <span class="ssb-book-foot-model" title="${escapeHtml(story.model || '')}">${story.model ? escapeHtml(story.model) : escapeHtml((story.createdAt || '').slice(5, 10))}</span>
                                 </div>
-                            </div>
-                            <div class="ssb-book-progress-track">
-                                <div class="ssb-book-progress-bar" data-sid="${escapeHtml(story.id)}" style="width:${pct}%;"></div>
                             </div>
                         </div>
                     `);
@@ -3945,7 +3953,7 @@ ${articlesHtml}
 
                     $list.append($book);
                 } else {
-                    // 紧凑分栏目录列表项（右侧同样直接展示星标与直接删除按钮）
+                    // 详细列表卡片（参照草图7容器层级：左上标题+摘要，右上操作，左下角色，右下字数+模型，无底边拖尾）
                     const $item = $(`
                         <div class="ssb-list-item ${isSelected ? 'selected' : ''}">
                             <div class="ssb-item-head">
@@ -3959,13 +3967,14 @@ ${articlesHtml}
                                     <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除">${iconSvg('trash', 'ssb-icon-xs')}</button>
                                 </div>
                             </div>
+                            <div class="ssb-item-excerpt">${escapeHtml(extractCleanExcerpt(story.content, 68))}</div>
+                            ${tagsHtml ? `<div class="ssb-book-tags-row" style="margin-top:6px;margin-bottom:0;">${tagsHtml}</div>` : ''}
                             <div class="ssb-item-meta">
                                 <span class="ssb-char-pill" title="${escapeHtml(story.character || '')}">${escapeHtml(story.character || '未知')}</span>
-                                <span>${story.content.length}字${pct > 0 ? ` · ${pct}%` : ''} · ${escapeHtml((story.createdAt || '').slice(5))}</span>
-                            </div>
-                            ${tagsHtml ? `<div class="ssb-book-tags-row" style="margin-top:5px;margin-bottom:0;">${tagsHtml}</div>` : ''}
-                            <div class="ssb-book-progress-track" style="left:0;">
-                                <div class="ssb-book-progress-bar" data-sid="${escapeHtml(story.id)}" style="width:${pct}%;"></div>
+                                <span class="ssb-item-meta-right">
+                                    <span>${story.content.length} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
+                                    ${story.model ? `<span class="ssb-item-model" title="${escapeHtml(story.model)}">${escapeHtml(story.model)}</span>` : `<span>${escapeHtml((story.createdAt || '').slice(5))}</span>`}
+                                </span>
                             </div>
                         </div>
                     `);
@@ -4031,33 +4040,56 @@ ${articlesHtml}
         state.lastRenderedStoryId = current.id;
 
         if (state.editingStory) {
+            const curTagText = Array.isArray(current.tags) && current.tags.length ? `${current.tags.length} 个标签` : '点击设置';
             $reader.html(`
-                <div class="ssb-reader-bar">
+                <div class="ssb-reader-bar ssb-edit-top-bar">
                     <div class="ssb-reader-left-nav">
-                        <button type="button" class="ssb-btn" id="ssb-btn-cancel-edit">${iconSvg('arrowLeft')}<span>返回阅读</span></button>
+                        <button type="button" class="ssb-btn" id="ssb-btn-cancel-edit">${iconSvg('arrowLeft')}<span>退出编辑</span></button>
                     </div>
                     <div class="ssb-reader-actions">
                         <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-btn-save-edit">${iconSvg('save')}<span>保存修改</span></button>
                     </div>
                 </div>
-                <div class="ssb-scroll-view">
-                    <div style="max-width:var(--ssb-sheet-max-width);margin:0 auto;display:flex;flex-direction:column;gap:10px;">
-                        <label class="ssb-form-label">番外标题</label>
-                        <input class="ssb-input" id="ssb-edit-title" value="${escapeHtml(current.title)}" />
-                        <div class="ssb-tool-row">
-                            <div class="ssb-flex-1">
-                                <label class="ssb-form-label">归属角色</label>
-                                <input class="ssb-input" id="ssb-edit-char" value="${escapeHtml(current.character || '')}" />
+                <div class="ssb-scroll-view ssb-edit-scroll">
+                    <div class="ssb-edit-form-wrap">
+                        <div class="ssb-edit-field">
+                            <label class="ssb-form-label" for="ssb-edit-title">番外标题</label>
+                            <input class="ssb-input" id="ssb-edit-title" value="${escapeHtml(current.title)}" placeholder="输入番外标题..." />
+                        </div>
+
+                        <div class="ssb-edit-meta-grid">
+                            <div class="ssb-edit-field">
+                                <label class="ssb-form-label" for="ssb-edit-char">归属角色</label>
+                                <input class="ssb-input" id="ssb-edit-char" value="${escapeHtml(current.character || '')}" placeholder="角色名" />
                             </div>
-                            <div class="ssb-flex-1">
-                                <label class="ssb-form-label">执笔 AI 模型（显示于文末铭牌）</label>
-                                <input class="ssb-input" id="ssb-edit-model" placeholder="例如：claude-3-7-sonnet / gemini-2.5-pro" value="${escapeHtml(current.model || '')}" />
+                            <div class="ssb-edit-field">
+                                <label class="ssb-form-label">分类标签</label>
+                                <button type="button" class="ssb-btn ssb-edit-tag-trigger" id="ssb-edit-open-tags">${iconSvg('tag', 'ssb-icon-xs')}<span>${escapeHtml(curTagText)}</span></button>
+                            </div>
+                            <div class="ssb-edit-field">
+                                <label class="ssb-form-label" for="ssb-edit-model">执笔模型</label>
+                                <input class="ssb-input" id="ssb-edit-model" placeholder="模型名称" value="${escapeHtml(current.model || '')}" />
                             </div>
                         </div>
-                        <label class="ssb-form-label">关联指令（可选）</label>
-                        <textarea class="ssb-textarea" id="ssb-edit-prompt" rows="3">${escapeHtml(current.promptText || '')}</textarea>
-                        <label class="ssb-form-label">番外正文（原始无损文本）</label>
-                        <textarea class="ssb-textarea" id="ssb-edit-content" rows="15">${escapeHtml(current.content || '')}</textarea>
+
+                        <div class="ssb-edit-field">
+                            <div class="ssb-edit-field-head">
+                                <label class="ssb-form-label" for="ssb-edit-prompt">关联指令（可选）</label>
+                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-edit-copy-prompt">${iconSvg('copy', 'ssb-icon-xs')}<span>复制</span></button>
+                            </div>
+                            <textarea class="ssb-textarea" id="ssb-edit-prompt" rows="3" placeholder="记录生成本篇番外的提示词指令...">${escapeHtml(current.promptText || '')}</textarea>
+                        </div>
+
+                        <div class="ssb-edit-field">
+                            <div class="ssb-edit-field-head">
+                                <label class="ssb-form-label" for="ssb-edit-content">番外正文</label>
+                                <div class="ssb-edit-field-ops">
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-edit-fold-clean" title="按当前正则规则剔除折叠/隐藏块">${iconSvg('sparkles', 'ssb-icon-xs')}<span>按正则精简</span></button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-edit-copy-content">${iconSvg('copy', 'ssb-icon-xs')}<span>复制</span></button>
+                                </div>
+                            </div>
+                            <textarea class="ssb-textarea" id="ssb-edit-content" rows="15">${escapeHtml(current.content || '')}</textarea>
+                        </div>
                     </div>
                 </div>
             `);
@@ -4065,6 +4097,22 @@ ${articlesHtml}
             $('#ssb-btn-cancel-edit').on('click', () => {
                 state.editingStory = false;
                 renderStoriesPanel();
+            });
+            $('#ssb-edit-open-tags').on('click', () => openStoryTaggingModal([current.id]));
+            $('#ssb-edit-copy-prompt').on('click', async () => {
+                const ok = await copyText($('#ssb-edit-prompt').val() || '');
+                notify(ok ? 'success' : 'warning', ok ? '已复制关联指令' : '关联指令为空或复制失败');
+            });
+            $('#ssb-edit-copy-content').on('click', async () => {
+                const ok = await copyText($('#ssb-edit-content').val() || '');
+                notify(ok ? 'success' : 'error', ok ? '已复制番外正文' : '复制失败');
+            });
+            $('#ssb-edit-fold-clean').on('click', () => {
+                const raw = $('#ssb-edit-content').val() || '';
+                const cleaned = stripFoldedAndHidden(raw);
+                if (cleaned === raw) return notify('info', '当前正文未命中可折叠/隐藏的正则块');
+                $('#ssb-edit-content').val(cleaned);
+                notify('success', '已按正则折叠规则精简正文（点击「保存修改」生效）');
             });
             $('#ssb-btn-save-edit').on('click', async () => {
                 current.title = $('#ssb-edit-title').val().trim() || '未命名番外';
@@ -4126,7 +4174,9 @@ ${articlesHtml}
                 : '';
 
         const indentClass = app.paragraphIndent ? '' : 'no-indent';
-        const isPaged = app.readingMode === 'paged';
+        const isSimPaged = app.readingMode === 'sim-paged';
+        const isPaged = app.readingMode === 'paged' || isSimPaged;
+        const readModeLabel = isSimPaged ? '仿真翻页' : isPaged ? '左右翻页' : '上下滚动';
         const renderedRawHtml = renderStoryContent(current.content, state.readerRegexOverride !== '__OFF__', current.character);
         const renderedBodyHtml = decorateReaderParagraphsWithBookmarks(renderedRawHtml, ensureStoryBookmarks(current));
         const bmCount = ensureStoryBookmarks(current).length;
@@ -4177,7 +4227,7 @@ ${articlesHtml}
             ${
                 isPaged
                     ? `<div class="ssb-scroll-view is-paged-mode" id="ssb-reader-tap-area" style="padding:52px 0 92px;">
-                           <div class="ssb-paged-stage" id="ssb-main-paged-stage">
+                           <div class="ssb-paged-stage ${isSimPaged ? 'is-sim-turn' : ''}" id="ssb-main-paged-stage">
                                <div class="ssb-page-turn-shadow"></div>
                                <div class="ssb-page-tap-zone prev" title="点击翻至上一页"><span class="ssb-page-tap-hint">‹</span></div>
                                <div class="ssb-page-tap-zone next" title="点击翻至下一页"><span class="ssb-page-tap-hint">›</span></div>
@@ -4201,8 +4251,8 @@ ${articlesHtml}
                 <div class="ssb-hud-nav-grid">
                     <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-toc-btn">${iconSvg('list')}<span>目录·书签</span></button>
                     <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-bm-btn">${iconSvg('tag')}<span>存书签</span></button>
-                    <button type="button" class="ssb-hud-nav-btn ${isPaged ? 'active' : ''}" id="ssb-btn-switch-readmode">${iconSvg(isPaged ? 'book' : 'scroll')}<span>${isPaged ? '仿真翻页' : '上下滚动'}</span></button>
-                    <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-theme-btn">${iconSvg('palette')}<span>Aa 主题</span></button>
+                    <button type="button" class="ssb-hud-nav-btn ${isPaged ? 'active' : ''}" id="ssb-btn-switch-readmode">${iconSvg(isPaged ? 'book' : 'scroll')}<span>${readModeLabel}</span></button>
+                    <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-theme-btn">${iconSvg('palette')}<span>Aa 排版</span></button>
                     <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-daynight-btn">${iconSvg('sun')}<span>日夜</span></button>
                 </div>
             </div>
@@ -4294,6 +4344,7 @@ ${articlesHtml}
         $('#ssb-hud-theme-btn').on('click', (e) => {
             e.stopPropagation();
             applyAppearance();
+            switchAppearanceTab('layout');
             $('#ssb-appearance-backdrop').addClass('open');
         });
         $('#ssb-hud-daynight-btn').on('click', (e) => {
@@ -4303,7 +4354,9 @@ ${articlesHtml}
         $('#ssb-btn-switch-readmode').on('click', (e) => {
             e.stopPropagation();
             stopAutoScroll();
-            app.readingMode = app.readingMode === 'paged' ? 'scroll' : 'paged';
+            const order = ['scroll', 'paged', 'sim-paged'];
+            const nextIdx = (order.indexOf(app.readingMode || 'scroll') + 1) % order.length;
+            app.readingMode = order[nextIdx];
             saveGlobalSettings();
             applyAppearance();
             renderStoriesPanel();
@@ -4468,9 +4521,15 @@ ${articlesHtml}
 
         state.floatReader.storyId = story.id;
         $('#ssb-float-title').html(`${iconSvg('grip', 'ssb-icon-xs')}<span>${escapeHtml(story.title)}</span>`);
-        $('#ssb-float-mode-btn').html(app.readingMode === 'paged' ? `${iconSvg('book', 'ssb-icon-xs')}<span>翻页</span>` : `${iconSvg('scroll', 'ssb-icon-xs')}<span>滚动</span>`);
-
-        const isPaged = app.readingMode === 'paged';
+        const isSimPaged = app.readingMode === 'sim-paged';
+        const isPaged = app.readingMode === 'paged' || isSimPaged;
+        $('#ssb-float-mode-btn').html(
+            isSimPaged
+                ? `${iconSvg('book', 'ssb-icon-xs')}<span>仿真</span>`
+                : isPaged
+                ? `${iconSvg('book', 'ssb-icon-xs')}<span>翻页</span>`
+                : `${iconSvg('scroll', 'ssb-icon-xs')}<span>滚动</span>`
+        );
         const indentClass = app.paragraphIndent ? '' : 'no-indent';
         const htmlContent = renderStoryContent(story.content, state.readerRegexOverride !== '__OFF__', story.character);
         const colophon =
@@ -5023,18 +5082,22 @@ ${articlesHtml}
         cfg.prompts.forEach((p) => {
             const isActive = cfg.activePromptId === p.id;
             const $card = $(`
-                <div class="ssb-card ${isActive ? 'active-card' : ''}">
+                <div class="ssb-card ssb-prompt-lib-card ${isActive ? 'active-card' : ''}">
                     <div class="ssb-card-head">
                         <div class="ssb-card-title">
                             <span>${formatVarsPillHtml(p.title)}</span>
                             ${isActive ? '<span class="ssb-badge-inline">当前关联</span>' : ''}
                         </div>
-                        <div class="ssb-card-actions">
-                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" data-act="fill">填入聊天框</button>
-                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" data-act="tocomp">送入拼装台</button>
+                    </div>
+                    <div class="ssb-prompt-card-toolbar">
+                        <div class="ssb-prompt-card-ops-left">
+                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" data-act="fill">填入</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" data-act="tocomp">送入组合台</button>
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="copy">复制</button>
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="exp-one" title="单独导出此条指令">导出</button>
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="totpl">转模板</button>
+                        </div>
+                        <div class="ssb-prompt-card-ops-right">
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="edit">编辑</button>
                             <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-act="delete">删除</button>
                         </div>
@@ -5180,9 +5243,8 @@ ${articlesHtml}
 
         const groupMap = new Map(cfg.regexGroups.map((g) => [g.id, g]));
 
-        visibleRules.forEach((rule) => {
+        const renderSingleRuleCard = (rule, grp) => {
             const globalIdx = cfg.regexRules.indexOf(rule);
-            const grp = groupMap.get(rule.groupId);
             const isEffectivelyOn = rule.enabled && grp?.enabled !== false;
 
             const modeBadge =
@@ -5194,18 +5256,17 @@ ${articlesHtml}
 
             const replacePreview =
                 rule.mode === 'render' && rule.replaceString
-                    ? `<div class="ssb-form-label" style="margin-top:2px;">替换模板：</div><div class="ssb-card-code">${escapeHtml(rule.replaceString)}</div>`
+                    ? `<div class="ssb-rx-field-label">替换模板</div><div class="ssb-card-code">${escapeHtml(rule.replaceString)}</div>`
                     : '';
 
             const $card = $(`
-                <div class="ssb-card ${isEffectivelyOn ? '' : 'disabled-card'}">
+                <div class="ssb-card ssb-rx-rule-item ${isEffectivelyOn ? '' : 'disabled-card'}">
                     <div class="ssb-card-head">
                         <div class="ssb-card-title">
-                            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                                <input type="checkbox" data-act="toggle" ${rule.enabled ? 'checked' : ''} />
+                            <label class="ssb-rx-toggle-label">
+                                <input type="checkbox" class="ssb-switch-input" data-act="toggle" ${rule.enabled ? 'checked' : ''} />
                                 <span>${escapeHtml(rule.name)}</span>
                             </label>
-                            <span class="ssb-badge-soft">${iconSvg('folder', 'ssb-icon-xs')}<span>${escapeHtml(grp?.name || '默认组')}${grp?.enabled === false ? '(组已关)' : ''}</span></span>
                             ${modeBadge}
                             <span class="ssb-badge-soft">/${escapeHtml(rule.flags || 'gi')}</span>
                         </div>
@@ -5216,6 +5277,7 @@ ${articlesHtml}
                             <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-act="delete">删除</button>
                         </div>
                     </div>
+                    <div class="ssb-rx-field-label">查找正则</div>
                     <div class="ssb-card-code">${escapeHtml(rule.pattern)}</div>
                     ${replacePreview}
                 </div>
@@ -5258,8 +5320,49 @@ ${articlesHtml}
                 saveGlobalSettings();
                 renderRegexPanel();
             });
+            return $card;
+        };
 
-            $cards.append($card);
+        // 按草图 10：将正则列表组织为「可折叠分组卡片」容器
+        const groupsToShow =
+            state.viewingRegexGroupId === '__ALL__'
+                ? cfg.regexGroups
+                : cfg.regexGroups.filter((g) => g.id === state.viewingRegexGroupId);
+
+        groupsToShow.forEach((grp) => {
+            const grpRules = visibleRules.filter((r) => r.groupId === grp.id);
+            if (!grpRules.length && state.viewingRegexGroupId === '__ALL__' && groupsToShow.length > 1) return;
+            const $grpBox = $(`
+                <details class="ssb-rx-group-card" open>
+                    <summary class="ssb-rx-group-summary">
+                        <div class="ssb-rx-group-summary-left">
+                            <span class="ssb-fold-arrow">▸</span>
+                            <span class="ssb-rx-group-name">${escapeHtml(grp.name)}</span>
+                            <span class="ssb-badge-soft">${grpRules.length} 条</span>
+                            ${grp.enabled === false ? '<span class="ssb-badge-soft">已暂停</span>' : ''}
+                        </div>
+                        <div class="ssb-rx-group-summary-ops">
+                            <label class="ssb-rx-grp-switch-wrap" title="启停整组正则">
+                                <input type="checkbox" class="ssb-switch-input" data-grp-toggle="${escapeHtml(grp.id)}" ${grp.enabled !== false ? 'checked' : ''} />
+                            </label>
+                        </div>
+                    </summary>
+                    <div class="ssb-rx-group-body"></div>
+                </details>
+            `);
+            $grpBox.find('[data-grp-toggle]').on('click', (e) => e.stopPropagation()).on('change', function () {
+                grp.enabled = $(this).is(':checked');
+                saveGlobalSettings();
+                renderRegexPanel();
+                notify('info', `分组「${grp.name}」已${grp.enabled ? '开启' : '关闭'}`);
+            });
+            const $grpBody = $grpBox.find('.ssb-rx-group-body');
+            if (!grpRules.length) {
+                $grpBody.html('<div class="ssb-empty" style="padding:18px 8px;">此分组暂无规则</div>');
+            } else {
+                grpRules.forEach((rule) => $grpBody.append(renderSingleRuleCard(rule, grp)));
+            }
+            $cards.append($grpBox);
         });
     }
 
@@ -5762,112 +5865,132 @@ ${articlesHtml}
                         </button>
                     </div>
 
-                    <!-- 浮层 1：14款主题材质与阅读排版抽屉 -->
+                    <!-- 浮层 1：主题材质 & 排版翻页分离抽屉 -->
                     <div class="ssb-subsheet-backdrop" id="ssb-appearance-backdrop">
                         <div class="ssb-subsheet-card ssb-appearance-card">
                             <div class="ssb-subsheet-head">
-                                <span class="ssb-subsheet-title">主题美学与阅读器排版</span>
+                                <div class="ssb-app-tab-bar" id="ssb-app-tab-bar">
+                                    <button type="button" class="ssb-app-tab-btn active" data-app-tab="theme">主题材质</button>
+                                    <button type="button" class="ssb-app-tab-btn" data-app-tab="layout">排版与翻页</button>
+                                </div>
                                 <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-pop-close-btn">完成</button>
                             </div>
 
-                            <div class="ssb-pop-section">
-                                <div class="ssb-follow-st-card" id="ssb-follow-st-card">
-                                    <div class="ssb-follow-st-left">
-                                        <span class="ssb-swatch-dot" id="ssb-follow-st-dot" style="background:#211c17;box-shadow:inset 0 0 0 4px #cdb39b;"></span>
-                                        <div>
-                                            <div class="ssb-follow-st-title">跟随酒馆当前主题配色</div>
-                                            <div class="ssb-follow-st-sub">实时采样同步酒馆明暗底色与字体</div>
+                            <!-- 分区 A：主题（仅修改材质、背景颜色与强调色） -->
+                            <div class="ssb-app-pane active" id="ssb-app-pane-theme">
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-follow-st-card" id="ssb-follow-st-card">
+                                        <div class="ssb-follow-st-left">
+                                            <span class="ssb-swatch-dot" id="ssb-follow-st-dot" style="background:#211c17;box-shadow:inset 0 0 0 4px #cdb39b;"></span>
+                                            <div>
+                                                <div class="ssb-follow-st-title">跟随酒馆当前主题配色</div>
+                                                <div class="ssb-follow-st-sub">实时采样同步酒馆明暗底色</div>
+                                            </div>
                                         </div>
+                                        <span class="ssb-badge-soft" id="ssb-follow-st-status">使用中</span>
                                     </div>
-                                    <span class="ssb-badge-soft" id="ssb-follow-st-status">使用中</span>
+                                </div>
+
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-pop-label"><span style="display:inline-flex;align-items:center;gap:5px;">${iconSvg('sun', 'ssb-icon-xs')} 日间材质（7 款）</span></div>
+                                    <div class="ssb-theme-grid">${lightThemesHtml}</div>
+                                </div>
+
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-pop-label"><span style="display:inline-flex;align-items:center;gap:5px;">${iconSvg('moon', 'ssb-icon-xs')} 夜间材质（7 款）</span></div>
+                                    <div class="ssb-theme-grid">${darkThemesHtml}</div>
+                                </div>
+
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-pop-label">
+                                        <span>背景颜色</span>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-reset-theme-bg">恢复默认</button>
+                                    </div>
+                                    <div class="ssb-preset-dots" id="ssb-bg-preset-row"></div>
+                                </div>
+
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-pop-label">
+                                        <span>强调色（边框与文字自动协调）</span>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-reset-accent">恢复默认</button>
+                                    </div>
+                                    <div class="ssb-preset-dots" id="ssb-accent-preset-row"></div>
                                 </div>
                             </div>
 
-                            <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span style="display:inline-flex;align-items:center;gap:5px;">${iconSvg('sun', 'ssb-icon-xs')} 日间材质主题（7 款）</span></div>
-                                <div class="ssb-theme-grid">${lightThemesHtml}</div>
-                            </div>
-
-                            <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span style="display:inline-flex;align-items:center;gap:5px;">${iconSvg('moon', 'ssb-icon-xs')} 夜间沉浸主题（7 款）</span></div>
-                                <div class="ssb-theme-grid">${darkThemesHtml}</div>
-                            </div>
-
-                            <div class="ssb-pop-section">
-                                <div class="ssb-pop-label">
-                                    <span>自定义背景颜色（全主题自适应）</span>
-                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-reset-theme-bg">恢复默认</button>
+                            <!-- 分区 B：排版与翻页（仅修改翻页、字体、行距、字号、间距、宽度、导出、防双倍空格、模型字数与自定义阅读配色） -->
+                            <div class="ssb-app-pane" id="ssb-app-pane-layout">
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-pop-label"><span>翻页模式</span></div>
+                                    <div class="ssb-seg-group ssb-seg-3">
+                                        <button type="button" class="ssb-seg-btn ssb-readmode-btn" data-rmode="scroll">上下滚动</button>
+                                        <button type="button" class="ssb-seg-btn ssb-readmode-btn" data-rmode="paged">左右翻页</button>
+                                        <button type="button" class="ssb-seg-btn ssb-readmode-btn" data-rmode="sim-paged">仿真翻页</button>
+                                    </div>
                                 </div>
-                                <div class="ssb-preset-dots" id="ssb-bg-preset-row"></div>
-                            </div>
 
-                            <div class="ssb-pop-section">
-                                <div class="ssb-pop-label">
-                                    <span>自定义强调色（边框与文字自动对比）</span>
-                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-reset-accent">恢复默认</button>
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-pop-label"><span>阅读字体</span></div>
+                                    <div class="ssb-seg-group">
+                                        <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="follow">跟随酒馆</button>
+                                        <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="serif">宋体书卷</button>
+                                        <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="kaiti">楷体手书</button>
+                                        <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="sans">现代黑体</button>
+                                    </div>
                                 </div>
-                                <div class="ssb-preset-dots" id="ssb-accent-preset-row"></div>
-                            </div>
 
-                            <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>默认阅读翻阅方式</span></div>
-                                <div class="ssb-seg-group">
-                                    <button type="button" class="ssb-seg-btn ssb-readmode-btn" data-rmode="scroll">上下滚动（支持自动滚屏）</button>
-                                    <button type="button" class="ssb-seg-btn ssb-readmode-btn" data-rmode="paged">左右平滑翻页（支持滑动）</button>
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-pop-label"><span>字号大小</span><span id="ssb-val-fontsize">16px</span></div>
+                                    <input class="ssb-range" type="range" id="ssb-opt-fontsize" min="13" max="24" step="1" value="16" />
                                 </div>
-                            </div>
 
-                            <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>字号大小</span><span id="ssb-val-fontsize">16px</span></div>
-                                <input class="ssb-range" type="range" id="ssb-opt-fontsize" min="13" max="24" step="1" value="16" />
-                            </div>
-
-                            <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>行距</span><span id="ssb-val-lineheight">1.90</span></div>
-                                <input class="ssb-range" type="range" id="ssb-opt-lineheight" min="1.4" max="2.4" step="0.05" value="1.9" />
-                            </div>
-
-                            <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>段落间距</span><span id="ssb-val-paragap">14px</span></div>
-                                <input class="ssb-range" type="range" id="ssb-opt-paragap" min="4" max="28" step="2" value="14" />
-                            </div>
-
-                            <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>书卷版面宽度</span><span id="ssb-val-width">720px</span></div>
-                                <input class="ssb-range" type="range" id="ssb-opt-width" min="540" max="960" step="20" value="720" />
-                            </div>
-
-                            <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>正文字体</span></div>
-                                <div class="ssb-seg-group">
-                                    <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="follow">跟随酒馆</button>
-                                    <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="serif">宋体书卷</button>
-                                    <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="kaiti">楷体手书</button>
-                                    <button type="button" class="ssb-seg-btn ssb-font-btn" data-font="sans">现代黑体</button>
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-pop-label"><span>行距</span><span id="ssb-val-lineheight">1.90</span></div>
+                                    <input class="ssb-range" type="range" id="ssb-opt-lineheight" min="1.4" max="2.4" step="0.05" value="1.9" />
                                 </div>
-                            </div>
 
-                            <div class="ssb-pop-section">
-                                <label class="ssb-custom-color-row">
-                                    <span>段首自动缩进两字符（智能防双倍空格）</span>
-                                    <input type="checkbox" class="ssb-switch-input" id="ssb-opt-indent" checked />
-                                </label>
-                                <label class="ssb-custom-color-row">
-                                    <span>文章尾部显示 AI 执笔模型铭牌</span>
-                                    <input type="checkbox" class="ssb-switch-input" id="ssb-opt-colophon" checked />
-                                </label>
-                                <label class="ssb-custom-color-row">
-                                    <span>导出/复制时剔除已折叠内容</span>
-                                    <input type="checkbox" class="ssb-switch-input" id="ssb-opt-export-clean" />
-                                </label>
-                                <div class="ssb-custom-color-row">
-                                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                                        <input type="checkbox" class="ssb-switch-input" id="ssb-opt-custom-color" />
-                                        <span>自定义阅读纸色 / 字色</span>
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-pop-label"><span>段落间距</span><span id="ssb-val-paragap">14px</span></div>
+                                    <input class="ssb-range" type="range" id="ssb-opt-paragap" min="4" max="28" step="2" value="14" />
+                                </div>
+
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-pop-label"><span>段落宽度</span><span id="ssb-val-width">720px</span></div>
+                                    <input class="ssb-range" type="range" id="ssb-opt-width" min="540" max="960" step="20" value="720" />
+                                </div>
+
+                                <div class="ssb-pop-section">
+                                    <div class="ssb-pop-label"><span>默认导出模式</span></div>
+                                    <div class="ssb-seg-group">
+                                        <button type="button" class="ssb-seg-btn ssb-default-export-btn" data-exfmt="doc">Word (.doc)</button>
+                                        <button type="button" class="ssb-seg-btn ssb-default-export-btn" data-exfmt="html">网页 (.html)</button>
+                                        <button type="button" class="ssb-seg-btn ssb-default-export-btn" data-exfmt="md">Markdown</button>
+                                        <button type="button" class="ssb-seg-btn ssb-default-export-btn" data-exfmt="txt">纯文本</button>
+                                    </div>
+                                </div>
+
+                                <div class="ssb-pop-section">
+                                    <label class="ssb-custom-color-row">
+                                        <span>防双倍空格（段首自动两字符缩进）</span>
+                                        <input type="checkbox" class="ssb-switch-input" id="ssb-opt-indent" checked />
                                     </label>
-                                    <div class="ssb-color-pickers">
-                                        <input type="color" id="ssb-opt-custom-bg" title="纸面背景色" value="#1b1817" />
-                                        <input type="color" id="ssb-opt-custom-text" title="正文文字色" value="#e8e2da" />
+                                    <label class="ssb-custom-color-row">
+                                        <span>显示执笔模型与字数铭牌</span>
+                                        <input type="checkbox" class="ssb-switch-input" id="ssb-opt-colophon" checked />
+                                    </label>
+                                    <label class="ssb-custom-color-row">
+                                        <span>导出/复制时剔除已折叠内容</span>
+                                        <input type="checkbox" class="ssb-switch-input" id="ssb-opt-export-clean" />
+                                    </label>
+                                    <div class="ssb-custom-color-row">
+                                        <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;">
+                                            <input type="checkbox" class="ssb-switch-input" id="ssb-opt-custom-color" />
+                                            <span>自定义阅读纸色 / 字色</span>
+                                        </label>
+                                        <div class="ssb-color-pickers">
+                                            <input type="color" id="ssb-opt-custom-bg" title="阅读纸张颜色" value="#1b1817" />
+                                            <input type="color" id="ssb-opt-custom-text" title="阅读字体颜色" value="#e8e2da" />
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -6114,6 +6237,11 @@ ${articlesHtml}
                                             ${iconSvg('list', 'ssb-icon-xs')}
                                         </button>
                                     </div>
+                                    <div class="ssb-shelf-quick-row">
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复">${iconSvg('bolt', 'ssb-icon-xs')}<span>补抓末楼</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-export-all">${iconSvg('download', 'ssb-icon-xs')}<span>导出合集</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-batch" title="批量管理">${iconSvg('checkSquare', 'ssb-icon-xs')}<span>批量管理</span></button>
+                                    </div>
                                     <div class="ssb-active-filters" id="ssb-active-filters" style="display:none;width:100%;"></div>
                                 </div>
 
@@ -6130,12 +6258,9 @@ ${articlesHtml}
                                 <div class="ssb-sidebar-scroll">
                                     <div class="ssb-eink-ornament"><span>—</span><span>✦</span><span>藏书阁</span><span>✦</span><span>—</span></div>
                                     <div class="ssb-list" id="ssb-story-list"></div>
-                                    <div class="ssb-sidebar-footer" style="flex-wrap:wrap;">
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复">${iconSvg('bolt', 'ssb-icon-xs')}<span>补抓末楼</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-batch" title="批量管理">${iconSvg('checkSquare', 'ssb-icon-xs')}<span>批量管理</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-export-all">${iconSvg('download', 'ssb-icon-xs')}<span>导出合集</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-open-catmgr">${iconSvg('tag', 'ssb-icon-xs')}<span>分类管理</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-open-backup">${iconSvg('smartphone', 'ssb-icon-xs')}<span>备份互通</span></button>
+                                    <div class="ssb-sidebar-footer">
+                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-flex-1" id="ssb-open-catmgr">${iconSvg('tag', 'ssb-icon-xs')}<span>分类管理</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft ssb-flex-1" id="ssb-open-backup">${iconSvg('smartphone', 'ssb-icon-xs')}<span>备份互通</span></button>
                                     </div>
                                 </div>
                             </aside>
@@ -6223,9 +6348,9 @@ ${articlesHtml}
                                         </div>
                                     </div>
                                     <div class="ssb-comp-actions">
-                                        <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-comp-fill-btn">${iconSvg('send')}<span>组合并填入酒馆聊天框</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-comp-save-prompt">${iconSvg('save')}<span>另存进指令库</span></button>
-                                        <button type="button" class="ssb-btn" id="ssb-comp-copy-btn">${iconSvg('copy')}<span>复制组合</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-soft" id="ssb-comp-save-prompt">${iconSvg('save')}<span>另存为指令</span></button>
+                                        <button type="button" class="ssb-btn" id="ssb-comp-copy-btn" title="复制完整组合指令">${iconSvg('copy')}<span>复制</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-comp-fill-btn">${iconSvg('send')}<span>组合并填入</span></button>
                                     </div>
                                 </div>
 
@@ -6370,7 +6495,7 @@ ${articlesHtml}
             const tag = (e.target?.tagName || '').toUpperCase();
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
             const app = getSettings().appearance;
-            if (app.readingMode !== 'paged') return;
+            if (app.readingMode !== 'paged' && app.readingMode !== 'sim-paged') return;
 
             const modalOpen = $('#ssb-modal-overlay').hasClass('open') && state.activeTab === 'stories';
             const floatOpen = state.floatReader.open && !state.floatReader.minimized;
@@ -6478,10 +6603,23 @@ ${articlesHtml}
             clampFloatWindowBounds(winEl);
             notify('info', `悬浮窗尺寸：${p.label}`);
         });
+        $('.ssb-app-tab-btn').on('click', function () {
+            switchAppearanceTab($(this).data('app-tab'));
+        });
+
+        $('.ssb-default-export-btn').on('click', function () {
+            const fmt = $(this).data('exfmt');
+            if (!fmt) return;
+            getSettings().appearance.exportFormat = fmt;
+            saveGlobalSettings();
+            applyAppearance();
+        });
+
         $('#ssb-float-mode-btn').on('click', () => {
             stopAutoScroll();
             const app = getSettings().appearance;
-            app.readingMode = app.readingMode === 'paged' ? 'scroll' : 'paged';
+            const order = ['scroll', 'paged', 'sim-paged'];
+            app.readingMode = order[(order.indexOf(app.readingMode || 'scroll') + 1) % order.length];
             saveGlobalSettings();
             applyAppearance();
             renderFloatingReader();
@@ -6517,6 +6655,7 @@ ${articlesHtml}
             e.preventDefault();
             e.stopPropagation();
             applyAppearance();
+            switchAppearanceTab('theme');
             $('#ssb-appearance-backdrop').addClass('open');
         });
         $('#ssb-pop-close-btn').on('click', () => $('#ssb-appearance-backdrop').removeClass('open'));
