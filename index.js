@@ -5991,6 +5991,93 @@ ${articlesHtml}
         }
     }
 
+    let expandEditorTargetEl = null;
+    let expandEnhanceScheduled = false;
+
+    function inferTextareaTitle(ta) {
+        if (!ta) return '放大编辑';
+        const explicit = ta.getAttribute('data-expand-title');
+        if (explicit && explicit.trim()) return explicit.trim();
+
+        const $ta = $(ta);
+        const $field = $ta.closest('.ssb-field');
+        if ($field.length) {
+            const lbl = $field.children('label, .ssb-form-label').first().text().trim();
+            if (lbl) return lbl;
+        }
+        const $slot = $ta.closest('.ssb-composer-slot');
+        if ($slot.length) {
+            const headTxt = $slot.find('.ssb-slot-head span').first().text().trim();
+            if (headTxt) return `组合台 · ${headTxt}`;
+        }
+        const $wrap = $ta.closest('.ssb-ta-wrap');
+        const $prev = ($wrap.length ? $wrap : $ta).prev('.ssb-form-label, label');
+        if ($prev.length && $prev.text().trim()) {
+            return $prev.text().trim();
+        }
+        const ph = (ta.getAttribute('placeholder') || '').replace(/[.。…]+$/, '').trim();
+        if (ph) return ph.length > 22 ? `${ph.slice(0, 22)}…` : ph;
+        return '放大编辑';
+    }
+
+    function enhanceExpandableTextareas(rootEl) {
+        const scope = rootEl || document.getElementById('ssb-modal');
+        if (!scope) return;
+        const nodes = scope.querySelectorAll('textarea.ssb-textarea');
+        nodes.forEach((ta) => {
+            if (ta.dataset.noExpand === '1') return;
+            if (ta.parentElement && ta.parentElement.classList.contains('ssb-ta-wrap')) return;
+            const wrap = document.createElement('div');
+            wrap.className = 'ssb-ta-wrap';
+            ta.parentNode.insertBefore(wrap, ta);
+            wrap.appendChild(ta);
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'ssb-ta-expand-btn';
+            btn.title = '放大编辑';
+            btn.setAttribute('aria-label', '放大编辑');
+            btn.innerHTML = iconSvg('maximize', 'ssb-icon-xs');
+            wrap.appendChild(btn);
+        });
+    }
+
+    function scheduleEnhanceExpandableTextareas() {
+        if (expandEnhanceScheduled) return;
+        expandEnhanceScheduled = true;
+        queueMicrotask(() => {
+            expandEnhanceScheduled = false;
+            enhanceExpandableTextareas();
+        });
+    }
+
+    function openExpandEditor(taEl) {
+        if (!taEl) return;
+        expandEditorTargetEl = taEl;
+        const title = inferTextareaTitle(taEl);
+        const val = taEl.value || '';
+        $('#ssb-exp-ed-title').text(title);
+        $('#ssb-exp-ed-textarea').val(val);
+        $('#ssb-exp-ed-count').text(`${val.length} 字`);
+        $('#ssb-expand-editor-backdrop').addClass('open');
+        setTimeout(() => {
+            const ed = document.getElementById('ssb-exp-ed-textarea');
+            if (ed) {
+                ed.focus();
+                ed.setSelectionRange(ed.value.length, ed.value.length);
+            }
+        }, 40);
+    }
+
+    function closeExpandEditor(saveChanges) {
+        if (saveChanges && expandEditorTargetEl) {
+            const nextVal = $('#ssb-exp-ed-textarea').val() ?? '';
+            $(expandEditorTargetEl).val(nextVal).trigger('input').trigger('change');
+        }
+        expandEditorTargetEl = null;
+        $('#ssb-expand-editor-backdrop').removeClass('open');
+    }
+
     function closeModal() {
         if (state.composerFloating) {
             setComposerFloating(false);
@@ -6577,7 +6664,7 @@ ${articlesHtml}
 
                                 <div class="ssb-pop-section">
                                     <div class="ssb-pop-label"><span>段落宽度</span><span id="ssb-val-width">720px</span></div>
-                                    <input class="ssb-range" type="range" id="ssb-opt-width" min="540" max="960" step="20" value="720" />
+                                    <input class="ssb-range" type="range" id="ssb-opt-width" min="480" max="1200" step="20" value="720" />
                                 </div>
 
                                 <div class="ssb-pop-section">
@@ -6885,6 +6972,27 @@ ${articlesHtml}
                         </div>
                     </div>
 
+                    <!-- 浮层 11：全局通用多行文本放大编辑浮层 -->
+                    <div class="ssb-subsheet-backdrop" id="ssb-expand-editor-backdrop">
+                        <div class="ssb-subsheet-card ssb-expand-editor-card">
+                            <div class="ssb-subsheet-head">
+                                <div class="ssb-exp-ed-title-wrap">
+                                    <span class="ssb-subsheet-title" id="ssb-exp-ed-title">放大编辑</span>
+                                    <span class="ssb-exp-ed-count" id="ssb-exp-ed-count">0 字</span>
+                                </div>
+                                <button type="button" class="ssb-close-btn" id="ssb-exp-ed-close">${iconSvg('close')}</button>
+                            </div>
+                            <textarea class="ssb-exp-ed-textarea" id="ssb-exp-ed-textarea" placeholder="在此宽敞输入内容..."></textarea>
+                            <div class="ssb-exp-ed-foot">
+                                <span class="ssb-exp-ed-hint">Ctrl / Cmd + Enter 快捷保存 · Esc 取消</span>
+                                <div style="display:flex;align-items:center;gap:8px;">
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-exp-ed-cancel">取消</button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-exp-ed-save">${iconSvg('check', 'ssb-icon-xs')}<span>完成保存</span></button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="ssb-body">
                         <!-- 模块一：藏书阁与阅读器 -->
                         <div class="ssb-panel active" id="ssb-panel-stories">
@@ -7150,6 +7258,40 @@ ${articlesHtml}
                     setDesktopReaderFullscreen('web', { syncNative: false });
                 }
             });
+
+        // 全局多行文本框放大编辑事件与自动挂载监听
+        $('#ssb-modal').on('click', '.ssb-ta-expand-btn', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            const ta = $(this).siblings('textarea.ssb-textarea')[0];
+            if (ta) openExpandEditor(ta);
+        });
+        $('#ssb-exp-ed-textarea')
+            .on('input', function () {
+                $('#ssb-exp-ed-count').text(`${($(this).val() || '').length} 字`);
+            })
+            .on('keydown', (e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    closeExpandEditor(true);
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeExpandEditor(false);
+                }
+            });
+        $('#ssb-exp-ed-save').on('click', () => closeExpandEditor(true));
+        $('#ssb-exp-ed-cancel, #ssb-exp-ed-close').on('click', () => closeExpandEditor(false));
+        $('#ssb-expand-editor-backdrop').on('click', (e) => {
+            if (e.target === e.currentTarget) closeExpandEditor(false);
+        });
+
+        const modalRootEl = document.getElementById('ssb-modal');
+        if (modalRootEl && typeof MutationObserver === 'function') {
+            const taObserver = new MutationObserver(() => scheduleEnhanceExpandableTextareas());
+            taObserver.observe(modalRootEl, { childList: true, subtree: true });
+        }
+        enhanceExpandableTextareas(modalRootEl);
 
         // 组合台放大/悬浮窗切换与拖拽
         $('#ssb-comp-float-btn').on('click', (e) => {
@@ -7519,9 +7661,19 @@ ${articlesHtml}
             applyAppearance();
         });
         $('#ssb-opt-width').on('input', function () {
-            getSettings().appearance.sheetMaxWidth = Number($(this).val());
+            const app = getSettings().appearance;
+            app.sheetMaxWidth = Number($(this).val());
             saveGlobalSettings();
             applyAppearance();
+            if (app.readingMode === 'paged' || app.readingMode === 'sim-paged') {
+                requestAnimationFrame(() => {
+                    if (typeof state.pagedState?.recalc === 'function') {
+                        state.pagedState.recalc();
+                    } else if (state.activeTab === 'stories') {
+                        renderStoriesPanel();
+                    }
+                });
+            }
         });
         $('.ssb-font-btn').on('click', function () {
             getSettings().appearance.fontFamily = $(this).data('font');
