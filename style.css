@@ -342,7 +342,7 @@ body.ssb-lock-scroll {
     --ssb-accent-text: #ffffff;
     --ssb-radius-card: 12px;
     --ssb-radius-btn: 9px;
-    --ssb-accent-glow: 0 0 10px color-mix(in srgb, var(--ssb-accent) 20%, transparent);
+    --ssb-accent-glow: none;
     --ssb-shadow: 0 18px 44px rgba(45, 41, 56, 0.14);
 }
 
@@ -364,7 +364,7 @@ body.ssb-lock-scroll {
     --ssb-accent-text: #1c1921;
     --ssb-radius-card: 12px;
     --ssb-radius-btn: 9px;
-    --ssb-accent-glow: 0 0 12px color-mix(in srgb, var(--ssb-accent) 28%, transparent);
+    --ssb-accent-glow: none;
     --ssb-shadow: 0 22px 54px rgba(10, 8, 14, 0.62);
 }
 
@@ -1213,14 +1213,9 @@ body.ssb-lock-scroll {
     height: 8px;
     border-radius: 50%;
     background: #10b981;
-    box-shadow: 0 0 8px rgba(16, 185, 129, 0.78);
-    animation: ssb-pulse 1.8s infinite;
+    box-shadow: none;
+    animation: none;
     flex-shrink: 0;
-}
-
-@keyframes ssb-pulse {
-    0%, 100% { opacity: 1; transform: scale(1); }
-    50% { opacity: 0.44; transform: scale(0.84); }
 }
 
 /* ==========================================================================
@@ -4857,7 +4852,7 @@ details[open] > summary .ssb-fold-arrow {
 
 .ssb-header-cap-btn.on .ssb-capture-dot {
     background: #34d399;
-    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+    box-shadow: none;
 }
 
 /* 悬浮窗 100% 纯不透明模式（覆盖毛玻璃透明渐变） */
@@ -4881,17 +4876,93 @@ details[open] > summary .ssb-fold-arrow {
     background: var(--ssb-bg-sheet) !important;
 }
 
-/* 指令台与正则页精简顶行工具条 */
+/* 指令台与正则页精简顶行工具条（与下方组合台卡片左右保持一致呼吸间距） */
 .ssb-prompts-top-bar {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
+    gap: 10px;
     width: 100%;
+    padding: 12px 16px 4px;
+    box-sizing: border-box;
 }
 
 .ssb-prompts-top-bar .ssb-btn {
     justify-content: center;
     width: 100%;
+    min-width: 0;
+}
+
+/* 阅读器底部 HUD 4 列均布（上一卷 / 目录 / 排版翻页 / 下一卷） */
+.ssb-hud-nav-grid.ssb-hud-nav-4 {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 6px;
+}
+
+.ssb-hud-nav-grid.ssb-hud-nav-4 .ssb-hud-nav-btn:disabled {
+    opacity: 0.36;
+    cursor: not-allowed;
+}
+
+/* 全局抑制任何发光/扫光动画，保持简洁低对比静态质感 */
+.ssb-theme-scope .ssb-switch-wrap.on .ssb-capture-dot,
+.ssb-theme-scope .ssb-rx-group-pill.group-on .ssb-rx-group-dot {
+    animation: none !important;
+    box-shadow: none !important;
+}
+
+/* 编辑页可选正则去水抽屉条目 */
+.ssb-rx-clean-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px dashed var(--ssb-border);
+    background: var(--ssb-bg-card);
+}
+
+.ssb-rx-clean-group-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ssb-text);
+}
+
+.ssb-rx-clean-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+    background: var(--ssb-bg-fold);
+}
+
+.ssb-rx-clean-item-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+}
+
+.ssb-rx-clean-item-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ssb-text);
+}
+
+.ssb-rx-clean-item-pat {
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--ssb-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .ssb-rx-top-actions {
