@@ -5308,11 +5308,285 @@ details[open] > summary .ssb-fold-arrow {
     .ssb-rx-top-actions {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+}
+
+/* =========================================================================
+   视觉统一、严格对齐、极简护眼优化（双视图头部统一 / 指令台色调 / 卡片5图标适配）
+   ========================================================================= */
+
+/* 1. 统一「藏书阁」书架 / 列表双视图头部与内容区对齐 */
+#ssb-panel-stories .ssb-sidebar,
+#ssb-panel-stories.hall-mode .ssb-sidebar {
+    background: var(--ssb-bg);
+}
+
+#ssb-panel-stories .ssb-sidebar-tools,
+#ssb-panel-stories.hall-mode:not(.hall-reading) .ssb-sidebar-tools {
+    padding: 10px 14px !important;
+    gap: 8px !important;
+    background: var(--ssb-bg-header) !important;
+    border-bottom: 1px solid var(--ssb-border) !important;
+    box-sizing: border-box;
+}
+
+#ssb-panel-stories .ssb-list,
+#ssb-panel-stories.hall-mode:not(.hall-reading) .ssb-list {
+    padding: 12px 14px 18px !important;
+    box-sizing: border-box;
+}
+
+/* 搜索行三元素严格等高（36px）对齐 + 双态分段切换器 */
+#ssb-modal .ssb-shelf-search-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+}
+
+#ssb-modal .ssb-shelf-search-row .ssb-multifilter-wrap {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+#ssb-modal #ssb-filter-trigger {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    flex-shrink: 0;
+}
+
+#ssb-modal #ssb-search-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: 10px;
+    box-sizing: border-box;
+    line-height: normal;
+}
+
+.ssb-view-seg-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 36px;
+    padding: 3px;
+    border-radius: 10px;
+    border: 1px solid var(--ssb-border);
+    background: var(--ssb-bg-input, var(--ssb-bg-soft));
+    box-sizing: border-box;
+    flex-shrink: 0;
+}
+
+.ssb-view-seg-btn {
+    width: 30px;
+    height: 28px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--ssb-text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease;
+    box-shadow: none !important;
+}
+
+.ssb-view-seg-btn:hover {
+    color: var(--ssb-text);
+    background: var(--ssb-bg-hover);
+}
+
+.ssb-view-seg-btn.active {
+    background: var(--ssb-accent);
+    color: #ffffff;
+}
+
+/* 下排 4 列快捷操作栏与搜索行左右严格齐平、统一高度 34px */
+.ssb-shelf-quick-row.ssb-shelf-quick-4 {
+    margin-top: 0 !important;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.ssb-shelf-quick-row.ssb-shelf-quick-4 .ssb-btn {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 6px;
+    border-radius: 9px;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    box-sizing: border-box;
+}
+
+/* 2. 修复指令台日间主题色差断层与区域间隔 + 极细透明滚动条 */
+.ssb-prompts-top-bar {
+    padding: 10px 14px !important;
+    gap: 8px !important;
+    background: transparent !important;
+    border-bottom: 1px solid var(--ssb-border);
+    box-sizing: border-box;
+}
+
+.ssb-prompts-top-bar .ssb-btn {
+    height: 34px;
+    min-height: 34px;
+    border-radius: 9px;
+    box-sizing: border-box;
+}
+
+.ssb-composer-section,
+.ssb-theme-scope[data-style="liquid"] .ssb-composer-section {
+    padding: 12px 14px !important;
+    gap: 10px !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-bottom: 1px solid var(--ssb-border);
+    box-sizing: border-box;
+}
+
+.ssb-composer-section .ssb-deck-bar {
+    margin: 0;
+    padding: 0;
+}
+
+.ssb-template-deck,
+.ssb-theme-scope[data-style="liquid"] .ssb-template-deck {
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+.ssb-prompts-column,
+#ssb-panel-stories .ssb-list,
+.ssb-right-cards {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+}
+
+.ssb-prompts-column:hover,
+#ssb-panel-stories .ssb-list:hover,
+.ssb-right-cards:hover {
+    scrollbar-color: var(--ssb-border-strong) transparent;
+}
+
+.ssb-prompts-column::-webkit-scrollbar,
+#ssb-panel-stories .ssb-list::-webkit-scrollbar,
+.ssb-right-cards::-webkit-scrollbar {
+    width: 3px;
+    height: 3px;
+}
+
+.ssb-prompts-column::-webkit-scrollbar-track,
+#ssb-panel-stories .ssb-list::-webkit-scrollbar-track,
+.ssb-right-cards::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.ssb-prompts-column::-webkit-scrollbar-thumb,
+#ssb-panel-stories .ssb-list::-webkit-scrollbar-thumb,
+.ssb-right-cards::-webkit-scrollbar-thumb {
+    background: transparent;
+    border-radius: 999px;
+}
+
+.ssb-prompts-column:hover::-webkit-scrollbar-thumb,
+#ssb-panel-stories .ssb-list:hover::-webkit-scrollbar-thumb,
+.ssb-right-cards:hover::-webkit-scrollbar-thumb {
+    background: var(--ssb-border-strong);
+}
+
+/* 3. 双列书架卡片 5 快捷图标防挤压适配 */
+.ssb-book-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-width: 0;
+}
+
+.ssb-book-card-char-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+}
+
+.ssb-book-char-band {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ssb-card-quick-ops {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 1px;
+    flex-shrink: 0;
+}
+
+.ssb-book-card .ssb-quick-icon-btn {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+    #ssb-panel-stories .ssb-sidebar,
+    #ssb-panel-stories.hall-mode .ssb-sidebar {
+        border-right: none !important;
+    }
+    #ssb-panel-stories .ssb-list,
+    #ssb-panel-stories.hall-mode:not(.hall-reading) .ssb-list {
+        padding: 10px 14px 16px !important;
+    }
+}
+
+@media (max-width: 480px) {
     .ssb-shelf-quick-row.ssb-shelf-quick-4 {
-        gap: 4px;
+        gap: 6px;
     }
     .ssb-shelf-quick-row.ssb-shelf-quick-4 .ssb-btn {
         font-size: 11.5px;
-        padding: 6px 2px;
+        padding: 0 3px;
+        gap: 3px;
+    }
+    .ssb-book-card {
+        padding: 10px 9px;
+    }
+    .ssb-book-card-top {
+        gap: 2px;
+    }
+    .ssb-book-char-band {
+        max-width: 56px;
+        font-size: 10px;
+        padding: 1px 4px;
+    }
+    .ssb-book-card .ssb-quick-icon-btn {
+        width: 20px;
+        height: 20px;
     }
 }

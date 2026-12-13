@@ -2918,9 +2918,10 @@ ${articlesHtml}
         $('.ssb-view-pill').removeClass('active');
         const shelfVMode = app.shelfViewMode || 'hall';
         $(`.ssb-view-pill[data-vmode="${shelfVMode}"]`).addClass('active');
-        $('#ssb-toggle-shelf-view')
-            .html(iconSvg(shelfVMode === 'hall' ? 'grid' : 'list', 'ssb-icon-xs'))
-            .attr('title', shelfVMode === 'hall' ? '当前：书籍卡片（点击切换详细列表）' : '当前：详细列表（点击切换书籍卡片）');
+        $('#ssb-toggle-shelf-view .ssb-view-seg-btn').each(function () {
+            const isAct = $(this).data('vmode') === shelfVMode;
+            $(this).toggleClass('active', isAct).attr('aria-pressed', isAct ? 'true' : 'false');
+        });
     }
 
     function toggleDayNight() {
@@ -3894,9 +3895,11 @@ ${articlesHtml}
         $panel.toggleClass('hall-mode', isHallMode);
         $panel.toggleClass('hall-reading', isHallMode && state.hallReadingOpen);
         $panel.toggleClass('immersive-reader', !isHallMode && Boolean(app.immersiveSidebarHidden));
-        $('#ssb-toggle-shelf-view')
-            .html(iconSvg(isHallMode ? 'grid' : 'list', 'ssb-icon-xs'))
-            .attr('title', isHallMode ? '当前：书籍卡片（点击切换详细列表）' : '当前：详细列表（点击切换书籍卡片）');
+        const curVMode = isHallMode ? 'hall' : 'split';
+        $('#ssb-toggle-shelf-view .ssb-view-seg-btn').each(function () {
+            const isAct = $(this).data('vmode') === curVMode;
+            $(this).toggleClass('active', isAct).attr('aria-pressed', isAct ? 'true' : 'false');
+        });
         updateModalReadingClasses();
 
         renderMultiFilterUI();
@@ -3943,6 +3946,7 @@ ${articlesHtml}
                                 </div>
                                 <div class="ssb-card-quick-ops">
                                     <button type="button" class="ssb-quick-icon-btn" data-qact="edit" title="直接编辑本篇">${iconSvg('edit', 'ssb-icon-xs')}</button>
+                                    <button type="button" class="ssb-quick-icon-btn" data-qact="export" title="导出此篇番外">${iconSvg('download', 'ssb-icon-xs')}</button>
                                     <button type="button" class="ssb-quick-icon-btn" data-qact="tag" title="设置分类标签">${iconSvg('tag', 'ssb-icon-xs')}</button>
                                     <button type="button" class="ssb-quick-icon-btn ${story.favorite ? 'is-fav' : ''}" data-qact="fav" title="星标收藏">${iconSvg(story.favorite ? 'starFilled' : 'star', 'ssb-icon-xs')}</button>
                                     <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除此篇">${iconSvg('trash', 'ssb-icon-xs')}</button>
@@ -3988,6 +3992,10 @@ ${articlesHtml}
                         updateModalReadingClasses();
                         renderStoriesPanel();
                     });
+                    $book.on('click', '[data-qact="export"]', (e) => {
+                        e.stopPropagation();
+                        openExportSheet('single', story);
+                    });
                     $book.on('click', '[data-qact="fav"]', async (e) => {
                         e.stopPropagation();
                         story.favorite = !story.favorite;
@@ -4015,6 +4023,7 @@ ${articlesHtml}
                                 </div>
                                 <div class="ssb-card-quick-ops">
                                     <button type="button" class="ssb-quick-icon-btn" data-qact="edit" title="直接编辑本篇">${iconSvg('edit', 'ssb-icon-xs')}</button>
+                                    <button type="button" class="ssb-quick-icon-btn" data-qact="export" title="导出此篇番外">${iconSvg('download', 'ssb-icon-xs')}</button>
                                     <button type="button" class="ssb-quick-icon-btn" data-qact="tag" title="分类标签">${iconSvg('tag', 'ssb-icon-xs')}</button>
                                     <button type="button" class="ssb-quick-icon-btn ${story.favorite ? 'is-fav' : ''}" data-qact="fav" title="收藏">${iconSvg(story.favorite ? 'starFilled' : 'star', 'ssb-icon-xs')}</button>
                                     <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除">${iconSvg('trash', 'ssb-icon-xs')}</button>
@@ -4056,6 +4065,10 @@ ${articlesHtml}
                         $panel.addClass('mobile-reading hall-reading');
                         updateModalReadingClasses();
                         renderStoriesPanel();
+                    });
+                    $item.on('click', '[data-qact="export"]', (e) => {
+                        e.stopPropagation();
+                        openExportSheet('single', story);
                     });
                     $item.on('click', '[data-qact="fav"]', async (e) => {
                         e.stopPropagation();
@@ -6121,7 +6134,7 @@ ${articlesHtml}
             /* 1. 顶部与主界面精简（参考 ui.html / p1） */
             #ssb-modal .ssb-header { padding: 10px 14px; min-height: 46px; }
             #ssb-modal .ssb-capture-bar { padding: 0 14px 10px; }
-            #ssb-modal .ssb-sidebar-tools { padding: 10px 14px 6px; gap: 8px; }
+            #ssb-modal .ssb-sidebar-tools { padding: 10px 14px; gap: 8px; }
             #ssb-modal .ssb-shelf-search-row { display: flex; align-items: center; gap: 8px; width: 100%; }
             #ssb-modal .ssb-shelf-search-row .ssb-input { flex: 1; min-width: 0; border-radius: 10px; }
 
@@ -6730,9 +6743,10 @@ ${articlesHtml}
                                             <div class="ssb-multifilter-dropdown" id="ssb-multifilter-dropdown"></div>
                                         </div>
                                         <input class="ssb-input" id="ssb-search-input" placeholder="搜索番外标题、角色或标签..." />
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-shelf-view" title="切换详细列表 / 书籍卡片">
-                                            ${iconSvg('list', 'ssb-icon-xs')}
-                                        </button>
+                                        <div class="ssb-view-seg-switch" id="ssb-toggle-shelf-view" role="group" aria-label="切换书架或列表视图">
+                                            <button type="button" class="ssb-view-seg-btn active" data-vmode="hall" title="书籍卡片视图" aria-pressed="true">${iconSvg('grid', 'ssb-icon-xs')}</button>
+                                            <button type="button" class="ssb-view-seg-btn" data-vmode="split" title="详细列表视图" aria-pressed="false">${iconSvg('list', 'ssb-icon-xs')}</button>
+                                        </div>
                                     </div>
                                     <div class="ssb-shelf-quick-row ssb-shelf-quick-4">
                                         <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复">${iconSvg('bolt', 'ssb-icon-xs')}<span>补抓</span></button>
@@ -7002,9 +7016,11 @@ ${articlesHtml}
             e.stopPropagation();
             openFloatingReader(state.selectedStoryId);
         });
-        $('#ssb-toggle-shelf-view').on('click', () => {
+        $('#ssb-toggle-shelf-view').on('click', '.ssb-view-seg-btn', function () {
+            const targetMode = $(this).data('vmode');
             const app = getSettings().appearance;
-            app.shelfViewMode = app.shelfViewMode === 'hall' ? 'split' : 'hall';
+            const curMode = app.shelfViewMode || 'hall';
+            app.shelfViewMode = targetMode === curMode ? (curMode === 'hall' ? 'split' : 'hall') : targetMode;
             if (app.shelfViewMode === 'hall') state.hallReadingOpen = false;
             saveGlobalSettings();
             applyAppearance();
