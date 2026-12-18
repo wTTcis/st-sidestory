@@ -6,7 +6,9 @@
 
 ## 📖 先试读一篇 · V3.4 交互预览
 
-[下载单文件 HTML](https://raw.githubusercontent.com/wTTcis/st-sidestory/preview/v3.4/preview/v3.4/番外录-V3.4交互原型.html) · [查看预览源码与构建说明](preview/v3.4/) · [回到正式版](https://github.com/wTTcis/st-sidestory/tree/main)
+[下载单文件 HTML](https://raw.githubusercontent.com/wTTcis/st-sidestory/preview/v3.4/preview/v3.4/番外录-V3.4交互原型.html) · [查看预览源码与构建说明](https://github.com/wTTcis/st-sidestory/tree/preview/v3.4/preview/v3.4) · [回到正式版](https://github.com/wTTcis/st-sidestory/tree/main)
+
+> **版本提示**：`main` 分支现已正式更新至 **V3.4** 版本，SillyTavern 可直接拉取更新。
 
 把 HTML 保存到本地，用浏览器打开就能试读，无需启动酒馆。预览使用示例藏书和模拟对话，数据保存在当前浏览器中，不会读写真实聊天。正式版的安装与更新方法见下文第二节。
 
