@@ -6146,7 +6146,10 @@ details[open] > summary .ssb-fold-arrow {
  * V3.4 UI Scoped Styles
  * ========================================================= */
 #ssb-modal, #ssb-modal *, #ssb-modal *::before, #ssb-modal *::after { box-sizing: border-box; }
-#ssb-modal :is(#vbox, #cap-note, .title-assist, .bar33, .hero33, .item33, #v-pbar, #swatch34) button:not(.ssb-btn):not(.ssb-close-btn) { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+#ssb-modal :where(#vbox, #cap-note, .title-assist, .bar33, .hero33, .item33, #v-pbar, #swatch34) button:where(:not(.ssb-btn):not(.ssb-close-btn)) { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+#ssb-modal .hero33 .go33{background:var(--tint)!important;color:var(--paper)!important;border:0!important}
+#ssb-modal .bar33 #grab33{background:var(--soft)!important;color:var(--ink)!important;border-radius:8px}
+#ssb-modal .bar33 .on{color:var(--ink)!important;font-weight:700}
 /* --- drafts --- */
 /* Scoped preview-v3 focus editor */
 #ssb-modal .ssb-preview-editor { position:relative; display:flex; flex-direction:column; min-height:0; }

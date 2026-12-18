@@ -2898,7 +2898,7 @@ ${articlesHtml}
         const stStyle = getComputedStyle(stMesEl);
         const resolvedFont =
             app.fontFamily === 'follow'
-                ? rootFontVar || stStyle.fontFamily || FONT_FAMILIES.follow
+                ? (document.querySelector('#chat .mes_text') ? stStyle.fontFamily : '') || rootFontVar || stStyle.fontFamily || FONT_FAMILIES.follow
                 : FONT_FAMILIES[app.fontFamily] || FONT_FAMILIES.serif;
 
         const isDarkNow = applyThemeVarsToScope(modalEl, app, palette, resolvedFont);
