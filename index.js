@@ -815,6 +815,8 @@
         inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
         smartphone: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
         check: '<path d="M20 6 9 17l-5-5"/>',
+        bookmark: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
+        plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
     };
 
     function iconSvg(name, extraClass = '') {
@@ -2286,7 +2288,7 @@ ${articlesHtml}
             ];
             const payload = {
                 type: 'SideStoryBox_Prompts',
-                version: '3.0.0',
+                version: '3.4.0',
                 exportedAt: formatNow(),
                 templates,
                 prompts,
@@ -2369,7 +2371,7 @@ ${articlesHtml}
                     if (!hasPrContent(item.content)) {
                         cfg.prompts.push({
                             id: item.id || `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-                            title: item.title || '导入专项指令',
+                            title: item.title || titlesOf(item.content)[0] || '导入专项指令',
                             content: item.content,
                         });
                         addedPr++;
@@ -2390,7 +2392,7 @@ ${articlesHtml}
                 if (p && p.content && !hasPrContent(p.content)) {
                     cfg.prompts.push({
                         id: p.id || `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-                        title: p.title || '导入专项指令',
+                        title: p.title || titlesOf(p.content)[0] || '导入专项指令',
                         content: p.content,
                     });
                     addedPr++;
@@ -2524,7 +2526,7 @@ ${articlesHtml}
             settings: null,
             // 附带酒馆侧扩展配置以便双向往返不丢分组和标签定义
             sideStoryBoxExt: {
-                version: '3.0.0',
+                version: '3.4.0',
                 tagCategories: cfg.tagCategories,
                 regexGroups: cfg.regexGroups,
                 composer: cfg.composer,
@@ -2539,7 +2541,7 @@ ${articlesHtml}
         return JSON.stringify(
             {
                 app: 'SideStoryBox',
-                version: '3.0.0',
+                version: '3.4.0',
                 exportedAt: formatNow(),
                 stories: state.stories,
                 tagCategories: cfg.tagCategories,
@@ -2882,6 +2884,7 @@ ${articlesHtml}
         $('.ssb-book-content').toggleClass('no-indent', !app.paragraphIndent);
 
         $('#ssb-daynight-btn').html(isDarkNow ? iconSvg('sun') : iconSvg('moon'));
+        $('#ssb-daynight-btn,#ssb-hud-daynight-btn').attr({'aria-label': isDarkNow ? '切换到日间' : '切换到夜间', title: isDarkNow ? '切换到日间' : '切换到夜间'}).html(iconSvg(isDarkNow ? 'sun' : 'moon'));
         const curThemeMeta = THEMES.find((t) => t.id === app.theme);
         const shortLabel = isFollow ? '跟随' : (curThemeMeta?.shortName || curThemeMeta?.name || '主题');
         $('#ssb-shelf-theme-name').text(shortLabel);
@@ -2958,6 +2961,15 @@ ${articlesHtml}
     function toggleDayNight() {
         const cfg = getSettings();
         const app = cfg.appearance;
+        if (app.return34 && app.return34 === app.theme) {
+            app.return34 = null;
+            app.theme = 'follow-st';
+            app.customThemeBg = '';
+            saveGlobalSettings();
+            applyAppearance();
+            return;
+        }
+        const remember34 = app.theme === 'follow-st';
         const curThemeMeta = THEMES.find((t) => t.id === app.theme);
         const currentlyDark =
             app.theme === 'follow-st'
@@ -2973,6 +2985,7 @@ ${articlesHtml}
             app.theme = (curThemeMeta && curThemeMeta.pairId) || app.lastDarkTheme || 'liquid-dark';
             app.lastDarkTheme = app.theme;
         }
+        app.return34 = remember34 ? app.theme : null;
         app.customThemeBg = '';
         saveGlobalSettings();
         applyAppearance();
@@ -3068,12 +3081,12 @@ ${articlesHtml}
             state.stories.unshift(newStory);
             state.selectedStoryId = newStory.id;
             state.editingStory = false;
-            notify(
-                'success',
-                modelName
-                    ? `已收录至书架（模型：${modelName}），可安全删除原楼层`
-                    : '已收录至全局书架，可手动删除原楼层'
-            );
+            captureNotice(newStory, isManual);
+
+
+
+
+
             if ($('#ssb-modal-overlay').hasClass('open')) {
                 renderAll();
             }
@@ -3091,7 +3104,7 @@ ${articlesHtml}
         state.captureEnabled = Boolean(flag);
         state.lastCapturedHash = '';
         syncCaptureUI();
-        notify('info', state.captureEnabled ? '番外自动抓取已开启' : '番外自动抓取已关闭');
+        banner(state.captureEnabled ? '自动抓取已开启 · 新回复将自动收录' : '自动抓取已关闭 · 可使用补抓');
     }
 
     function syncCaptureUI() {
@@ -3099,6 +3112,7 @@ ${articlesHtml}
         $('#ssb-capture-badge').toggleClass('active', on);
         const $sw = $('#ssb-modal-capture-switch').toggleClass('on', on);
         $sw.attr('title', on ? '自动抓取：已开启（点击暂停）' : '自动抓取：已关闭（点击开启）');
+        syncBadge();
         $('#ssb-ext-capture-toggle').prop('checked', on);
     }
 
@@ -3143,7 +3157,7 @@ ${articlesHtml}
         const q = state.searchQuery.trim().toLowerCase();
         const filters = state.selectedFilters;
 
-        return state.stories.filter((s) => {
+        return order32(state.stories.filter((s) => {
             if (filters.length > 0) {
                 if (state.filterLogic === 'AND') {
                     const allHit = filters.every((fk) => storyMatchesSingleFilter(s, fk, curChar));
@@ -3163,7 +3177,7 @@ ${articlesHtml}
                 (s.content || '').toLowerCase().includes(q) ||
                 (s.promptText || '').toLowerCase().includes(q)
             );
-        });
+        }));
     }
 
     function toggleFilterSelection(filterKey) {
@@ -3208,7 +3222,7 @@ ${articlesHtml}
 
     function startAutoScroll(target = 'main') {
         const app = getSettings().appearance;
-        if (app.readingMode === 'paged') {
+        if (app.readingMode !== 'scroll') {
             app.readingMode = 'scroll';
             saveGlobalSettings();
             applyAppearance();
@@ -3352,6 +3366,7 @@ ${articlesHtml}
         const hide = !state.hudVisible;
         $('#ssb-story-reader .ssb-reader-hud-top, #ssb-story-reader .ssb-reader-hud-bottom').toggleClass('ssb-hud-hidden', hide);
         $('#ssb-para-bm-popover').remove();
+        $('#ssb-modal').toggleClass('v-hidden', hide);
     }
 
     function ensureStoryBookmarks(story) {
@@ -3889,9 +3904,10 @@ ${articlesHtml}
 
     async function deleteStoryDirectly(story) {
         if (!story) return;
-        if (!confirm(`确定要从全局书架删除《${story.title}》吗？此操作不可撤销。`)) return;
+        if (!confirm(`确定要从全局书架删除《${story.title}》吗？`)) return;
         await dbDeleteStory(story.id);
         state.stories = state.stories.filter((s) => s.id !== story.id);
+        banner('已删除 · ' + story.title, '撤销', async () => { await dbPutStory(story); state.stories.unshift(story); renderAll(); });
         state.batchSelectedIds.delete(story.id);
         if (state.selectedStoryId === story.id) {
             state.selectedStoryId = state.stories[0]?.id || null;
@@ -3902,7 +3918,7 @@ ${articlesHtml}
             state.floatReader.storyId = state.stories[0]?.id || null;
             if (state.floatReader.open) renderFloatingReader();
         }
-        notify('info', `已删除《${story.title}》`);
+
         renderAll();
     }
 
@@ -3918,6 +3934,7 @@ ${articlesHtml}
     }
 
     function renderStoriesPanel() {
+        previewExitEditor(); $('#ssb-story-reader').removeClass('ssb-preview-editor');
         const cfg = getSettings();
         const app = cfg.appearance;
         const isHallMode = (app.shelfViewMode || 'hall') === 'hall';
@@ -4122,6 +4139,7 @@ ${articlesHtml}
         }
 
         // 移动端大厅网格尚未点开某本书时无需重绘阅读器；桌面端（>=900px）始终右侧同步预览
+        previewCovers(filtered);
         if (isHallMode && !state.hallReadingOpen && window.innerWidth < 900) {
             return;
         }
@@ -4245,10 +4263,12 @@ ${articlesHtml}
                 current.content = $('#ssb-edit-content').val();
                 current.hash = computeContentHash(current.content);
                 await dbPutStory(current);
+                previewDraftDrop(current.id);
                 state.editingStory = false;
                 notify('success', '番外修改已保存');
                 renderStoriesPanel();
             });
+            previewStoryEditor(current);
             return;
         }
 
@@ -4295,7 +4315,8 @@ ${articlesHtml}
         const isSimPaged = app.readingMode === 'sim-paged';
         const isPaged = app.readingMode === 'paged' || isSimPaged;
         const readModeLabel = isSimPaged ? '仿真翻页' : isPaged ? '左右翻页' : '上下滚动';
-        const renderedRawHtml = renderStoryContent(current.content, state.readerRegexOverride !== '__OFF__', current.character);
+        const heading32 = title32(current);
+        const renderedRawHtml = renderStoryContent(heading32.body, state.readerRegexOverride !== '__OFF__', current.character);
         const renderedBodyHtml = decorateReaderParagraphsWithBookmarks(renderedRawHtml, ensureStoryBookmarks(current));
         const bmCount = ensureStoryBookmarks(current).length;
         const pctNow = Math.round((current.scrollProgress || 0) * 100);
@@ -4336,6 +4357,7 @@ ${articlesHtml}
                 <span class="ssb-hud-title">${escapeHtml(current.title)}</span>
                 <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-tag" title="设置分类标签">${iconSvg('tag')}</button>
+                    <button type="button" class="ssb-btn ssb-btn-sm" id="v-readfloat" data-v="float" title="悬浮窗">${iconSvg("float")}</button>
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-copy" title="复制正文">${iconSvg('copy')}</button>
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-edit" title="编辑本篇番外">${iconSvg('edit')}</button>
                     <button type="button" class="ssb-btn ssb-btn-sm ${state.desktopFsMode === 'native' ? 'ssb-btn-soft' : ''}" id="ssb-btn-native-fs" title="${state.desktopFsMode === 'native' ? '切回网页全屏' : '真全屏（占满显示器）'}" style="${state.desktopFullscreen && window.innerWidth > 768 ? '' : 'display:none;'}">${iconSvg('monitor')}</button>
@@ -4378,7 +4400,9 @@ ${articlesHtml}
         `);
 
         refreshCustomPickers();
+        previewReader(current, rxSelectOptions, isPaged);
         hydrateShadowIslands($reader[0]);
+        mount32(current, heading32);
 
         if (isPaged) {
             setupPagedReaderEngine($('#ssb-main-paged-stage'), current, false);
@@ -4474,6 +4498,7 @@ ${articlesHtml}
             state.editingStory = true;
             renderStoriesPanel();
             setTimeout(() => document.getElementById('ssb-edit-prompt')?.focus(), 80);
+            if ($('#ssb-edit-prompt').closest('.ssb-edit-field').hasClass('is-collapsed')) $('.ssb-preview-fold').click();
         });
         $('#ssb-hud-prev-story').on('click', (e) => {
             e.stopPropagation();
@@ -4496,6 +4521,7 @@ ${articlesHtml}
         });
         $('#ssb-btn-immersive-hide').on('click', (e) => {
             e.stopPropagation();
+            previewFullscreen(); return;
             if (window.innerWidth > 768) {
                 setDesktopReaderFullscreen(state.desktopFullscreen ? 'none' : 'web');
             } else {
@@ -4997,7 +5023,7 @@ ${articlesHtml}
                 await dbPutStory(st);
             }
             renderStoryTaggingModal();
-            renderStoriesPanel();
+            if (state.editingStory) { $('#ssb-edit-open-tags').text((targets[0]?.tags?.length || 0) + ' 个标签'); } else renderStoriesPanel();
         });
 
         $body.off('click', '[data-tadd]').on('click', '[data-tadd]', function () {
@@ -5016,7 +5042,7 @@ ${articlesHtml}
                 });
                 saveGlobalSettings();
                 renderStoryTaggingModal();
-                renderStoriesPanel();
+            if (state.editingStory) { $('#ssb-edit-open-tags').text((targets[0]?.tags?.length || 0) + ' 个标签'); } else renderStoriesPanel();
             }
         });
     }
@@ -5356,6 +5382,7 @@ ${articlesHtml}
         }
 
         if (!cfg.prompts.length) {
+            previewPrompts();
             $cards.html(`<div class="ssb-empty">专项指令库为空<br/>可在阅读番外时点击「入库指令」一键沉淀历史好指令，或在左侧粘贴新建。</div>`);
             return;
         }
@@ -5395,9 +5422,9 @@ ${articlesHtml}
             });
             $card.on('click', '[data-act="copy"]', async () => {
                 const ok = await copyText(p.content);
-                cfg.activePromptId = p.id;
-                saveGlobalSettings();
-                renderPromptsPanel();
+
+
+
                 notify(ok ? 'success' : 'error', ok ? '已复制指令' : '复制失败');
             });
             $card.on('click', '[data-act="exp-one"]', () => {
@@ -5435,6 +5462,7 @@ ${articlesHtml}
 
             $cards.append($card);
         });
+        previewPrompts();
     }
 
     function openRegexCleanSheet(onApply) {
@@ -5693,9 +5721,11 @@ ${articlesHtml}
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="up" ${globalIdx <= 0 ? 'disabled' : ''}>↑</button>
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="down" ${globalIdx >= cfg.regexRules.length - 1 ? 'disabled' : ''}>↓</button>
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="edit">编辑</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="clone">复制</button>
                             <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-act="delete">删除</button>
                         </div>
                     </div>
+                    <div class="v-tags">${(Array.isArray(rule.tags) ? rule.tags : []).map((t) => `<i>${escapeHtml(t)}</i>`).join("")}</div>
                     <div class="ssb-rx-field-label">查找正则</div>
                     <div class="ssb-card-code">${escapeHtml(rule.pattern)}</div>
                     ${replacePreview}
@@ -5720,9 +5750,11 @@ ${articlesHtml}
                 saveGlobalSettings();
                 renderRegexPanel();
             });
+            $card.on('click', '[data-act="clone"]', () => { cfg.regexRules.push({ ...rule, id: 'rx_' + Date.now(), name: rule.name + ' · 副本', enabled: false }); saveGlobalSettings(); renderRegexPanel(); tell('已复制为停用规则'); });
             $card.on('click', '[data-act="edit"]', () => {
                 state.editingRegexId = rule.id;
                 $('#ssb-rx-name').val(rule.name);
+                $('#v-rxtags').val((rule.tags || []).join('，')); $('#ssb-panel-regex').addClass('v-rxedit'); setTimeout(() => document.querySelector('#ssb-rx-name')?.scrollIntoView({ block: 'center' }), 30);
                 $('#ssb-rx-group-select').val(rule.groupId);
                 $('#ssb-rx-pattern').val(rule.pattern);
                 $('#ssb-rx-flags').val(rule.flags || 'gi');
@@ -5883,6 +5915,7 @@ ${articlesHtml}
 
     function resetRegexForm() {
         $('#ssb-rx-name').val('');
+        $('#v-rxtags').val('');
         $('#ssb-rx-pattern').val('');
         $('#ssb-rx-flags').val('gi');
         $('#ssb-rx-mode').val('fold');
@@ -5955,6 +5988,7 @@ ${articlesHtml}
             state.hudVisible = true;
             $('.ssb-reader-hud-top, .ssb-reader-hud-bottom').removeClass('ssb-hud-hidden');
         }
+        if (!isFs) toggleReaderHud(true);
 
         if (syncNative) {
             try {
@@ -5962,7 +5996,7 @@ ${articlesHtml}
                     const targetEl = document.getElementById('ssb-modal-overlay') || document.documentElement;
                     if (targetEl?.requestFullscreen) {
                         const ret = targetEl.requestFullscreen();
-                        if (ret && typeof ret.catch === 'function') ret.catch(() => {});
+                        if (ret && typeof ret.catch === 'function') ret.catch(() => { if (state.desktopFsMode === 'native') { state.desktopFsMode = 'web'; notify('info', '当前环境使用网页全屏'); } });
                     }
                 } else if (mode !== 'native' && document.fullscreenElement && document.exitFullscreen) {
                     const ret = document.exitFullscreen();
@@ -6025,6 +6059,7 @@ ${articlesHtml}
         if (!scope) return;
         const nodes = scope.querySelectorAll('textarea.ssb-textarea');
         nodes.forEach((ta) => {
+            if (ta.closest('#vbox')) return;
             if (ta.dataset.noExpand === '1') return;
             if (ta.parentElement && ta.parentElement.classList.contains('ssb-ta-wrap')) return;
             const wrap = document.createElement('div');
@@ -6073,12 +6108,14 @@ ${articlesHtml}
         if (saveChanges && expandEditorTargetEl) {
             const nextVal = $('#ssb-exp-ed-textarea').val() ?? '';
             $(expandEditorTargetEl).val(nextVal).trigger('input').trigger('change');
+            expandEditorTargetEl.dispatchEvent(new Event('input', { bubbles: true }));
         }
         expandEditorTargetEl = null;
         $('#ssb-expand-editor-backdrop').removeClass('open');
     }
 
     function closeModal() {
+        previewExitEditor();
         if (state.composerFloating) {
             setComposerFloating(false);
         }
@@ -6292,7 +6329,7 @@ ${articlesHtml}
             const $extDrawer = $(`
                 <div class="inline-drawer" id="ssb-ext-drawer">
                     <div class="inline-drawer-toggle inline-drawer-header">
-                        <b>番外录 (SideStory Box v3.0)</b>
+                        <b>番外录 (SideStory Box v3.4)</b>
                         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                     </div>
                     <div class="inline-drawer-content">
@@ -7177,6 +7214,7 @@ ${articlesHtml}
                                             </div>
                                         </div>
 
+                                        <input class="ssb-input" id="v-rxtags" placeholder="规则标签，逗号分隔" aria-label="规则标签" />
                                         <label class="ssb-form-label">查找正则表达式（Find Regex）</label>
                                         <textarea class="ssb-textarea" id="ssb-rx-pattern" rows="2" placeholder="例如：<letter title=&quot;(.*?)&quot;>([\\s\\S]*?)</letter>"></textarea>
 
@@ -7578,6 +7616,7 @@ ${articlesHtml}
                     ? Math.max(1.4, Math.min(2.4, Number((stLineHeightRaw / stFontSize).toFixed(2))))
                     : 1.85;
 
+            cfg.appearance.return34 = null;
             cfg.appearance.theme = 'follow-st';
             cfg.appearance.fontFamily = 'follow';
             cfg.appearance.fontSize = Math.max(13, Math.min(24, stFontSize));
@@ -8080,7 +8119,7 @@ ${articlesHtml}
         $('#ssb-comp-save-prompt').on('click', () => {
             const composed = buildComposedPromptText();
             if (!composed.trim()) return notify('warning', '组合内容为空');
-            const title = prompt('将组合结果存入【专项指令库】— 请输入指令标题：', `组合番外指令 #${getSettings().prompts.length + 1}`);
+            const title = prompt('将组合结果存入【专项指令库】— 请输入指令标题：', titlesOf(composed)[0] || `组合番外指令 #${getSettings().prompts.length + 1}`);
             if (!title) return;
             const cfg = getSettings();
             cfg.prompts.unshift({
@@ -8387,6 +8426,7 @@ ${articlesHtml}
                 const target = cfg.regexRules.find((r) => r.id === state.editingRegexId);
                 if (target) {
                     target.name = name;
+                    target.tags = pTags($('#v-rxtags').val());
                     target.groupId = groupId;
                     target.pattern = pattern;
                     target.flags = flags;
@@ -8401,6 +8441,7 @@ ${articlesHtml}
                     id: `rx_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                     groupId,
                     name,
+                    tags: pTags($('#v-rxtags').val()),
                     pattern,
                     flags,
                     mode,
@@ -8473,6 +8514,7 @@ ${articlesHtml}
 
         // 主 Tab 切换
         $('.ssb-tab').on('click', function () {
+            state.editingStory = false; previewExitEditor(); state.hudVisible = true;
             stopAutoScroll();
             state.activeTab = $(this).data('tab');
             renderAll();
@@ -8521,12 +8563,927 @@ ${articlesHtml}
         }
     }
 
+const artColors=[['#f5ded5','#c36b61','#422a39','#fff1d5'],['#20364c','#577692','#0f1b33','#fae6bc'],['#f1e7cd','#809584','#213e36','#dd8e65'],['#e4d8ec','#9279aa','#302643','#fff0d3'],['#f0d3a2','#c37b46','#5c3327','#fff2ca'],['#cae1e5','#598699','#1d3642','#fff3db']]
+let v34ArtUid=0
+function art(n,wide=false,colored=false){
+const id='sc'+ ++v34ArtUid, W=wide?380:90, H=wide?166:120
+let v=299+n*43
+const rnd=()=>((v=Math.imul(v,1664525)+1013904223>>>0)/4294967296)
+let [sky,mid,base,sun]=wide&&!colored?['color-mix(in srgb,var(--paper) 90%,var(--tint))','color-mix(in srgb,var(--tint) 65%,var(--paper))','color-mix(in srgb,var(--ink) 72%,var(--tint))','var(--tint)']:artColors[n%6]
+const nightScene=wide&&!colored
+if(nightScene){base='var(--ridge34,'+base+')';mid='var(--hills34,'+mid+')';sky='var(--sky34,'+sky+')'}
+let s=`<svg class="art" aria-hidden="true" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="${id}" x2="0" y2="1"><stop stop-color="${sky}"/><stop offset=".64" stop-color="${mid}" stop-opacity=".42"/><stop offset="1" stop-color="${sky}"/></linearGradient></defs><path fill="${sky}" d="M0 0h${W}v${H}H0z"/><path fill="url(#${id})" d="M0 0h${W}v${H}H0z"/>`
+const cx=wide?307:n%2?34:60,cy=wide?40:34
+if(nightScene)s+='<g class="moon34"><path fill="var(--moon34)" d="M312 20a20 20 0 1 0 15 30 17 17 0 0 1-15-30Z"/><g fill="var(--moon34)" opacity=".64"><circle cx="283" cy="15" r="1"/><circle cx="338" cy="28" r="1.2"/><circle cx="230" cy="25" r=".9"/><circle cx="273" cy="46" r="1.1"/><path d="M265 14l1 4 4 1-4 1-1 4-1-4-4-1 4-1Z"/></g></g>'
+s+=`<circle class="${nightScene?'sun34':''}" cx="${cx}" cy="${cy}" r="${wide?24:15}" fill="${sun}" opacity="${wide?.8:1}"/>`
+if(!wide&&n%2) for(let i=0;i<39;i++)s+=`<circle cx="${rnd()*W}" cy="${rnd()*57}" r="${rnd()*.77}" fill="${sun}"/>`
+function pine(x,y,h,col){
+let d='M0 0'
+for(let a=1;a<=11;a++)d+=`L${(a*.022+rnd()*.1)*h} ${a*h/12}l${-a*.013*h} -1`
+return `<g fill="${col}" transform="translate(${x} ${y-h})"><path d="${d}L0 ${h}Z"/><path d="${d}L0 ${h}Z" transform="scale(-1 1)"/></g>`}
+for(let j=0;j<4;j++){
+let pts=[],b=0
+for(let x=0;x<W+2;x++){
+b=b*.85+(rnd()-.5)*2.9
+let y=wide?77+j*13+10*Math.sin(x*.042+j*2)+4*Math.sin(x*.11+j)+b-(j===3?Math.max(0,x-295)*.52:Math.max(0,x-290)*.27):60+j*12+10*Math.sin(x*.06+j+v%2*.05+n)+b
+pts.push([x,y.toFixed(1)])}
+let col=j<2?mid:base
+s+=`<g opacity="${[.35,.55,.36,.66][j]}"><path fill="${col}" d="M${pts.join(' ')}V${wide?125:120}H0Z"/>`
+if(j>1)for(let x=0;x<W;x+=2)if(!wide||x>295||x<202)s+=pine(x,+pts[x][1]+2,3+rnd()*(wide?10:7),col)
+s+='</g>'}
+if(wide){
+s+=`<path d="M0 120H380V166H0Z" fill="${sky}" opacity=".8"/>`
+for(let i=0;i<98;i++)s+=`<path d="M${rnd()*W} ${120+rnd()*46}h${rnd()*38}" stroke="${mid}" opacity="${rnd()*.55}" stroke-width=".8"/>`
+s+=`<path fill="${base}" d="M260 135q12 3 27-1l-5 4h-17zM269 134q4-8 10 0z"/><path fill="none" stroke="${base}" d="M283 131l-6 10M281 134v-5m-2 2h5"/><path d="M302 166l19-12 34-9 25-18v39z" fill="${base}"/>`
+for(let x=318;x<390;x+=4)s+=pine(x,160-(x-318)*.42,(x-316)*(.36+rnd()*.68),base)
+}else{
+for(let x=0;x<100;x+=4)s+=pine(x,124,Math.pow(Math.abs(42-x)/45,2)*35+7+rnd()*29,base)
+if(n===0||n===3)for(let i=0;i<13;i++){let x=rnd()*33,y=8+rnd()*68;s+=`<path d="M-3 95Q1 51 ${x} ${y}" stroke="${base}" stroke-width=".8" fill="none"/>`;for(let k=0;k<6;k++)s+=`<ellipse cx="${x}" cy="${y-3}" rx="2.4" ry="4" transform="rotate(${k*60} ${x} ${y})" fill="${i%2?sun:mid}" opacity=".94"/>`}}
+for(let i=0;i<4;i++)s+=`<path d="M-4-1Q-1-1 0 1Q1-2 4-2" fill="none" stroke="${base}" transform="translate(${wide?233+i*10:43+i*7} ${wide?31+Math.sin(i)*6:46+Math.sin(i)*5}) scale(${.65+rnd()*.55})"/>`
+return s+'</svg>'}
+    // =========================================================================
+    // V3.4 UI 增强与偏好底座（正式版，已剥离离线原型 Mock）
+    // =========================================================================
+    const storeKey = 'SideStoryBox.V34.';
+    const readPref = (k, d) => { try { return JSON.parse(localStorage.getItem(storeKey + k)) ?? d; } catch { return d; } };
+    const writePref = (k, v) => { try { localStorage.setItem(storeKey + k, JSON.stringify(v)); } catch {} };
+    const prefs = readPref('view', { compact: false, decor: true, cover: 'minimal', rail: 394, composer: 390 });
+    let toastTimer, selectedMark, resumeTimer;
+    let v34Initialized = false;
+
+    function tell(msg) {
+        if (!$('#ssb-modal-overlay').hasClass('open')) {
+            notify('info', msg);
+            return;
+        }
+        let toast = $('#v-toast');
+        if (!toast.length) toast = $('<div id="v-toast" role="status">').appendTo('#ssb-modal');
+        toast.text(msg).show();
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.hide(), 2100);
+    }
+
+    function applyPrefs() {
+        const modal = $('#ssb-modal');
+        modal.toggleClass('v-tight', !!prefs.compact).css({ '--v-rail': prefs.rail + 'px', '--v-comp': prefs.composer + 'px' });
+    }
+
+    function vb(id, label, icon = '', kind = '') {
+        return `<button type="button" class="ssb-btn ssb-btn-sm ${kind}" data-v="${id}" title="${escapeHtml(label)}">${icon ? iconSvg(icon, 'ssb-icon-xs') : ''}<span>${escapeHtml(label)}</span></button>`;
+    }
+
+    function vbox(title, content, big = false) {
+        vclose();
+        const layer = $('<div id="vbox"><div class="v-pane"><div class="v-top"><strong></strong><button class="ssb-close-btn" title="关闭" data-v="close">×</button></div><div class="v-inner"></div></div></div>').appendTo('#ssb-modal');
+        layer.toggleClass('v-large', big);
+        layer.find('strong').first().text(title);
+        layer.find('.v-inner').html(content);
+        layer.on('click', (e) => { if (e.target === layer[0]) vclose(); });
+        return layer;
+    }
+
+    function vclose() { $('#vbox').remove(); }
+
+    function previewCovers(list) {
+        $('#ssb-story-list').children('.ssb-book-card,.ssb-list-item').each(function (i) {
+            if (list[i]) {
+                shelfActions($(this));
+                card33($(this), list[i]);
+            }
+        });
+        home33();
+    }
+
+    function previewReader(s, options, paged) {
+        const reader = $('#ssb-story-reader');
+        $('#ssb-modal').toggleClass('v-hidden', !state.hudVisible);
+        const dark = $('#ssb-modal').attr('data-mode') === 'dark';
+        const dnLabel = dark ? '切换到日间' : '切换到夜间';
+        $('#ssb-hud-top-edit').before($('<button type="button" id="ssb-hud-daynight-btn" class="ssb-btn ssb-btn-sm">').attr({ title: dnLabel, 'aria-label': dnLabel }).html(iconSvg(dark ? 'sun' : 'moon')));
+        const header = reader.find('.ssb-book-header');
+        if (prefs.decor && !paged) header.prepend(art(2, true)).addClass('v-land');
+        $('#ssb-hud-top-tag').before(`<button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-bm" title="添加书签">${iconSvg('bookmark')}</button>`);
+        $('#ssb-hud-top-edit').after('<button type="button" class="ssb-btn ssb-btn-sm" id="v-read-more" title="阅读工具">•••</button>');
+        $('#ssb-btn-ingest-prompt').after('<button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-ingest-tpl">转模板</button>');
+        $('#ssb-hud-theme-btn span').text('排版');
+        $('#ssb-hud-theme-btn').after(`<button type="button" class="ssb-hud-nav-btn" id="ssb-btn-autoscroll">${iconSvg('play')}<span>自动阅读</span></button>`);
+        $('#ssb-btn-autoscroll').on('click', () => { if (state.autoScroll.active) stopAutoScroll(); else startAutoScroll(); });
+        $('#v-read-more').on('click', () => {
+            const view = getSettings().appearance;
+            vbox('阅读工具', `<div class="v-label">阅读方式</div><div class="v-row">${['滚动', '翻页', '仿真翻页'].map((x, j) => vb('mode' + j, x, '', view.readingMode === ['scroll', 'paged', 'sim-paged'][j] ? 'ssb-btn-primary' : '')).join('')}</div><div class="v-label">滚动速度</div><div class="v-row">${[.5, 1, 1.5, 2, 3].map((x) => vb('speed' + x, x + '×', '', state.autoScroll.speed === x ? 'ssb-btn-primary' : '')).join('')}</div><div class="v-label">本篇正则</div><select class="ssb-select" id="v-rx">${options}</select><div class="v-label">文章</div><div class="v-row">${vb('tagging', '标签', 'tag')}${vb('raw', '复制原文', 'copy')}${vb('clean', '复制精简正文', 'copy')}${vb('export', '导出', 'download')}${vb('cover', '自定义封面', 'book')}${vb('theme', '主题', 'palette')}${vb('web', '网页全屏', 'maximize')}${vb('float', '悬浮窗', 'float')}</div><input id="v-image" hidden type="file" accept="image/jpeg,image/png,image/webp">`);
+            $('#v-rx').after(vb('titles', '标题美化'));
+            $('#v-rx').on('change', function () { state.readerRegexOverride = this.value; vclose(); renderStoriesPanel(); });
+            $('#v-image').on('change', async function () {
+                const f = this.files[0];
+                if (!f) return;
+                try {
+                    const img = await createImageBitmap(f);
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 216;
+                    canvas.height = 288;
+                    const scale = Math.max(216 / img.width, 288 / img.height);
+                    const w = img.width * scale;
+                    const h = img.height * scale;
+                    canvas.getContext('2d').drawImage(img, (216 - w) / 2, (288 - h) / 2, w, h);
+                    img.close();
+                    s.v3Cover = canvas.toDataURL('image/jpeg', .85);
+                    await dbPutStory(s);
+                    prefs.cover = 'custom';
+                    writePref('view', prefs);
+                    vclose();
+                    renderStoriesPanel();
+                } catch {
+                    tell('图片无法读取');
+                }
+            });
+        });
+    }
+
+    function previewFullscreen() {
+        if (state.desktopFullscreen) { setDesktopReaderFullscreen('none'); return; }
+        setDesktopReaderFullscreen(document.fullscreenEnabled ? 'native' : 'web');
+        toggleReaderHud(false);
+    }
+
+    function viewSettings() { settings33(); }
+
+    function vact(act, el) {
+        const s = state.stories.find((t) => t.id === state.selectedStoryId);
+        if (act === 'close') return vclose();
+        if (act === 'titles') return options32();
+        if (act === 'settings') return viewSettings();
+        if (act === 'tagging') { vclose(); if (s) openStoryTaggingModal([s.id]); return; }
+        if (act === 'cover') return $('#v-image').click();
+        if (act === 'raw' || act === 'clean') {
+            if (s) copyText(act === 'raw' ? s.content : getProcessedBody(s, true)).then((ok) => tell(ok ? '已复制' : '复制失败'));
+            return vclose();
+        }
+        if (act === 'export') { vclose(); return s ? openExportSheet('single', s) : undefined; }
+        if (act === 'web') { vclose(); setDesktopReaderFullscreen('web'); toggleReaderHud(false); return; }
+        if (act === 'float') { vclose(); if (state.desktopFullscreen) setDesktopReaderFullscreen('none'); return openFloatingReader(s?.id || state.selectedStoryId); }
+        if (act === 'theme') { vclose(); return $('#ssb-appearance-btn').click(); }
+        if (act === 'bak') { vclose(); return $('#ssb-import-btn').click(); }
+        if (act === 'fav') { state.selectedFilters = state.selectedFilters.includes('__FAV__') ? [] : ['__FAV__']; vclose(); renderStoriesPanel(); return; }
+        if (act.startsWith('speed')) { state.autoScroll.speed = +act.slice(5); vclose(); tell('自动阅读 ' + state.autoScroll.speed + '×'); return; }
+        if (act.startsWith('mode')) { stopAutoScroll(); getSettings().appearance.readingMode = ['scroll', 'paged', 'sim-paged'][+act.slice(-1)]; saveGlobalSettings(); vclose(); applyAppearance(); renderStoriesPanel(); return; }
+        if (act === 'reset') { prefs.rail = 348; prefs.composer = 390; }
+        else if (act === 'art') prefs.decor = !prefs.decor;
+        else if (act.startsWith('cover')) prefs.cover = ['type', 'avatar', 'art', 'custom'][+act.slice(-1)];
+        else if (act === 'roomy' || act === 'tight') prefs.compact = act === 'tight';
+        else return libraryAct(act, el);
+        applyPrefs();
+        writePref('view', prefs);
+        if (state.activeTab === 'stories' && !state.editingStory) renderStoriesPanel();
+        viewSettings();
+    }
+
+    function vDivider(node, key) {
+        if (!node) return;
+        const drag = $('<div class="v-divider" title="拖动调整分栏宽度" role="separator" aria-orientation="vertical"></div>').appendTo(node)[0];
+        drag.onpointerdown = (e) => {
+            e.preventDefault();
+            drag.setPointerCapture(e.pointerId);
+            const a = e.clientX;
+            const w = node.getBoundingClientRect().width;
+            drag.onpointermove = (ev) => { prefs[key] = Math.min(innerWidth * .56, Math.max(280, w + ev.clientX - a)); applyPrefs(); };
+            drag.onlostpointercapture = () => { drag.onpointermove = null; writePref('view', prefs); };
+        };
+    }
+
+    function keepPosition() {
+        if (state.editingStory || state.activeTab !== 'stories' || !state.selectedStoryId) return;
+        const box = document.querySelector('#ssb-main-scroll-view');
+        if (!box || !box.clientHeight) return;
+        const top = box.getBoundingClientRect().top + 60;
+        const p = [...box.querySelectorAll('[data-para-idx]')].find((t) => t.getBoundingClientRect().bottom > top);
+        if (p) selectedMark = { id: state.selectedStoryId, idx: p.dataset.paraIdx, delta: p.getBoundingClientRect().top - top, wasTop: box.scrollTop < 3 };
+    }
+
+    function revive() {
+        clearTimeout(resumeTimer);
+        resumeTimer = setTimeout(() => {
+            const el = document.querySelector('#ssb-main-scroll-view');
+            const m = selectedMark;
+            if (!el || !m || m.id !== state.selectedStoryId) return;
+            const p = el.querySelector('[data-para-idx="' + m.idx + '"]');
+            if (m.wasTop) el.scrollTop = 0;
+            else if (p) el.scrollTop += p.getBoundingClientRect().top - el.getBoundingClientRect().top - 60 - m.delta;
+            selectedMark = null;
+        }, 100);
+    }
+
+    function initV34UI() {
+        if (v34Initialized) return;
+        v34Initialized = true;
+        jQuery('.ssb-rx-top-actions').after('<button type="button" id="v-rxedit" class="ssb-btn ssb-btn-sm">新建规则 / 测试</button>');
+        const modal = $('#ssb-modal');
+        setup33();
+        syncBadge();
+        $('.ssb-header-actions').prepend(vb('settings', '布局', 'sliders'));
+        $('#ssb-header-float-btn').attr('title', '切换悬浮窗');
+        vDivider($('.ssb-sidebar')[0], 'rail');
+        vDivider($('.ssb-composer-section')[0], 'composer');
+        modal.on('click', '[data-v]', function (e) { e.preventDefault(); e.stopPropagation(); vact(this.dataset.v, this); });
+        modal.on('click', '.ssb-rx-rule-item .ssb-card-head', function (e) {
+            if (!$(e.target).closest('button,label,input').length) $(this).closest('.ssb-rx-rule-item').toggleClass('v-expanded');
+        });
+        modal.on('click', '#ssb-panel-regex [data-act=edit]', () => {
+            $('#ssb-panel-regex').addClass('v-rxedit');
+            $('#ssb-rx-name')[0]?.scrollIntoView({ block: 'center' });
+        });
+        modal.on('click', '#v-rxedit', () => {
+            $('#ssb-panel-regex').toggleClass('v-rxedit');
+            $('#v-rxedit').text($('#ssb-panel-regex').hasClass('v-rxedit') ? '收起编辑器' : '新建规则 / 测试');
+        });
+        modal.on('click', '#ssb-prompt-cards [data-act=tocomp]', () => {
+            $('#ssb-panel-prompts').removeClass('v-foldcomp');
+            $('#v-compdrop').text('收起');
+        });
+        document.addEventListener('keydown', (e) => {
+            if (!$('#ssb-modal-overlay').hasClass('open')) return;
+            if (e.key === 'Escape' && $('#vbox').length) { e.stopImmediatePropagation(); e.preventDefault(); vclose(); }
+            else if (e.key === 'Escape' && state.editingStory) { e.stopImmediatePropagation(); $('#ssb-btn-cancel-edit').click(); }
+            if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 's' && ($('#v-edit-body').length || state.editingStory)) {
+                e.preventDefault();
+                if (state.editingStory) $('#ssb-btn-save-edit').click();
+                else $('[data-v="p-save"]').click();
+            }
+        }, true);
+        window.addEventListener('resize', () => {
+            if (!$('#ssb-modal-overlay').hasClass('open')) return;
+            if (state.activeTab === 'stories' && !state.editingStory && innerWidth >= 900 && !$('#ssb-story-reader').children().length) renderStoriesPanel();
+            if (selectedMark) revive();
+        });
+        document.addEventListener('pointerdown', (e) => {
+            if (!$('#ssb-modal-overlay').hasClass('open')) return;
+            if (e.target.closest('#ssb-header-float-btn,#ssb-btn-immersive-hide,[data-v="float"]')) keepPosition();
+        }, true);
+        applyPrefs();
+    }
+// Preview v3 story editor enhancement. Insert inside the existing module closure.
+const previewDraftMemory = new Map();
+let previewEditorHandlers = null;
+
+function previewDraftKey(id) { return `SideStoryBox.V34.draft:${String(id)}`; }
+function previewDraftStore(id, value) {
+    const key = previewDraftKey(id);
+    previewDraftMemory.set(key, value);
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* memory fallback */ }
+}
+function previewDraftRead(id) {
+    const key = previewDraftKey(id);
+    try {
+        if (typeof localStorage !== 'undefined') {
+            const raw = localStorage.getItem(key);
+            if (raw) return JSON.parse(raw);
+        }
+    } catch (_) { /* fall back to memory */ }
+    return previewDraftMemory.get(key) || null;
+}
+function previewDraftDrop(id) {
+    const key = previewDraftKey(id);
+    previewDraftMemory.delete(key);
+    try { if (typeof localStorage !== 'undefined') localStorage.removeItem(key); } catch (_) { /* memory fallback */ }
+}
+
+function previewExitEditor() {
+    if (previewEditorHandlers) {
+        clearTimeout(previewEditorHandlers.timer);
+        document.removeEventListener('input', previewEditorHandlers.input, true);
+        document.removeEventListener('click', previewEditorHandlers.click, true);
+        previewEditorHandlers = null;
+    }
+    document.documentElement.classList.remove('ssb-preview-editing');
+}
+
+function previewStoryEditor(current) {
+    if (!current || !state.editingStory) return;
+    previewExitEditor();
+    const $reader = $('#ssb-story-reader');
+    const $form = $reader.find('.ssb-edit-form-wrap');
+    if (!$form.length) return;
+    document.documentElement.classList.add('ssb-preview-editing');
+    $reader.addClass('ssb-preview-editor');
+    $form.prepend('<div class="ssb-preview-draft-notice" role="status"></div>');
+    $reader.find('#ssb-edit-title').before('<div class="ssb-preview-title-row"><span class="ssb-preview-word-count" aria-live="polite"></span></div>');
+    $reader.find('#ssb-edit-prompt').closest('.ssb-edit-field').addClass('ssb-preview-collapsible').prepend('<button type="button" class="ssb-preview-fold" aria-expanded="true">关联指令 <span>收起</span></button>');
+    $reader.find('.ssb-edit-meta-grid').addClass('ssb-preview-collapsible');
+    $reader.find('#ssb-edit-content').attr('spellcheck', 'true');
+    const fields = ['#ssb-edit-title', '#ssb-edit-char', '#ssb-edit-model', '#ssb-edit-prompt', '#ssb-edit-content'];
+    const values = () => Object.fromEntries(fields.map(sel => [sel, $reader.find(sel).val() || '']));
+    const restored = previewDraftRead(current.id);
+    if (restored && restored.values) {
+        const notice = $reader.find('.ssb-preview-draft-notice');
+        notice.html('<span>发现本地未保存草稿</span><button type="button" data-draft-act="restore">恢复</button><button type="button" data-draft-act="discard">丢弃</button>');
+    }
+    const update = () => {
+        const text = $reader.find('#ssb-edit-content').val() || '';
+        $reader.find('.ssb-preview-word-count').text(`${text.length.toLocaleString()} 字`);
+        previewDraftStore(current.id, { values: values(), updatedAt: Date.now() });
+    };
+    const input = (e) => { if ($reader[0].contains(e.target) && fields.some(s => e.target.matches(s))) update(); };
+    const click = (e) => {
+        if (!$reader[0].contains(e.target)) return;
+        const act = e.target.closest('[data-draft-act]')?.dataset.draftAct;
+        if (act === 'restore') {
+            const draft = previewDraftRead(current.id);
+            fields.forEach(sel => { if (draft?.values?.[sel] !== undefined) $reader.find(sel).val(draft.values[sel]); });
+            $reader.find('.ssb-preview-draft-notice').remove(); update();
+        } else if (act === 'discard') { previewDraftDrop(current.id); $reader.find('.ssb-preview-draft-notice').remove(); }
+        if (e.target.closest('.ssb-preview-fold')) {
+            const $btn = $(e.target.closest('.ssb-preview-fold'));
+            const collapsed = $btn.attr('aria-expanded') === 'true';
+            $btn.attr('aria-expanded', String(!collapsed)).find('span').text(collapsed ? '展开' : '收起');
+            $btn.closest('.ssb-edit-field').toggleClass('is-collapsed', collapsed);
+        }
+    };
+    document.addEventListener('input', input, true);
+    document.addEventListener('click', click, true);
+    previewEditorHandlers = { input, click, timer: 0 };
+    jQuery('.ssb-preview-word-count').text((current.content || '').length+' 字');jQuery('.ssb-preview-fold').click();
+    $reader.find('#ssb-edit-fold-clean').off('click').on('click.preview', function (e) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        openRegexCleanSheet((rules) => {
+            const original = $reader.find('#ssb-edit-content').val() || '';
+            let result = original;
+            for (const rule of rules) {
+                try {
+                    const rx = buildSafeRegex(rule.pattern, rule.flags || 'gi');
+                    result = rule.replaceString && rule.mode !== 'hide'
+                        ? runSingleRegexRule(result, rule.pattern, rule.flags || 'gi', rule.replaceString, rule.trimStrings || [])
+                        : result.replace(rx, '');
+                } catch (err) { console.warn(`[番外录] 去水正则「${rule.name}」跳过`, err); }
+            }
+            result = result.replace(/\n{3,}/g, '\n\n').trim();
+            if (result === original.trim()) return notify('info', '所选规则未命中内容');
+            const preview = $('<div class="ssb-preview-diff"><strong>效果预览</strong><pre></pre><button type="button" data-preview-act="apply">应用</button><button type="button" data-preview-act="close">取消</button></div>');
+            preview.find('pre').text(result.slice(0, 1800) + (result.length > 1800 ? '\n…（预览截断）' : ''));
+            $reader.find('.ssb-preview-diff').remove(); $reader.append(preview);
+            preview.on('click', '[data-preview-act]', function () {
+                if ($(this).data('preview-act') === 'apply') { $reader.find('#ssb-edit-content').val(result); update(); jQuery('#v-undo').remove(); jQuery('<button id="v-undo" class="ssb-btn">撤销精简</button>').insertAfter('#ssb-edit-fold-clean').on('click',function(){jQuery('#ssb-edit-content').val(original);update();this.remove()}); }
+                preview.remove();
+            });
+        });
+    });
+    $reader.find('#ssb-btn-save-edit').off('click.previewDraft').on('click.previewDraft', () => previewDraftDrop(current.id));
+}
+
+
+let pIndex=-1,pBatch=false,pChecked=new Set(),pTag='',splitStage,splitSel,splitParts
+const pTags=s=>[...new Set(String(s).split(/[,，、\s]+/).map(x=>x.trim()).filter(Boolean))]
+function previewPrompts(){
+ const cfg=getSettings(),panel=$('#ssb-panel-prompts'),cards=$('#ssb-prompt-cards')
+ if(!$('#v-pbar').length){
+ cards.before('<div id="v-pbar"></div>')
+ $('#ssb-comp-drag-handle').prepend('<button class="ssb-btn ssb-btn-sm" id="v-compdrop" data-v="foldcomp">展开</button>')
+ $('.ssb-comp-actions').prepend(vb('preview','预览','book'),vb('copycombo','复制','copy'))
+ panel.addClass('v-foldcomp')
+ }
+ const tags=[...new Set(cfg.prompts.flatMap(p=>Array.isArray(p.tags)?p.tags:[]))]
+ if(pTag&&!tags.includes(pTag))pTag=''
+ const key=$('#v-pbar')
+ key.html(`<div class="v-row"><strong>指令库</strong><select aria-label="按标签筛选" id="v-tagfilter" class="ssb-select"><option value="">全部标签</option>${tags.map(t=>'<option>'+escapeHtml(t)+'</option>').join('')}</select><span style="flex:1"></span>${vb('batch',pBatch?'完成':'批量')}${vb('new','新建','plus','ssb-btn-primary')}</div>`+(pBatch?'<div class="v-row">'+vb('checkall','全选')+vb('mass','批量编辑')+vb('masstag','打标签')+'<span id="v-count"></span></div>':''))
+ $('#v-tagfilter').val(pTag).on('change',function(){pTag=this.value;pChecked.clear();renderPromptsPanel()})
+ cards.children('.ssb-prompt-lib-card').each(function(i){
+ const card=$(this),p=cfg.prompts[i],tags=Array.isArray(p.tags)?p.tags:[]
+ card.attr('data-idx',i)
+ if(pTag&&!tags.includes(pTag)){card.remove();return}
+ card.find('[data-act=edit]').off().attr('data-v','edit').removeAttr('data-act')
+ card.off('click','[data-act="edit"]')
+ if(pBatch)card.find('.ssb-card-head').prepend($('<input type="checkbox" aria-label="选择此条">').prop('checked',pChecked.has(p.id)).on('change',function(){if(this.checked)pChecked.add(p.id);else pChecked.delete(p.id);$('#v-count').text('已选 '+pChecked.size)}))
+ card.find('.ssb-card-title').attr('data-v','edit').css('cursor','pointer')
+ const toolbar=card.find('.ssb-prompt-card-toolbar'),code=card.find('.ssb-card-code')
+ toolbar.before(code)
+ code.attr('data-v','details').attr('title','展开或收起全文')
+ if(tags.length)code.before('<div class="v-tags">'+tags.map(t=>'<i>'+escapeHtml(t)+'</i>').join('')+'</div>')
+ const left=toolbar.find('.ssb-prompt-card-ops-left')
+ left.find('[data-act=fill]').after(toolbar.find('[data-v=edit]'))
+ toolbar.append(toolbar.find('[data-act=delete]'));toolbar.find('[data-act=tocomp]').text('组合');toolbar.append(vb('pmore','更多'))
+ })
+ $('#v-count').text('已选 '+pChecked.size)
+}
+function promptEdit(idx){
+ const cfg=getSettings(),p=cfg.prompts[idx]||{title:'',content:'',tags:[]}
+ pIndex=idx
+ const key='draft-'+(p.id||'new'),saved=readPref(key,null)
+ vbox(p.id?'编辑指令':'新建指令',`<div class="v-peditor">${saved?'<div class="v-row">有未保存草稿 '+vb('prestore','恢复')+vb('pdrop','丢弃')+'</div>':''}<label>指令标题<input id="v-edit-title" class="ssb-input" placeholder="未命名指令"></label><label>标签<input id="v-edit-tags" class="ssb-input" placeholder="多个标签用逗号分隔"></label><textarea class="ssb-textarea" id="v-edit-body" aria-label="指令正文" placeholder="输入指令内容"></textarea><div class="v-row"><span id="v-words"></span><span style="flex:1"></span>${vb('close','返回')}${vb('p-save','保存修改','save','ssb-btn-primary')}</div></div>`,true)
+ const put=t=>{$('#v-edit-title').val(t.title);$('#v-edit-tags').val((t.tags||[]).join('，'));$('#v-edit-body').val(t.content);$('#v-words').text(t.content.length+' 字')}
+ put(p);titleAssist()
+ $('[data-v=prestore]').on('click',function(){put(saved);$(this).parent().remove()})
+ $('[data-v=pdrop]').on('click',function(){writePref(key,null);$(this).parent().remove()})
+ $('.v-peditor').on('input change','input,textarea',()=>{const t=getPromptEdit();writePref(key,t);$('#v-words').text(t.content.length+' 字')})
+ document.getElementById('v-edit-body').focus()
+}
+function getPromptEdit(){return {title:$('#v-edit-title').val(),content:$('#v-edit-body').val(),tags:pTags($('#v-edit-tags').val())}}
+function splitOpen(p,quick){
+ splitParts=['','',''];splitSel=[0,0]
+ vbox(quick?'快速拆分':'选区拆分',`<div class="v-label">${quick?'按分隔符拆分，留空按空行分段':'选中文字后，指定它在组合台中的位置'}</div>${quick?'<input class="ssb-input" id="v-sep" placeholder="例如 ---">':''}<textarea class="ssb-textarea" rows="7" id="v-src" aria-label="待拆分内容"></textarea><div class="v-row">${quick?vb('autosplit','拆分预览'):['前段','核心','后段'].map((n,i)=>vb('take'+i,'设为'+n)).join('')}</div>${['前段约束','核心剧情','后段约束'].map((s,i)=>`<label class="v-label">${s}<textarea rows="2" class="ssb-textarea" id="v-part${i}"></textarea></label>`).join('')}<div class="v-row">${vb('close','取消')}${vb('applysplit','送入组合台','layers','ssb-btn-primary')}</div>`,true)
+ $('#v-src').val(p.content).on('select keyup mouseup touchend',function(){splitSel=[this.selectionStart,this.selectionEnd]})
+ if(quick)libraryAct('autosplit')
+}
+function libraryAct(act,el){
+ const cfg=getSettings(),idx=el?$(el).closest('[data-idx]').attr('data-idx'):undefined
+ if(idx!==undefined)pIndex=Number(idx)
+ const p=cfg.prompts[pIndex],selected=cfg.prompts.filter(t=>pChecked.has(t.id))
+ const done=()=>{saveGlobalSettings();vclose();renderPromptsPanel()}
+ const unfold=()=>{$('#ssb-panel-prompts').removeClass('v-foldcomp');$('#v-compdrop').text('收起');$('.ssb-composer-section')[0]?.scrollIntoView({block:'nearest'})}
+ switch(act){
+ case 'foldcomp':$('#ssb-panel-prompts').toggleClass('v-foldcomp');$('#v-compdrop').text($('#ssb-panel-prompts').hasClass('v-foldcomp')?'展开':'收起');break
+ case 'preview':vbox('组合预览','<pre class="v-text">'+escapeHtml(buildComposedPromptText()||'组合台为空')+'</pre>'+vb('copycombo','复制组合','copy'));break
+ case 'copycombo':copyText(buildComposedPromptText()).then(ok=>tell(ok?'已复制组合':'复制失败'));break
+ case 'details':$(el).toggleClass('v-open');break
+ case 'pmore':vbox(p.title,'<div class="v-row">'+vb('split','选区拆分')+vb('fast','快速拆分')+vb('ptpl','存为模板')+vb('pout','导出')+vb('pdel','删除','','ssb-btn-danger')+'</div>');break
+ case 'ptpl':cfg.templates.unshift({id:'tpl_'+Date.now(),title:p.title,content:p.content});done();tell('已存入通用模板');break
+ case 'pout':vclose();$('[data-idx="'+pIndex+'"] [data-act=exp-one]').trigger('click');break
+ case 'pdel':if(confirm('删除指令「'+p.title+'」？')){pChecked.delete(p.id);cfg.prompts.splice(pIndex,1);done()}break
+ case 'edit':promptEdit(pIndex);break
+ case 'new':promptEdit(-1);break
+ case 'p-save':{const t=getPromptEdit();if(!t.content.trim())return tell('请先输入内容');if(!t.title.trim())t.title='未命名指令'
+ if(p)Object.assign(p,t);else cfg.prompts.unshift({...t,id:'v3_'+Date.now()});writePref('draft-'+(p?.id||'new'),null);pTag='';done();tell('指令已保存');break}
+ case 'split':case 'fast':splitOpen(p,act==='fast');break
+ case 'autosplit':{let sep=$('#v-sep').val(),text=$('#v-src').val(),parts=text.split(sep||/\n\s*\n/).map(t=>t.trim()).filter(Boolean)
+ if(parts.length<3){$('#v-part1').val(text);$('#v-part0,#v-part2').val('');tell('不足三段，可调整分隔符或手动修改');break}
+ $('#v-part0').val(parts.shift());$('#v-part2').val(parts.pop());$('#v-part1').val(parts.join('\n\n'));break}
+ case 'take0':case 'take1':case 'take2':{let t=$('#v-src').val().slice(...splitSel);if(!t)return tell('请先选中文字');$('#v-part'+act.at(-1)).val(t);break}
+ case 'applysplit':{const arr=[0,1,2].map(j=>$('#v-part'+j).val());if(!arr[1].trim())return tell('请指定核心剧情')
+ if(cfg.composer.draftCore.trim()&&!confirm('用这三段替换组合台草稿？原指令将保留。'))return
+ Object.assign(cfg.composer,{draftPrefix:arr[0],draftCore:arr[1],draftSuffix:arr[2],enablePrefix:!!arr[0],enableSuffix:!!arr[2]});done();unfold();tell('已载入三段内容');break}
+ case 'batch':pBatch=!pBatch;pChecked.clear();renderPromptsPanel();break
+ case 'checkall':{let all=$('#ssb-prompt-cards input[type=checkbox]'),on=all.filter(':checked').length!==all.length;all.prop('checked',on).trigger('change');break}
+ case 'mass':case 'masstag':{
+ if(!selected.length)return tell('请先选择指令')
+ const tag=act==='masstag'
+ vbox((tag?'批量追加标签':'批量替换正文')+' · '+selected.length+' 条',`<input id="v-find" class="ssb-input" placeholder="${tag?'用逗号分隔多个标签':'查找文字'}">${tag?'':'<textarea id="v-to" rows="3" class="ssb-textarea" placeholder="替换内容，留空即删除匹配文字"></textarea>'}<div class="v-row">${vb('checkchanges','预览修改')}${vb('commit','确认修改','','ssb-btn-primary')}</div><pre class="v-text" id="v-summary"></pre>`)
+ const diff=()=>{const f=$('#v-find').val(),r=$('#v-to').val()||'';return f.trim()?selected.map(s=>({s,next:tag?[...new Set([...(s.tags||[]),...pTags(f)])]:s.content.split(f).join(r)})).filter(x=>tag||x.s.content!==x.next):[]}
+ const commit=$('[data-v=commit]').prop('disabled',true)
+ $('#vbox').on('input',()=>commit.prop('disabled',true))
+ $('[data-v=checkchanges]').on('click',()=>{let arr=diff();$('#v-summary').text(arr.map(({s,next})=>s.title+'\n'+(tag?next.join('、'):next)).join('\n\n')||'没有匹配内容');commit.prop('disabled',!arr.length)})
+ commit.on('click',()=>{const arr=diff();if(arr.some(x=>!tag&&!x.next.trim()))return tell('修改后正文不能为空');arr.forEach(({s,next})=>s[tag?'tags':'content']=next);done();tell('已更新 '+arr.length+' 条指令')});break}
+ }
+}
+
+
+function titlesOf(raw){
+ const text=String(raw||'').trim(),hits=new Set()
+ function add(s){
+  const a=String(s||'').trim().replace(/^[《「“"']+|[》」”"']+$/g,'').trim()
+  if(a&&a.length<=70&&!/^(标题|指令标题|主题|正文|内容|要求|注意事项|背景|角色|格式|指令|任务|设定|规则|剧情|约束)$|^(请生成|暂停当前|正文要求|注意事项|请写|请根据)/.test(a))hits.add(a)
+ }
+ try{const t=JSON.parse(text);if(typeof t?.title==='string')add(t.title)}catch{}
+ for(const re of [/^\s*[$＄#*]*\s*【?(?:指令标题|番外标题|标题|名称|title)】?\s*[:：=]\s*(.+)$/gim,/^\s*【(?:指令标题|标题|名称)】\s*(.+)$/gm,/<title>\s*([^<\n]+)<\/title>/gi,/^\s*#{1,6}\s+(.+)$/gm,/^\s*[【《]([^】》\n]+)[】》]\s*$/gm])for(const m of text.matchAll(re))add(m[1])
+ return [...hits]
+}
+function titleAssist(){
+ const title=$('#v-edit-title'),body=$('#v-edit-body'),line=$('<div class="title-assist"><small role="status"></small><button type="button">重新识别</button></div>').insertAfter(title.parent())
+ const status=line.find('small')
+ let last=''
+ function scan(force){
+  line.find('select').remove()
+  const opts=titlesOf(body.val()),locked=title.val()&&title.val()!==last
+  if(!opts.length){
+   if(!locked&&last){title.val('');last=''}
+   status.text(locked?'保留原有标题':force?'未找到明确的标题字段':'粘贴含标题的指令可自动识别')
+   return
+  }
+  if(!locked){last=opts[0];title.val(last);status.text('✓ 已从正文识别')}
+  else status.text('保留手动标题')
+  if(opts.length>1||locked&&force){
+   const select=$('<select class="ssb-select" aria-label="选择识别结果"><option value="">选择标题</option></select>').insertAfter(status)
+   for(const t of opts)select.append(new Option(t,t))
+   select.on('change',()=>{if(select.val())title.val(select.val()).trigger('input')})
+  }
+  
+ }
+ title.on('input',()=>{last='';status.text(title.val()?'手动标题优先':'等待识别')})
+ body.on('input',()=>scan(false))
+ line.find('button').on('click',()=>{scan(true);if(last)title.trigger('change')})
+ scan(false)
+}
+function syncBadge(){
+ const b=$('#ssb-modal-capture-switch'),on=state.captureEnabled
+ b.attr({'aria-pressed':String(on),'aria-label':'自动抓取'+(on?'已开启':'已关闭')}).find('.ssb-cap-short').text('自动抓取 '+(on?'开':'关'))
+}
+let noticeTimer
+function banner(text,action,run){
+ clearTimeout(noticeTimer)
+ $('#cap-note').remove()
+ const bar=$('<div id="cap-note" role="status"><strong></strong></div>').appendTo('#ssb-modal')
+ bar.find('strong').text(text)
+ if(action)$('<button>').text(action).appendTo(bar).on('click',()=>{bar.remove();run()})
+ $('<button aria-label="关闭提示">×</button>').appendTo(bar).on('click',()=>bar.remove())
+ noticeTimer=setTimeout(()=>bar.remove(),action?6500:2200)
+}
+function captureNotice(story,manual){writePref('log33',[(manual?'补抓':'自动')+' · '+new Date().toLocaleString()+' · '+story.title,...readPref('log33',[])].slice(0,30));
+ banner('✓ '+(manual?'补抓成功':'自动抓取成功')+' · '+story.title,'查看',()=>{
+  state.selectedStoryId=story.id;state.hallReadingOpen=true
+  $('[data-tab=stories]').click();$('#ssb-panel-stories').addClass('mobile-reading hall-reading');renderStoriesPanel();updateModalReadingClasses()
+ })
+}
+function shelfActions(el){
+ const ops=el.find('.ssb-card-quick-ops')
+ if(!ops.length)return
+ const extra=ops.find('[data-qact=export],[data-qact=tag]').hide()
+ const fav=ops.find('[data-qact=fav]').prependTo(ops)
+ ops.find('[data-qact=edit]').append('<span>编辑</span>')
+ ops.find('[data-qact=del]').append('<span>删除</span>')
+ $('<button class="more-action" title="标签与导出">•••</button>').appendTo(ops).on('click',e=>{
+  e.stopPropagation()
+  vbox('书籍操作','<div class="v-row"><button class="ssb-btn" id="tag31">设置标签</button><button class="ssb-btn" id="out31">导出本篇</button></div>')
+  $('#tag31,#out31').on('click',function(){vclose();extra.filter('[data-qact='+(this.id==='tag31'?'tag':'export')+']').click()})
+ })
+}
+
+
+function order32(list){
+ const logs=readPref('reads',{})
+ if(prefs.order==='star')list.sort((a,b)=>Number(!!b.favorite)-Number(!!a.favorite))
+ if(prefs.order==='words')list.sort((a,b)=>b.content.length-a.content.length)
+ if(prefs.order==='recent')list.sort((a,b)=>(logs[b.id]||0)-(logs[a.id]||0))
+ $('#look32').text(prefs.illustrated?'文艺书架':'简约书架').attr('title',prefs.illustrated?'切换为简约书架':'切换为文艺书架')
+ $('#extra32').text(state.batchMode?'完成':'•••')
+ $('#ssb-story-list').toggleClass('land32',!!prefs.illustrated)
+ return list
+}
+function options32(){
+ vbox('标题美化与阅读','<div class="v-label">篇首标题</div><select class="ssb-select" id="title-mode32"><option value="auto">优先匹配正则</option><option value="default">使用默认标题</option><option value="only">仅显示正则标题</option><option value="hide">隐藏篇首标题</option></select><p class="desc32">优先识别正文首行的标题标记，再匹配书名。按正则分组中的渲染顺序使用第一条有效结果。书架名称和原文保持不变。</p>'+[['noMeta','角色、日期和字数'],['noPrompt','番外指令'],['noSource','识别正文首行标题'],['noArt','默认标题插画']].map(([k,l])=>'<label class="check32"><input type="checkbox" data-opt32="'+k+'" '+(!(k==='noArt'?!prefs.decor:prefs[k])?'checked':'')+'>'+l+'</label>').join('')+'<div class="v-row"><button class="ssb-btn ssb-btn-primary" id="save32">应用</button></div>')
+ $('#title-mode32').val(prefs.heading||'auto')
+ $('#save32').click(()=>{
+  prefs.heading=$('#title-mode32').val()
+  $('[data-opt32]').each(function(){if(this.dataset.opt32==='noArt')prefs.decor=this.checked;else prefs[this.dataset.opt32]=!this.checked})
+  writePref('view',prefs);vclose();if(!state.editingStory)renderStoriesPanel()
+ })
+}
+function title32(s){
+ const src=String(s.content||''),mode=prefs.heading||'auto'
+ const first=src.match(/^\s*(<(标题|title|h1|h2)(?:\s+[^>\n]*)?>[^\n]*?<\/\2>|(?:#{1,2}[ \t]+|【标题】|[$＄]?标题[:：])[^\n]+|《[^》\n]+》)[ \t]*(?:\r?\n|$)/i)
+ const match=!prefs.noSource&&first
+ const plain=x=>String(x||'').replace(/<[^>]+>|^#+\s*|^【标题】|^[$＄]?标题[:：]|[《》\s]/g,'')
+ const same=match&&plain(first[1])===plain(s.title)
+ const after=match?src.slice(first[0].length):src
+ let body=same?after:src
+ if(mode==='hide')return {body,hide:true}
+ if(mode!=='default'&&state.readerRegexOverride!=='__OFF__'){
+ const subtitle=match&&after.match(/^(<(副标题|subtitle)>[^\n]*?<\/\2>)[ \t]*(?:\r?\n|$)/i)
+ const sources=match?[first[1]]:[]
+ if(subtitle)sources.unshift(first[1]+'\n'+subtitle[1])
+ if(s.title&&!sources.includes(s.title))sources.push(s.title)
+ const rules=getEffectiveRegexRules().filter(r=>r.mode==='render'&&r.titleScope!=='body')
+ const pairs=rules.map(r=>[r.pattern,r.flags,r.replaceString,r.trimStrings,r.name])
+  if(getSettings().appearance.useSTNativeRender!==false){
+   for(const r of collectSillyTavernRegexScripts(s.character,true)){
+    if(r.disabled||!r.findRegex)continue
+    const expand=v=>String(v||'').replace(/\{\{char\}\}/gi,()=>s.character||getCtx().name2||'').replace(/\{\{user\}\}/gi,()=>getCtx().name1||'')
+    const p=parseRegexLiteral(+r.substituteRegex>0?expand(r.findRegex):r.findRegex)
+    pairs.push([p.pattern,p.flags,expand(r.replaceString),r.trimStrings,r.scriptName])
+   }
+  }
+ for(const input of sources){
+  for(const [p,f,repl,trim,name] of pairs){
+   try{
+    if(!p||!repl)continue
+    const hit=buildSafeRegex(p,f).exec(input)
+    if(!hit?.[0]||(subtitle&&input===sources[0]&&hit[0]!==input))continue
+    const html=runSingleRegexRule(input,p,f,repl,trim)
+    if(!html.trim()||html===input)continue
+    const tpl=document.createElement('template')
+    tpl.innerHTML=sanitizeRenderedHtml(html,true)
+    const check=tpl.content.cloneNode(true)
+    check.querySelectorAll('style,script,template').forEach(el=>el.remove())
+    if(!check.textContent.trim())continue
+    if(subtitle&&input===sources[0])body=after.slice(subtitle[0].length)
+    else if(match&&input===first[1])body=after
+    return {body,markup:tpl.content,name}
+   }catch{}
+  }
+ }
+ }
+ return {body,hide:mode==='only'}
+}
+function mount32(s,result){
+ const reader=$('#ssb-story-reader'),head=reader.find('.ssb-book-header'),title=head.find('.ssb-book-title')
+ if(result.markup&&title.length){
+  head.addClass('matched32').find('.art').remove()
+  const shadow=title.empty()[0].attachShadow({mode:'open'})
+  shadow.append(result.markup)
+  title.attr('title','标题美化 · '+(result.name||'渲染规则'))
+ }else if(result.hide){title.remove();head.find('.art').remove()}
+ if(prefs.noMeta)head.find('.ssb-book-sub').remove()
+ if(!head.text().trim()&&!result.markup)head.remove()
+ const fold=reader.find('.ssb-prompt-fold')
+ if(prefs.noPrompt)fold.hide()
+ else{
+  fold.find('.ssb-fold-ops').appendTo(fold)
+  if(prefs.openPrompt)fold.prop('open',true)
+  fold.on('toggle',function(){if(this.isConnected){prefs.openPrompt=this.open;writePref('view',prefs)}})
+ }
+ const hud=reader.find('.ssb-hud-title')
+ mount32.observer?.disconnect()
+ if(!result.hide&&title.length){
+  hud.text('藏书阁')
+  mount32.observer=new IntersectionObserver(([entry])=>{
+   hud.text(entry.isIntersecting?'藏书阁':s.title)
+  },{root:reader.find('#ssb-main-scroll-view,#ssb-main-paged-stage')[0]||null,rootMargin:'-36px 0px 0px 0px'})
+  mount32.observer.observe(title[0])
+ }
+ if(state.hallReadingOpen||$('#ssb-panel-stories').hasClass('mobile-reading')){
+  const logs=readPref('reads',{});logs[s.id]=Date.now();writePref('reads',logs)
+ }
+}
+
+
+let coverSerial33=0
+function cover33(t){
+ const mode=prefs.cover
+ if(mode==='custom'&&/^data:image\/(?:png|jpeg|webp);base64,[\w+/=]+$/.test(t.v3Cover||''))return '<img alt="" style="display:block;width:100%;height:100%;object-fit:cover" src="'+t.v3Cover+'">'
+ const id=String(t.id||t.title||''),key='cv33'+(++coverSerial33)
+ let seed=[...id].reduce((h,c)=>Math.imul(h^c.codePointAt(0),16777619)>>>0,2166136261)
+ const i=/^v3story[0-5]$/.test(id)?Number(id.slice(-1)):seed%6
+ const random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296)
+ const [sky,glow,far,mid,base,sun]=[
+ ['#f2dcd3','#e7a191','#c77d73','#854c56','#442b38','#fff2d5'],
+ ['#182b42','#65829d','#385473','#243953','#122339','#ffe8bb'],
+ ['#efe5c9','#a7b9a8','#80968a','#41665c','#203f38','#dc895b'],
+ ['#eee1ef','#bea2ce','#967dab','#6a547c','#3d324e','#fff1d1'],
+ ['#f5dab7','#dd9c6d','#be7256','#805451','#473541','#ffedc4'],
+ ['#b8ced3','#dbdfce','#789599','#4d727c','#253d4a','#ffe8bd']][i]
+ let scene=''
+ function dot(x,y,r,c){return '<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>'}
+ function stroke(d,c,w){return '<path d="'+d+'" fill="none" stroke="'+c+'" stroke-linecap="round" stroke-width="'+w+'"/>'}
+ const start='<svg aria-hidden="true" width="100%" height="100%" style="display:block" viewBox="0 0 120 160" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="'+key+'" x2="0" y2="1"><stop stop-color="'+sky+'"/><stop offset=".66" stop-color="'+glow+'"/><stop offset="1" stop-color="'+mid+'"/></linearGradient><linearGradient id="'+key+'b"><stop stop-opacity=".28"/><stop offset=".035" stop-color="#fff" stop-opacity=".25"/><stop offset=".068" stop-opacity=".16"/><stop offset=".09" stop-opacity="0"/></linearGradient></defs>'
+ const end='<rect width="120" height="160" fill="url(#'+key+'b)"/></svg>'
+ if(['solid','avatar','letter'].includes(mode)){
+  const label=mode==='avatar'?[...String(t.character||'藏')][0]:mode==='solid'?'✦':[...String(t.title||'番外录')].slice(0,7).join('')
+  const vertical=mode==='letter'
+  return start+'<rect width="120" height="160" fill="'+base+'"/><rect x="16" y="11" width="94" height="138" fill="none" stroke="'+glow+'" opacity=".55"/><text x="63" y="80" text-anchor="middle" dominant-baseline="central" font-family="SimSun,serif" font-size="'+(vertical?16:mode==='solid'?20:49)+'" writing-mode="'+(vertical?'vertical-rl':'horizontal-tb')+'" fill="'+sun+'">'+escapeHtml(label)+'</text>'+end
+ }
+ scene='<rect width="120" height="160" fill="url(#'+key+')"/>'
+ if(i===1)for(let a=0;a<82;a++)scene+=dot(~~(random()*120),~~(random()*84),(random()*.86+.2).toFixed(1),sun)
+ if(i!==5)scene+=dot([78,45,67,74,49][i],[43,45,48,33,82][i],[18,21,15,18,24][i],sun)
+ for(let n=0;n<3;n++){
+  const color=[far,mid,base][n],horizon=81+n*28
+  let d='M0 160'
+  for(let x=0;x<=120;x+=2){
+   let y=Math.round(horizon+Math.sin(x/17+i*1.7+n*2)*12+Math.cos(x/6+n)*4+random()*5)
+   if(i===4&&n===0)y+=13
+   d+='L'+x+' '+y
+   if(n>0&&i!==5&&random()>.4){
+    const h=~~(5+random()*n*12)
+    d+='l-3 -2 2 -2 -1 -2 2 -'+h+' 2 '+h+' -1 2 2 2 -3 2'
+   }
+  }
+  scene+='<path d="'+d+'L120 160Z" fill="'+color+'"/>'
+ }
+ if(i===0||i===3){
+  scene+=stroke('M-5 110Q31 58 19 6M10 87Q20 72 51 65M20 55L43 27M20 61L4 37',base,2.3)
+  for(const [a,b] of [[18,16],[35,33],[12,45],[23,52],[44,65],[17,79],[6,30]]){
+   for(let j=0;j<6;j++){
+    const x=Math.round(a+random()*17-8),y=Math.round(b+random()*15-8)
+    const c=[sun,mid,i===0?'#f6c2b0':'#c6adde'][j%3]
+    for(let p=0;p<5;p++)scene+=dot(Math.round(x+Math.cos(p*1.257)*3),Math.round(y+Math.sin(p*1.257)*3),2.3,c)
+    scene+=dot(x,y,1.2,glow)
+   }
+  }
+ }
+ if(i===4){
+  scene+='<path d="M0 114H120V160H0Z" fill="'+glow+'"/>'
+  for(let a=0;a<29;a++)scene+=stroke('M'+~~(random()*119)+' '+~~(116+random()*44)+'h'+~~(4+random()*18),a%2?far:sun,.7)
+  scene+='<path fill="'+base+'" d="M40 134L75 134L69 138H47ZM58 132V101L71 132ZM56 132V111L47 132Z"/>'
+ }
+ if(i===5){
+  scene+=stroke('M70 148V65Q70 48 88 52',base,3)
+  scene+='<path d="M80 57L88 48L96 57V74H80Z" fill="'+base+'"/><path d="M82 58H94V71H82Z" fill="'+sun+'"/>'
+  for(let a=0;a<52;a++)scene+=stroke('M'+~~(random()*120)+' '+~~(random()*160)+'l-3 8','#ffffff66',.8)
+ }
+ if(i!==1&&i!==5)for(let a=0;a<3;a++)scene+=stroke('M'+(49+a*10)+' '+(62-Math.abs(1-a)*4)+'q3 -1 5 3q1 -4 5 -4',base,1)
+ return start+scene+end
+}
+
+function setup33(){
+ $('#ssb-search-input').attr('placeholder','搜索藏书、角色或标签')
+ $('.ssb-shelf-search-row').append('<button id="end33" aria-label="收起搜索">×</button>')
+ $('.ssb-header-actions').prepend('<button class="ssb-btn" id="find33" title="搜索与筛选"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>')
+ $('#find33,#end33').click(function(){
+ const open=this.id==='find33'&&!$('#ssb-modal').hasClass('search33')
+ $('#ssb-modal').toggleClass('search33',open)
+ if(!open)$('#ssb-search-input').val('').trigger('input')
+ else $('#ssb-search-input').focus()
+ $('#ssb-story-list').scrollTop(0)
+ })
+ $('#ssb-story-list').on('pointerdown','.item33',function(e){
+ if(e.target.closest('button,input')||e.button!==0||state.batchMode)return
+ const id=this.dataset.book
+ const timer=setTimeout(()=>{
+ state.batchMode=true;state.batchSelectedIds.add(id);renderStoriesPanel()
+ },550)
+ $(document).one('pointerup pointercancel pointermove',()=>clearTimeout(timer))
+ }).on('click','.item33',function(e){
+ if(!state.batchMode&&!e.target.closest('button,input,.ssb-card-quick-ops'))record33(this.dataset.book)
+ })
+ $('#ssb-header-float-btn').attr('title','悬浮窗')
+ $('.ssb-header-actions').after('<button id="rail33" title="收起或展开目录">◧</button>')
+ $('#rail33').click(()=>$('#ssb-modal').toggleClass('railoff33'))
+}
+function record33(id){
+ const logs=readPref('reads',{});logs[id]=Date.now();writePref('reads',logs)
+}
+function day33(t){
+ const now=new Date(),stamp=new Date(t.timestamp||t.createdAt)
+ if(isNaN(+stamp))return ''
+ const n=Math.round((now.setHours(0,0,0,0)-stamp.setHours(0,0,0,0))/86400000)
+ return n===0?'今天':n===1?'昨天':(stamp.getMonth()+1)+'月'+stamp.getDate()+'日'
+}
+function card33(el,t){
+ const grid=el.hasClass('ssb-book-card'),compact=prefs.compact&&!grid,esc=escapeHtml
+ el.addClass('item33').attr('data-book',t.id)
+ const ops=el.find('.ssb-card-quick-ops').detach().addClass('buttons33')
+ const check=el.find('.ssb-batch-chk').detach()
+ const star=$('<div class="ssb-card-quick-ops fav33">').append(ops.find('[data-qact=fav]'))
+ const excerpt=extractCleanExcerpt(t.content,65)
+ const tags=(t.tags||[]).slice(0,2).map(k=>'<i>'+esc(formatTagDisplay(k))+'</i>').join('')
+ el.empty()
+ book34(el,t,grid,compact,tags,excerpt)
+ ops.find('span').remove()
+ ops.add(star).find('button').each(function(){this.setAttribute('aria-label',this.title)})
+ el.append(star,ops,check)
+ if(t.scrollProgress>0&&prefs.progress)el.append($('<i class="line32">').width(t.scrollProgress*100+'%'))
+}
+function layout33(mode){
+ const a=getSettings().appearance
+ a.shelfViewMode=mode==='grid'?'hall':'split'
+ prefs.compact=mode==='compact';state.hallReadingOpen=false
+ $('#ssb-panel-stories').removeClass('mobile-reading hall-reading')
+ $('#ssb-modal').removeClass('railoff33');$('#ssb-story-list').scrollTop(0)
+ applyPrefs();writePref('view',prefs);saveGlobalSettings();vclose();renderStoriesPanel()
+}
+function menu33(){
+ const mode=getSettings().appearance.shelfViewMode==='hall'?'grid':prefs.compact?'compact':'list'
+ vbox('藏书管理','<div class="v-label">书架布局</div><div class="v-row">'+[['list','典藏列表'],['grid','封面书架'],['compact','紧凑列表']].map(([m,l])=>'<button data-layout="'+m+'" class="ssb-btn '+(mode===m?'ssb-btn-primary':'')+'">'+l+'</button>').join('')+'</div><div class="v-label">管理</div><div class="v-row"><button class="ssb-btn" id="filter33">标签筛选</button><button class="ssb-btn" id="batch33">批量管理</button><button class="ssb-btn" id="import33">导入</button><button class="ssb-btn" id="export33">导出</button>'+vb('bak','数据备份')+'</div><div class="v-label">个性化</div><div class="v-row">'+vb('settings','封面与显示')+vb('titles','标题美化')+vb('theme','主题排版')+'<button class="ssb-btn" id="day33">切换日夜</button><button class="ssb-btn" id="log33">抓取记录</button></div>')
+ $('[data-layout]').click(function(){layout33(this.dataset.layout)})
+ $('#filter33').click(()=>{vclose();$('#ssb-modal').addClass('search33');$('#ssb-filter-trigger').click()})
+ for(const [id,key] of [['batch','toggle-batch'],['import','import-btn'],['export','export-all'],['day','daynight-btn']])$('#'+id+'33').click(()=>{vclose();$('#ssb-'+key).click()})
+ $('#log33').click(()=>vbox('最近抓取',readPref('log33',[]).map(t=>'<p>'+escapeHtml(t)+'</p>').join('')||'还没有抓取记录'))
+}
+function home33(){
+ const list=$('#ssb-story-list'),grid=getSettings().appearance.shelfViewMode==='hall'
+ const logs=readPref('reads',{}),pool=state.stories.slice().sort((a,b)=>(logs[b.id]||0)-(logs[a.id]||0))
+ const s=pool.find(t=>t.id===prefs.pin)||pool[0]
+ const fav=state.selectedFilters.includes('__FAV__')
+ list.toggleClass('grid33',grid).toggleClass('compact33',!!prefs.compact&&!grid).toggleClass('batch33',state.batchMode)
+ const bar=$('<div class="bar33"><button id="all33">全部藏书</button><button id="fav33">收藏</button><button id="grab33">补抓</button><select id="sort33" aria-label="排序"><option value="time">最近收录</option><option value="recent">最近阅读</option><option value="star">收藏优先</option><option value="words">字数最多</option></select><button id="more33" aria-label="更多与布局">•••</button></div>').prependTo(list)
+ bar.find(fav?'#fav33':'#all33').addClass('on')
+ $('#all33,#fav33').on('click',function(){state.selectedFilters=this.id==='fav33'?['__FAV__']:[];renderStoriesPanel()})
+ $('#grab33').click(()=>$('#ssb-manual-capture').click())
+ $('#sort33').val(prefs.order||'time').change(function(){prefs.order=this.value;writePref('view',prefs);renderStoriesPanel()})
+ $('#more33').click(menu33)
+ if(state.batchMode)$('#more33').text('完成').off().click(()=>$('#ssb-toggle-batch').click())
+ if(!s||state.batchMode||prefs.noBanner||state.searchQuery||state.selectedFilters.length)return
+ const hero=$('<div class="hero33" tabindex="0" role="button">'+art(2,true)+'<div class="kicker33">'+iconSvg('book')+(s.id===prefs.pin?'已置顶':logs[s.id]?'正在读':'最近收录')+'</div><div class="title33">'+escapeHtml(s.title)+'</div><div class="info33">'+escapeHtml([s.character,...(s.tags||[]).slice(0,1).map(formatTagDisplay),s.scrollProgress?Math.round(100*s.scrollProgress)+'%':''].filter(Boolean).join('  ·  '))+'</div><button class="go33">'+(logs[s.id]||s.scrollProgress?'继续阅读':'开始阅读')+'　→</button><button id="recent33" title="最近阅读与置顶">•••</button></div>').prependTo(list)
+ function open(t){vclose();list.find('.item33').filter(function(){return this.dataset.book===t.id}).first().click()}
+ hero.click(()=>open(s)).keydown(e=>{if(e.target===hero[0]&&e.key==='Enter')open(s)})
+ $('#recent33').click(e=>{e.stopPropagation();vbox('最近阅读与置顶','<div id="history33"></div>')
+ for(const t of pool.slice(0,12)){
+ const line=$('<div class="v-row">').appendTo('#history33')
+ $('<button style="flex:1;text-align:left">').text(t.title).appendTo(line).click(()=>open(t))
+ $('<button class="ssb-btn">').text(prefs.pin===t.id?'取消置顶':'置顶').appendTo(line).click(()=>{prefs.pin=prefs.pin===t.id?'':t.id;writePref('view',prefs);vclose();renderStoriesPanel()})
+ }
+ })
+}
+function settings33(){
+ vbox('显示设置','<div class="v-label">书架外观</div><div class="v-row"><button class="ssb-btn" id="layout33">切换书架布局</button>'+vb('reset','重置分栏宽度')+'</div><div class="v-label">书封</div><select class="ssb-select" id="covers33">'+[['minimal','极简图案'],['solid','纯色书封'],['letter','文字书封'],['art','风景插画'],['avatar','角色字印'],['custom','自定义图片（在阅读工具中上传）'],['none','无封面']].map(([k,l])=>'<option value="'+k+'">'+l+'</option>').join('')+'</select>'+[['noBanner','显示续读横幅'],['noSpine','显示书脊'],['words','典藏列表显示字数'],['model','典藏列表显示模型'],['excerpt','典藏列表显示摘要'],['noTags','显示标签'],['progress','显示阅读进度线']].map(([k,l])=>'<label class="check32"><input type="checkbox" data-p33="'+k+'" '+((k.startsWith('no')?!prefs[k]:prefs[k])?'checked':'')+'>'+l+'</label>').join('')+'<div class="v-row">'+vb('titles','标题美化')+vb('theme','主题与排版')+vb('bak','数据备份')+vb('fav','只看收藏')+'</div>')
+ $('#layout33').click(menu33);options34()
+ const portraits=$('<div class="v-row"><select class="ssb-select" aria-label="选择角色"></select><button class="ssb-btn">上传头像</button><input hidden type="file" accept="image/png,image/jpeg,image/webp"></div>').insertAfter('#covers33')
+ for(const who of new Set(state.stories.map(t=>t.character)))portraits.find('select').append(new Option(who,who))
+ portraits.find('button').click(()=>portraits.find('input')[0].click())
+ portraits.find('input').change(async function(){
+  const file=this.files[0],who=portraits.find('select').val()
+  if(!who||!file)return
+  try{
+   const img=await createImageBitmap(file),c=document.createElement('canvas'),k=Math.max(180/img.width,240/img.height)
+   c.width=180;c.height=240;c.getContext('2d').drawImage(img,(180-img.width*k)/2,(240-img.height*k)/2,img.width*k,img.height*k);img.close()
+   const url=c.toDataURL('image/jpeg',.84)
+   writePref('portrait-'+who,url)
+   if(readPref('portrait-'+who,'')!==url)throw Error()
+   if(!state.editingStory)renderStoriesPanel()
+   tell('已更新 '+who+' 的本地头像')
+  }catch{tell('无法保存这张图片，请检查文件和浏览器存储空间')}
+ })
+ $('#covers33 option[value=avatar]').text('角色头像（无图时显示字印）')
+ $('#covers33').val(prefs.cover||'minimal').on('change',function(){portraits.toggle(this.value==='avatar')}).trigger('change')
+ $('#covers33,[data-p33]').change(function(){
+ const k=this.dataset.p33
+ if(k)prefs[k]=k.startsWith('no')?!this.checked:this.checked
+ else prefs.cover=this.value
+ writePref('view',prefs);if(!state.editingStory)renderStoriesPanel()
+ })
+}
+
+function motif34(t) {
+ const id=String(t.id||t.title||'')
+ const demo=/^v3story([0-5])$/.exec(id)
+ let h=2166136261
+ for(const c of id) h=Math.imul(h^c.codePointAt(0),16777619)
+ const rot=(d,n,x=16,y=16)=>Array.from({length:n},(_,i)=>'<path transform="rotate('+i*360/n+' '+x+' '+y+')" d="'+d+'"/>').join('')
+ const circle=(r,x=16,y=16)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'"/>'
+ const petal=rot('M20 9C14 4 23 0 21 9',5,20,10)
+ const motifs=[
+ // Flowering branch, moon, bamboo, letter, sail, umbrella
+ petal+'<path d="M18 14Q13 21 5 29M12 22Q14 13 6 10Q5 17 12 22M12 22Q18 17 26 21Q20 27 12 22"/>',
+ 'M16 3A13 13 0 1 0 29 18A11 11 0 0 1 16 3ZM24 5Q24 10 20 10Q24 10 24 15Q24 10 28 10Q24 10 24 5Z',
+ 'M9 29L15 4M9 20L13 21M11 11L15 12M13 15Q19 6 28 6Q23 13 13 15Q22 15 25 26Q18 23 13 15M10 23Q3 19 4 10Q9 13 10 23',
+ 'M3 7H29V25H3ZM3 7L16 17L29 7M3 25L12 14M29 25L20 14',
+ 'M4 22H28L23 27H9ZM15 4L5 19H15ZM18 8Q24 13 26 19H18Z',
+ 'M3 17A13 12 0 0 1 29 17Q25 13 21 17Q16 13 11 17Q7 13 3 17ZM16 3V5M11 17Q11 9 16 5Q21 9 21 17M16 16V26A3 3 0 0 1 10 26',
+ // Constellation, sun, orbital
+ circle(2,5,20)+circle(2,12,8)+circle(2,21,15)+circle(2,27,5)+'<path d="M6 18L11 10M14 9L19 14M22 13L26 7M22 21V29M18 25H26"/>',
+ circle(7)+rot('M16 3V6',8),
+ circle(9)+'<ellipse cx="16" cy="16" rx="15" ry="5" transform="rotate(-38 16 16)"/>',
+ // Ginkgo, camellia, wheat
+ 'M16 29V22Q14 17 4 16Q2 6 13 4L16 10L19 4Q30 6 28 16Q18 17 16 22M16 22Q14 14 9 10M16 22Q18 14 23 10',
+ rot('M14 12C8 1 24 1 18 12',6)+circle(3),
+ 'M16 29V11M16 11Q10 8 16 3Q22 8 16 11M16 18Q8 18 8 9Q16 10 16 18Q24 18 24 9Q16 10 16 18M16 25Q8 25 8 17Q16 18 16 25Q24 25 24 17Q16 18 16 25',
+ // Mountain, clouds, water, snow
+ circle(3,21,7)+'<path d="M3 25L12 8L21 25ZM18 19L23 13L29 25H21M9 14L12 16L15 14"/>',
+ 'M7 21A5 5 0 0 1 9 11A8 8 0 0 1 24 13A4 4 0 0 1 24 21H14A3 3 0 1 1 17 18M8 26H22',
+ 'M3 10Q9 5 16 10T29 10M3 17Q9 12 16 17T29 17M3 24Q9 19 16 24T29 24',
+ rot('M16 3V16M12 6L16 10L20 6',6),
+ // Bird, butterfly, fish, crane
+ 'M3 9Q14 9 17 17Q20 8 29 6Q23 11 21 19L13 26L15 20Q11 13 3 9Z',
+ 'M16 14C-4-8 4 20 11 17C-1 26 15 31 16 19C17 31 33 26 21 17C28 20 36-8 16 14V19M13 5L16 12L19 5',
+ circle(1,10,15)+'<path d="M3 16Q11 4 22 16Q11 28 3 16ZM22 16L29 10L28 16L29 22ZM13 10L17 7L19 13"/>',
+ 'M3 20L12 15L10 4L19 14L28 9L24 17L18 21L13 28L14 21ZM12 15L18 21L19 14',
+ // Quill, folding fan, lantern
+ 'M5 28L22 10M10 23Q7 7 27 4Q27 12 22 15H18L21 17Q17 23 10 23Z',
+ 'M3 13Q16 -2 29 13L19 24H13ZM8 9L15 24M16 6V24M24 9L17 24M14 28H18',
+ 'M11 5H21V8H11ZM11 8C1 8 1 22 11 22H21C31 22 31 8 21 8M13 8Q8 15 13 22M19 8Q24 15 19 22M11 22V25H21V22M16 25V29',
+ // Ornament, diamond, rings, star
+ rot('M16 16Q3 10 16 3Q29 10 16 16',4),
+ 'M16 3L27 16L16 29L5 16ZM16 10L21 16L16 22L11 16Z',
+ circle(8,11,12)+circle(8,21,12)+circle(8,16,21),
+ 'M16 3Q17 15 29 16Q17 17 16 29Q15 17 3 16Q15 15 16 3Z'
+ ]
+ const item=motifs[demo?Number(demo[1]):(h>>>0)%motifs.length]
+ return '<svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round">'+(item.startsWith('<')?item:'<path d="'+item+'"/>')+'</svg>'
+}
+
+function book34(el,t,grid,compact,tags,excerpt){
+ const key=String(t.id),n=/^v3story\d+$/.test(key)?+key.slice(7):[...key].reduce((v,k)=>(Math.imul(v,31)+k.codePointAt(0))>>>0,0)
+ const base=['#a66b72','#526f8d','#51776b','#857197','#a27855','#547b83','#786d61','#455f58'][n%8]
+ const hue=prefs.ink34==='custom'&&/^#[0-9a-f]{6}$/i.test(prefs.custom34)?prefs.custom34:base
+ const shade=prefs.ink34==='auto'?base:prefs.ink34==='custom'?hue:'color-mix(in srgb,'+base+' 78%,var(--tint))'
+ el.css('--shade34',shade)
+ const mode=prefs.cover||'minimal'
+ const words=t.content.length.toLocaleString('en-US')+' 字'
+ const info=[t.character,day33(t),prefs.words?words:'',prefs.model?t.model:''].filter(Boolean)
+ const cover=$('<div class="cover33" aria-hidden="true">')
+ if(mode==='minimal'||mode==='solid'){
+  cover.addClass('plain34').toggleClass('spine34',!prefs.noSpine)
+  if(mode==='minimal')cover.html(motif34(t))
+ }else if(mode==='avatar'&&/^data:image\/jpeg;base64,/.test(readPref('portrait-'+t.character,'')))cover.append($('<img alt="">').attr('src',readPref('portrait-'+t.character,'')))
+ else if(mode!=='none')cover.html(cover33(t))
+ const copy=$('<div class="copy33">')
+ function text(cl,v){return $('<div>').addClass(cl).text(v)}
+ const title=text('name33',t.title).attr('title',t.title)
+ const lines=Number(prefs.lines34??1)
+ if(grid){
+  const top=$('<div class="author34">')
+  if(mode!=='none')top.append(cover)
+  top.append(text('who34',t.character||'未知'))
+  copy.append(top,title,text('blurb34',excerpt))
+  if(!prefs.noTags&&tags)copy.append('<div class="tags33">'+tags+'</div>')
+  copy.append($('<div class="facts34">').append(text('count34',words),text('model34',t.model||day33(t)).attr('title',t.model||'')))
+ }else if(compact){
+  copy.append(title)
+  if(lines)copy.append(text('blurb34',excerpt).css('-webkit-line-clamp',String(lines)))
+  copy.append(text('meta34',[t.character,!prefs.noTags&&t.tags?.[0]?formatTagDisplay(t.tags[0]):'',words].filter(Boolean).join('  ·  ')),text('small34',t.model||day33(t)))
+ }else{
+  if(mode!=='none')el.append(cover)
+  copy.append(title,text('sub33',info.join('  ·  ')))
+  if(prefs.excerpt)copy.append(text('short33',excerpt))
+  if(!prefs.noTags)copy.append('<div class="tags33">'+tags+'</div>')
+ }
+ el.append(copy)
+}
+function options34(){
+ const area=$('<div class="options34"><label>图案配色<select class="ssb-select" id="shade34"><option value="theme">跟随主题</option><option value="auto">自动配色</option><option value="custom">自定义</option></select><input type="color" id="swatch34" aria-label="选择书封颜色"></label><label>紧凑列表摘要<select class="ssb-select" id="lines34"><option value="0">关闭</option><option value="1">一行</option><option value="2">两行</option></select></label></div>').insertAfter('#covers33')
+ const picker=area.find('#swatch34').val(prefs.custom34||'#567883')
+ picker.toggle(prefs.ink34==='custom')
+ $('#shade34').val(prefs.ink34||'theme')
+ $('#lines34').val(String(prefs.lines34??1))
+ area.on('change','select,input',()=>{
+  prefs.ink34=$('#shade34').val();prefs.lines34=+$('#lines34').val();prefs.custom34=picker.val()
+  picker.toggle(prefs.ink34==='custom')
+  writePref('view',prefs)
+  if(!state.editingStory)renderStoriesPanel()
+ })
+}
+
     jQuery(async () => {
         await loadGlobalShelf();
         mountUI();
         bindEvents();
         syncCaptureUI();
         applyAppearance();
-        console.log('[SideStory Box v3.0] 番外录插件已加载（藏书阁双视图 + 12主题 + 翻页/悬浮窗 + 移动端互通）');
+        initV34UI();
+        console.log('[SideStory Box v3.4] 番外录插件已加载（V3.4 响应式藏书阁 + 14款日夜主题 + 标题美化/精修阅读器）');
     });
 })();
