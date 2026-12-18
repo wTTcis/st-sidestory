@@ -2893,11 +2893,12 @@ ${articlesHtml}
             });
         }
 
-        const stMesEl = document.querySelector('#chat .mes_text') || document.body;
+        const rootFontVar = (getComputedStyle(document.documentElement).getPropertyValue('--mainFontFamily') || '').trim();
+        const stMesEl = document.querySelector('#chat .mes_text') || document.querySelector('#chat') || document.body;
         const stStyle = getComputedStyle(stMesEl);
         const resolvedFont =
             app.fontFamily === 'follow'
-                ? stStyle.fontFamily || FONT_FAMILIES.sans
+                ? rootFontVar || stStyle.fontFamily || FONT_FAMILIES.follow
                 : FONT_FAMILIES[app.fontFamily] || FONT_FAMILIES.serif;
 
         const isDarkNow = applyThemeVarsToScope(modalEl, app, palette, resolvedFont);
@@ -9188,6 +9189,26 @@ function title32(s){
     pairs.push([p.pattern,p.flags,expand(r.replaceString),r.trimStrings,r.scriptName])
    }
   }
+ for(const [p,f,repl,trim,name] of pairs){
+  try{
+   if(!p||!repl)continue
+   const headSlice=src.slice(0,2500)
+   const headHit=buildSafeRegex(p,f).exec(headSlice)
+   if(headHit&&headHit[0]&&headHit[0].length<1800&&headSlice.slice(0,headHit.index).trim()===''){
+    const html=runSingleRegexRule(headHit[0],p,f,repl,trim)
+    if(html.trim()&&html!==headHit[0]){
+     const tpl=document.createElement('template')
+     tpl.innerHTML=sanitizeRenderedHtml(html,true)
+     const check=tpl.content.cloneNode(true)
+     check.querySelectorAll('style,script,template').forEach(el=>el.remove())
+     if(check.textContent.trim()){
+      body=src.slice(headHit.index+headHit[0].length).replace(/^\s+/,'')
+      return {body,markup:tpl.content,name}
+     }
+    }
+   }
+  }catch{}
+ }
  for(const input of sources){
   for(const [p,f,repl,trim,name] of pairs){
    try{
