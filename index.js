@@ -551,7 +551,7 @@
         if (!s || typeof s !== 'object') return null;
         return {
             ...s,
-            id: s.id || `ss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            id: s.id != null && s.id !== '' ? String(s.id) : `ss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             title: s.title || '未命名番外',
             character: s.character || '未命名角色',
             tags: Array.isArray(s.tags) ? s.tags : [],
@@ -572,17 +572,45 @@
     function openDB() {
         if (dbPromise) return dbPromise;
         dbPromise = new Promise((resolve, reject) => {
-            const req = indexedDB.open(DB_NAME, DB_VERSION);
-            req.onupgradeneeded = (e) => {
-                const db = e.target.result;
-                if (!db.objectStoreNames.contains(STORE_NAME)) {
-                    const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-                    store.createIndex('timestamp', 'timestamp', { unique: false });
-                    store.createIndex('character', 'character', { unique: false });
-                }
-            };
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                dbPromise = null;
+                reject(new Error('IndexedDB 打开超时'));
+            }, 2500);
+            try {
+                const req = indexedDB.open(DB_NAME, DB_VERSION);
+                req.onupgradeneeded = (e) => {
+                    const db = e.target.result;
+                    if (!db.objectStoreNames.contains(STORE_NAME)) {
+                        const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+                        store.createIndex('timestamp', 'timestamp', { unique: false });
+                        store.createIndex('character', 'character', { unique: false });
+                    }
+                };
+                req.onblocked = () => {
+                    console.warn('[番外录] IndexedDB 连接被其他标签页占用，等待释放...');
+                };
+                req.onsuccess = () => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve(req.result);
+                };
+                req.onerror = () => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    dbPromise = null;
+                    reject(req.error);
+                };
+            } catch (err) {
+                settled = true;
+                clearTimeout(timer);
+                dbPromise = null;
+                reject(err);
+            }
         });
         return dbPromise;
     }
@@ -639,6 +667,8 @@
             state.dbReady = true;
         } catch (err) {
             console.error('[番外录] 读取全局书架失败:', err);
+            state.stories = Array.isArray(state.stories) ? state.stories : [];
+            state.dbReady = true;
             notify('error', '读取全局书架数据库失败，请检查浏览器存储权限');
         }
     }
@@ -2994,11 +3024,12 @@ ${articlesHtml}
     function syncVisualViewportHeight() {
         const $modal = $('#ssb-modal');
         if (!$modal.length) return;
-        if (window.innerWidth <= 768 && window.visualViewport) {
+        $modal.css({ height: '', maxHeight: '' });
+        if (window.innerWidth <= 899 && window.visualViewport && window.visualViewport.height > 120) {
             const h = Math.round(window.visualViewport.height);
-            $modal.css({ height: `${h}px`, maxHeight: `${h}px` });
+            $modal[0].style.setProperty('--ssb-vvh', `${h}px`);
         } else {
-            $modal.css({ height: '', maxHeight: '' });
+            $modal[0].style.removeProperty('--ssb-vvh');
         }
     }
 
@@ -3978,7 +4009,7 @@ ${articlesHtml}
                 const isSelected = story.id === state.selectedStoryId;
                 const isChecked = state.batchSelectedIds.has(story.id);
                 const pct = Math.round((story.scrollProgress || 0) * 100);
-                const tagsHtml = (story.tags || [])
+                const tagsHtml = (Array.isArray(story.tags) ? story.tags : [])
                     .slice(0, 3)
                     .map((t) => `<span class="ssb-mini-tag">${escapeHtml(formatTagDisplay(t))}</span>`)
                     .join('');
@@ -4006,7 +4037,7 @@ ${articlesHtml}
                             </div>
                             <div class="ssb-book-card-bottom">
                                 <div class="ssb-book-card-foot">
-                                    <span class="ssb-book-foot-words">${story.content.length} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
+                                    <span class="ssb-book-foot-words">${(story.content || '').length} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
                                     <span class="ssb-book-foot-model" title="${escapeHtml(story.model || '')}">${story.model ? escapeHtml(story.model) : escapeHtml((story.createdAt || '').slice(5, 10))}</span>
                                 </div>
                             </div>
@@ -4081,7 +4112,7 @@ ${articlesHtml}
                             <div class="ssb-item-meta">
                                 <span class="ssb-char-pill" title="${escapeHtml(story.character || '')}">${escapeHtml(story.character || '未知')}</span>
                                 <span class="ssb-item-meta-right">
-                                    <span>${story.content.length} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
+                                    <span>${(story.content || '').length} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
                                     ${story.model ? `<span class="ssb-item-model" title="${escapeHtml(story.model)}">${escapeHtml(story.model)}</span>` : `<span>${escapeHtml((story.createdAt || '').slice(5))}</span>`}
                                 </span>
                             </div>
@@ -4334,7 +4365,7 @@ ${articlesHtml}
                     <span>·</span>
                     <span>${escapeHtml(current.createdAt || '')}</span>
                     <span>·</span>
-                    <span>${current.content.length} 字</span>
+                    <span>${(current.content || '').length} 字</span>
                 </div>
                 ${headerTagsHtml}
             </header>
@@ -4729,13 +4760,13 @@ ${articlesHtml}
         const htmlContent = renderStoryContent(story.content, state.readerRegexOverride !== '__OFF__', story.character);
         const colophon =
             app.showModelColophon !== false && story.model
-                ? `<div class="ssb-model-colophon"><span>✦ ${escapeHtml(story.model)}</span><span>${story.content.length}字</span></div>`
+                ? `<div class="ssb-model-colophon"><span>✦ ${escapeHtml(story.model)}</span><span>${(story.content || '').length}字</span></div>`
                 : '';
 
         const inner = `
             <div style="text-align:center;padding-bottom:10px;margin-bottom:12px;border-bottom:1px dashed var(--ssb-border-strong);">
                 <div style="font-weight:700;font-size:15px;">${escapeHtml(story.title)}</div>
-                <div style="font-size:11px;color:var(--ssb-text-muted);">${escapeHtml(story.character || '')} · ${story.content.length}字</div>
+                <div style="font-size:11px;color:var(--ssb-text-muted);">${escapeHtml(story.character || '')} · ${(story.content || '').length}字</div>
             </div>
             <div class="ssb-book-content mes_text ${indentClass}">${htmlContent}</div>
             ${colophon}
@@ -5949,7 +5980,18 @@ ${articlesHtml}
 
     async function openModal(tab) {
         if (tab) state.activeTab = tab;
-        if (!state.dbReady) await loadGlobalShelf();
+        if (!state.dbReady) {
+            try {
+                await Promise.race([loadGlobalShelf(), new Promise((r) => setTimeout(r, 1500))]);
+            } catch {}
+        }
+        if (window.innerWidth < 900 && !state.selectedStoryId) {
+            state.hallReadingOpen = false;
+            $('#ssb-panel-stories').removeClass('mobile-reading hall-reading');
+        }
+        try {
+            $('#extensionsMenu').hide();
+        } catch {}
         $('body').addClass('ssb-lock-scroll');
         $('#ssb-modal-overlay').addClass('open');
         syncVisualViewportHeight();
@@ -6277,7 +6319,7 @@ ${articlesHtml}
             if (!dragging) return;
             const dx = clientX - startX;
             const dy = clientY - startY;
-            if (!moved && Math.hypot(dx, dy) < 6) return;
+            if (!moved && Math.hypot(dx, dy) < 12) return;
             moved = true;
             $badge.addClass('dragging');
             const w = el.offsetWidth;
@@ -8521,7 +8563,16 @@ ${articlesHtml}
         });
 
         mountEntranceButtons();
-        setTimeout(mountEntranceButtons, 1500);
+        [500, 1500, 3500, 6500].forEach((ms) => setTimeout(mountEntranceButtons, ms));
+        try {
+            let entranceTimer = null;
+            const entranceObs = new MutationObserver(() => {
+                if ($('#ssb-ext-drawer').length && $('#ssb-wand-menu-item').length) return;
+                clearTimeout(entranceTimer);
+                entranceTimer = setTimeout(mountEntranceButtons, 200);
+            });
+            if (document.body) entranceObs.observe(document.body, { childList: true, subtree: true });
+        } catch {}
         refreshCustomPickers();
 
         const onViewportResize = () => {
@@ -9004,7 +9055,7 @@ function libraryAct(act,el){
  case 'autosplit':{let sep=$('#v-sep').val(),text=$('#v-src').val(),parts=text.split(sep||/\n\s*\n/).map(t=>t.trim()).filter(Boolean)
  if(parts.length<3){$('#v-part1').val(text);$('#v-part0,#v-part2').val('');tell('不足三段，可调整分隔符或手动修改');break}
  $('#v-part0').val(parts.shift());$('#v-part2').val(parts.pop());$('#v-part1').val(parts.join('\n\n'));break}
- case 'take0':case 'take1':case 'take2':{let t=$('#v-src').val().slice(...splitSel);if(!t)return tell('请先选中文字');$('#v-part'+act.at(-1)).val(t);break}
+ case 'take0':case 'take1':case 'take2':{let t=$('#v-src').val().slice(...splitSel);if(!t)return tell('请先选中文字');$('#v-part'+act.slice(-1)).val(t);break}
  case 'applysplit':{const arr=[0,1,2].map(j=>$('#v-part'+j).val());if(!arr[1].trim())return tell('请指定核心剧情')
  if(cfg.composer.draftCore.trim()&&!confirm('用这三段替换组合台草稿？原指令将保留。'))return
  Object.assign(cfg.composer,{draftPrefix:arr[0],draftCore:arr[1],draftSuffix:arr[2],enablePrefix:!!arr[0],enableSuffix:!!arr[2]});done();unfold();tell('已载入三段内容');break}
@@ -9097,7 +9148,7 @@ function shelfActions(el){
 function order32(list){
  const logs=readPref('reads',{})
  if(prefs.order==='star')list.sort((a,b)=>Number(!!b.favorite)-Number(!!a.favorite))
- if(prefs.order==='words')list.sort((a,b)=>b.content.length-a.content.length)
+ if(prefs.order==='words')list.sort((a,b)=>(b.content||'').length-(a.content||'').length)
  if(prefs.order==='recent')list.sort((a,b)=>(logs[b.id]||0)-(logs[a.id]||0))
  $('#look32').text(prefs.illustrated?'文艺书架':'简约书架').attr('title',prefs.illustrated?'切换为简约书架':'切换为文艺书架')
  $('#extra32').text(state.batchMode?'完成':'•••')
@@ -9163,9 +9214,13 @@ function mount32(s,result){
  const reader=$('#ssb-story-reader'),head=reader.find('.ssb-book-header'),title=head.find('.ssb-book-title')
  if(result.markup&&title.length){
   head.addClass('matched32').find('.art').remove()
-  const shadow=title.empty()[0].attachShadow({mode:'open'})
-  shadow.append(result.markup)
-  title.attr('title','标题美化 · '+(result.name||'渲染规则'))
+  try{
+   const hostEl=title.empty()[0]
+   const shadow=hostEl.shadowRoot||hostEl.attachShadow({mode:'open'})
+   shadow.innerHTML=''
+   shadow.append(result.markup)
+   title.attr('title','标题美化 · '+(result.name||'渲染规则'))
+  }catch{title.text(s.title||'未命名番外')}
  }else if(result.hide){title.remove();head.find('.art').remove()}
  if(prefs.noMeta)head.find('.ssb-book-sub').remove()
  if(!head.text().trim()&&!result.markup)head.remove()
@@ -9180,10 +9235,14 @@ function mount32(s,result){
  mount32.observer?.disconnect()
  if(!result.hide&&title.length){
   hud.text('藏书阁')
-  mount32.observer=new IntersectionObserver(([entry])=>{
-   hud.text(entry.isIntersecting?'藏书阁':s.title)
-  },{root:reader.find('#ssb-main-scroll-view,#ssb-main-paged-stage')[0]||null,rootMargin:'-36px 0px 0px 0px'})
-  mount32.observer.observe(title[0])
+  if(typeof IntersectionObserver!=='undefined'){
+   try{
+    mount32.observer=new IntersectionObserver(([entry])=>{
+     hud.text(entry.isIntersecting?'藏书阁':(s.title||'番外录'))
+    },{root:reader.find('#ssb-main-scroll-view,#ssb-main-paged-stage')[0]||null,rootMargin:'-36px 0px 0px 0px'})
+    mount32.observer.observe(title[0])
+   }catch{hud.text(s.title||'番外录')}
+  }else{hud.text(s.title||'番外录')}
  }
  if(state.hallReadingOpen||$('#ssb-panel-stories').hasClass('mobile-reading')){
   const logs=readPref('reads',{});logs[s.id]=Date.now();writePref('reads',logs)
@@ -9299,7 +9358,7 @@ function card33(el,t){
  const check=el.find('.ssb-batch-chk').detach()
  const star=$('<div class="ssb-card-quick-ops fav33">').append(ops.find('[data-qact=fav]'))
  const excerpt=extractCleanExcerpt(t.content,65)
- const tags=(t.tags||[]).slice(0,2).map(k=>'<i>'+esc(formatTagDisplay(k))+'</i>').join('')
+ const tags=(Array.isArray(t.tags)?t.tags:[]).slice(0,2).map(k=>'<i>'+esc(formatTagDisplay(k))+'</i>').join('')
  el.empty()
  book34(el,t,grid,compact,tags,excerpt)
  ops.find('span').remove()
@@ -9326,7 +9385,7 @@ function menu33(){
 function home33(){
  const list=$('#ssb-story-list'),grid=getSettings().appearance.shelfViewMode==='hall'
  const logs=readPref('reads',{}),pool=state.stories.slice().sort((a,b)=>(logs[b.id]||0)-(logs[a.id]||0))
- const s=pool.find(t=>t.id===prefs.pin)||pool[0]
+ const s=pool.find(t=>String(t.id)===String(prefs.pin))||pool[0]
  const fav=state.selectedFilters.includes('__FAV__')
  list.toggleClass('grid33',grid).toggleClass('compact33',!!prefs.compact&&!grid).toggleClass('batch33',state.batchMode)
  const bar=$('<div class="bar33"><button id="all33">全部藏书</button><button id="fav33">收藏</button><button id="grab33">补抓</button><select id="sort33" aria-label="排序"><option value="time">最近收录</option><option value="recent">最近阅读</option><option value="star">收藏优先</option><option value="words">字数最多</option></select><button id="more33" aria-label="更多与布局">•••</button></div>').prependTo(list)
@@ -9337,14 +9396,14 @@ function home33(){
  $('#more33').click(menu33)
  if(state.batchMode)$('#more33').text('完成').off().click(()=>$('#ssb-toggle-batch').click())
  if(!s||state.batchMode||prefs.noBanner||state.searchQuery||state.selectedFilters.length)return
- const hero=$('<div class="hero33" tabindex="0" role="button">'+art(2,true)+'<div class="kicker33">'+iconSvg('book')+(s.id===prefs.pin?'已置顶':logs[s.id]?'正在读':'最近收录')+'</div><div class="title33">'+escapeHtml(s.title)+'</div><div class="info33">'+escapeHtml([s.character,...(s.tags||[]).slice(0,1).map(formatTagDisplay),s.scrollProgress?Math.round(100*s.scrollProgress)+'%':''].filter(Boolean).join('  ·  '))+'</div><button class="go33">'+(logs[s.id]||s.scrollProgress?'继续阅读':'开始阅读')+'　→</button><button id="recent33" title="最近阅读与置顶">•••</button></div>').prependTo(list)
- function open(t){vclose();list.find('.item33').filter(function(){return this.dataset.book===t.id}).first().click()}
+ const hero=$('<div class="hero33" tabindex="0" role="button">'+art(2,true)+'<div class="kicker33">'+iconSvg('book')+(String(s.id)===String(prefs.pin)?'已置顶':logs[s.id]?'正在读':'最近收录')+'</div><div class="title33">'+escapeHtml(s.title||'未命名番外')+'</div><div class="info33">'+escapeHtml([s.character,...(Array.isArray(s.tags)?s.tags:[]).slice(0,1).map(formatTagDisplay),s.scrollProgress?Math.round(100*s.scrollProgress)+'%':''].filter(Boolean).join('  ·  '))+'</div><button class="go33">'+(logs[s.id]||s.scrollProgress?'继续阅读':'开始阅读')+'　→</button><button id="recent33" title="最近阅读与置顶">•••</button></div>').prependTo(list)
+ function open(t){vclose();list.find('.item33').filter(function(){return String(this.dataset.book)===String(t.id)}).first().click()}
  hero.click(()=>open(s)).keydown(e=>{if(e.target===hero[0]&&e.key==='Enter')open(s)})
  $('#recent33').click(e=>{e.stopPropagation();vbox('最近阅读与置顶','<div id="history33"></div>')
  for(const t of pool.slice(0,12)){
  const line=$('<div class="v-row">').appendTo('#history33')
- $('<button style="flex:1;text-align:left">').text(t.title).appendTo(line).click(()=>open(t))
- $('<button class="ssb-btn">').text(prefs.pin===t.id?'取消置顶':'置顶').appendTo(line).click(()=>{prefs.pin=prefs.pin===t.id?'':t.id;writePref('view',prefs);vclose();renderStoriesPanel()})
+ $('<button style="flex:1;text-align:left">').text(t.title||'未命名番外').appendTo(line).click(()=>open(t))
+ $('<button class="ssb-btn">').text(String(prefs.pin)===String(t.id)?'取消置顶':'置顶').appendTo(line).click(()=>{prefs.pin=String(prefs.pin)===String(t.id)?'':String(t.id);writePref('view',prefs);vclose();renderStoriesPanel()})
  }
  })
 }
@@ -9432,7 +9491,7 @@ function book34(el,t,grid,compact,tags,excerpt){
  const shade=prefs.ink34==='auto'?base:prefs.ink34==='custom'?hue:'color-mix(in srgb,'+base+' 78%,var(--tint))'
  el.css('--shade34',shade)
  const mode=prefs.cover||'minimal'
- const words=t.content.length.toLocaleString('en-US')+' 字'
+ const words=(t.content||'').length.toLocaleString('en-US')+' 字'
  const info=[t.character,day33(t),prefs.words?words:'',prefs.model?t.model:''].filter(Boolean)
  const cover=$('<div class="cover33" aria-hidden="true">')
  if(mode==='minimal'||mode==='solid'){
@@ -9454,7 +9513,7 @@ function book34(el,t,grid,compact,tags,excerpt){
  }else if(compact){
   copy.append(title)
   if(lines)copy.append(text('blurb34',excerpt).css('-webkit-line-clamp',String(lines)))
-  copy.append(text('meta34',[t.character,!prefs.noTags&&t.tags?.[0]?formatTagDisplay(t.tags[0]):'',words].filter(Boolean).join('  ·  ')),text('small34',t.model||day33(t)))
+  copy.append(text('meta34',[t.character,!prefs.noTags&&Array.isArray(t.tags)&&t.tags[0]?formatTagDisplay(t.tags[0]):'',words].filter(Boolean).join('  ·  ')),text('small34',t.model||day33(t)))
  }else{
   if(mode!=='none')el.append(cover)
   copy.append(title,text('sub33',info.join('  ·  ')))
@@ -9478,12 +9537,16 @@ function options34(){
 }
 
     jQuery(async () => {
-        await loadGlobalShelf();
         mountUI();
         bindEvents();
         syncCaptureUI();
         applyAppearance();
         initV34UI();
         console.log('[SideStory Box v3.4] 番外录插件已加载（V3.4 响应式藏书阁 + 14款日夜主题 + 标题美化/精修阅读器）');
+        await loadGlobalShelf();
+        syncCaptureUI();
+        if ($('#ssb-modal-overlay').hasClass('open')) {
+            renderAll();
+        }
     });
 })();
