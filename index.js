@@ -2347,7 +2347,7 @@ ${articlesHtml}
             ];
             const payload = {
                 type: 'SideStoryBox_Prompts',
-                version: '3.5.0',
+                version: '3.5.1',
                 exportedAt: formatNow(),
                 templates,
                 prompts,
@@ -2585,7 +2585,7 @@ ${articlesHtml}
             settings: null,
             // 附带酒馆侧扩展配置以便双向往返不丢分组和标签定义
             sideStoryBoxExt: {
-                version: '3.5.0',
+                version: '3.5.1',
                 tagCategories: cfg.tagCategories,
                 regexGroups: cfg.regexGroups,
                 composer: cfg.composer,
@@ -2600,7 +2600,7 @@ ${articlesHtml}
         return JSON.stringify(
             {
                 app: 'SideStoryBox',
-                version: '3.5.0',
+                version: '3.5.1',
                 exportedAt: formatNow(),
                 stories: state.stories,
                 tagCategories: cfg.tagCategories,
@@ -2875,11 +2875,25 @@ ${articlesHtml}
         $(`#ssb-app-pane-${tabName}`).addClass('active');
     }
 
-    function applyFloatBackdropOpacity(floatEl, app, rawOpacity) {
+    // 两个滑块保留原始百分比，只有渲染时才增强高段不透明度。
+    const floatAlphaStops = [70, 78, 85, 91, 96, 99, 100]; // 70% 起，每 5% 一个控制点
+    function floatSurface(percent) {
+        const level = Number.isFinite(percent) ? Math.max(40, Math.min(100, Math.round(percent))) : 96;
+        if (level <= 70 || level === 100) return { level, alpha: level / 100, filter: 'none' };
+
+        const index = Math.floor((level - 70) / 5);
+        const start = floatAlphaStops[index];
+        const alpha = (start + (floatAlphaStops[index + 1] - start) * (level % 5) / 5) / 100;
+        const blur = level <= 85 ? (level - 70) * 8 / 15 : 8 + (level - 85) * 6 / 14;
+        return { level, alpha, filter: `blur(${blur.toFixed(2)}px)` };
+    }
+
+    function applyFloatBackdropOpacity(floatEl, app) {
         if (!floatEl) return;
-        const clamped = Math.max(0.45, Math.min(1, Number(rawOpacity ?? app?.floatOpacity ?? 0.96)));
-        const isOpaque = clamped >= 0.96;
-        const effectiveAlpha = isOpaque ? 1 : Math.min(0.99, Math.pow(clamped, 0.46));
+        const { level, alpha, filter } = floatSurface(Number(app.floatOpacity ?? 0.96) * 100);
+        const isOpaque = level === 100;
+        $('#ssb-float-opacity').val(String(level / 100));
+        $('#ssb-float-opacity-val').text(`${level}%`);
 
         const isFollow = app?.theme === 'follow-st';
         const themeMeta = THEMES.find((t) => t.id === app?.theme);
@@ -2896,10 +2910,10 @@ ${articlesHtml}
             (isLight ? { r: 246, g: 244, b: 239 } : { r: 24, g: 22, b: 26 });
 
         const solidBg = toRgbStr(parsedRgb);
-        const surfaceBg = isOpaque ? solidBg : toRgbaStr(parsedRgb, Number(effectiveAlpha.toFixed(3)));
+        const surfaceBg = isOpaque ? solidBg : toRgbaStr(parsedRgb, Number(alpha.toFixed(3)));
 
         floatEl.style.removeProperty('opacity');
-        floatEl.style.setProperty('--ssb-float-bg-alpha', isOpaque ? '1' : effectiveAlpha.toFixed(3));
+        floatEl.style.setProperty('--ssb-float-filter', filter);
         floatEl.style.setProperty('--ssb-float-solid-bg', solidBg);
         floatEl.style.setProperty('--ssb-float-surface-bg', surfaceBg);
         floatEl.classList.toggle('ssb-float-opaque', isOpaque);
@@ -2935,12 +2949,7 @@ ${articlesHtml}
         applyThemeVarsToScope(floatEl, app, palette, resolvedFont);
         applyThemeVarsToScope(miniEl, app, palette, resolvedFont);
 
-        if (floatEl) {
-            const opVal = app.floatOpacity ?? 0.96;
-            applyFloatBackdropOpacity(floatEl, app, opVal);
-            $('#ssb-float-opacity').val(String(opVal));
-            $('#ssb-float-opacity-val').text(`${Math.round(Number(opVal) * 100)}%`);
-        }
+        applyFloatBackdropOpacity(floatEl, app);
 
         $('.ssb-book-content').toggleClass('no-indent', !app.paragraphIndent);
 
@@ -6080,9 +6089,11 @@ ${articlesHtml}
         const options = $('#ssb-work-options');
         $('#ssb-work-settings').on('click', () => options.prop('hidden', !options.prop('hidden')));
         options.find('input').on('input', function () {
-            modal.css('--win-opacity', Number(this.value) / 100);
-            options.find('output').text(this.value + '%');
-        });
+            const { level, alpha, filter } = floatSurface(this.valueAsNumber);
+            modal.css('--win-opacity', alpha.toFixed(3));
+            overlay.style.setProperty('--ssb-float-filter', filter);
+            options.find('output').text(level + '%');
+        }).triggerHandler('input');
         options.find('button').each(function (i) {
             this.onclick = () => {
                 [workspace.width, workspace.height] = [[340, 430], [452, 585], [680, 750]][i];
@@ -6522,7 +6533,7 @@ ${articlesHtml}
             const $extDrawer = $(`
                 <div class="inline-drawer" id="ssb-ext-drawer">
                     <div class="inline-drawer-toggle inline-drawer-header">
-                        <b>番外录 (SideStory Box v3.5)</b>
+                        <b>番外录 (SideStory Box v3.5.1)</b>
                         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                     </div>
                     <div class="inline-drawer-content">
@@ -6740,7 +6751,7 @@ ${articlesHtml}
                     <div style="display:flex;gap:5px;align-items:center;">
                         <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-size-cycle" title="快捷切换小/中/大尺寸（也可拖右下角自由缩放）">尺寸</button>
                         <span style="font-size:10.5px;color:var(--ssb-text-muted);" id="ssb-float-opacity-val">96%</span>
-                        <input type="range" id="ssb-float-opacity" min="0.45" max="1" step="0.01" value="0.96" title="调节悬浮窗不透明度（最右为 100% 纯不透明）" style="width:54px;accent-color:var(--ssb-accent);" />
+                        <input type="range" id="ssb-float-opacity" min="0.40" max="1" step="0.01" value="0.96" title="调节悬浮窗不透明度（最右为 100% 纯不透明）" style="width:54px;accent-color:var(--ssb-accent);" />
                     </div>
                 </div>
                 <div class="ssb-float-body" id="ssb-float-body"></div>
@@ -7741,8 +7752,7 @@ ${articlesHtml}
             const val = Number($(this).val());
             const app = getSettings().appearance;
             app.floatOpacity = val;
-            applyFloatBackdropOpacity(document.getElementById('ssb-float-reader'), app, val);
-            $('#ssb-float-opacity-val').text(`${Math.round(val * 100)}%`);
+            applyFloatBackdropOpacity(document.getElementById('ssb-float-reader'), app);
             saveGlobalSettings();
         });
         $('#ssb-toggle-tpl-deck').on('click', function () {
@@ -10013,7 +10023,7 @@ function options34(){
         syncCaptureUI();
         applyAppearance();
         initV34UI();
-        console.log('[SideStory Box v3.5] 番外录插件已加载（V3.5 响应式藏书阁 + 18款日夜主题 + 标题美化/精修阅读器）');
+        console.log('[SideStory Box v3.5.1] 番外录插件已加载（V3.5 响应式藏书阁 + 18款日夜主题 + 标题美化/精修阅读器）');
         await loadGlobalShelf();
         syncCaptureUI();
         if ($('#ssb-modal-overlay').hasClass('open')) {
