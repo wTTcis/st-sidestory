@@ -3344,8 +3344,8 @@ details[open] > summary .ssb-fold-arrow {
     opacity: 1 !important;
     background-color: var(--ssb-float-surface-bg, var(--ssb-bg-sheet)) !important;
     background-image: none !important;
-    backdrop-filter: blur(12px) !important;
-    -webkit-backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: var(--ssb-float-filter, none) !important;
+    backdrop-filter: var(--ssb-float-filter, none) !important;
     border: 1px var(--ssb-border-style) var(--ssb-border-strong) !important;
     border-radius: var(--ssb-radius-card);
     box-shadow:
@@ -6792,7 +6792,9 @@ details[open] > summary .ssb-fold-arrow {
 #ssb-modal-overlay.open.ssb-window {
     inset:var(--win-y) auto auto var(--win-x)!important;
     width:var(--win-w)!important;height:var(--win-h)!important;
-    background:none;backdrop-filter:none;-webkit-backdrop-filter:none;
+    background:none;
+    -webkit-backdrop-filter:var(--ssb-float-filter, none);
+    backdrop-filter:var(--ssb-float-filter, none);
     border-radius:15px!important;box-shadow:0 12px 45px #0005;isolation:isolate;
 }
 #ssb-modal-overlay.open.ssb-window #ssb-modal {
