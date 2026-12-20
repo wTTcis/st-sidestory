@@ -5,7 +5,7 @@
     const STORE_NAME = 'stories';
 
     // =========================================================================
-    // 0. 14 款组件级材质主题（7 日间 + 7 夜间）、平滑映射与预设色板定义
+    // 0. 18 款组件级材质主题（9 日间 + 9 夜间）、平滑映射与预设色板定义
     // =========================================================================
     const THEMES = [
         // 日间系列 (7 款)
@@ -692,7 +692,11 @@
         }
 
         if (!Array.isArray(cfg.prompts)) cfg.prompts = [];
-        if (typeof cfg.activePromptId === 'undefined') cfg.activePromptId = null;
+        // 旧版全局关联不能跨聊天或刷新沿用。
+        if (cfg.activePromptId != null) {
+            cfg.activePromptId = null;
+            saveGlobalSettings();
+        }
 
         // 三段式指令组合器配置
         if (!cfg.composer || typeof cfg.composer !== 'object') {
@@ -1872,6 +1876,27 @@
         return parts.join('\n\n');
     }
 
+    // 只把标题关联到本次填入后的用户楼层。生成期间可继续准备下一条。
+    let promptLinks = [];
+    let captureTimer;
+    const chatKey = (ctx) => ctx.chatId ?? ctx.getCurrentChatId?.() ?? ctx.chat;
+
+    function clearPromptLinks() {
+        promptLinks = [];
+        $('#ssb-pending-link, #ssb-prompt-cards .ssb-badge-inline').remove();
+        $('#ssb-prompt-cards .active-card').removeClass('active-card');
+    }
+
+    function pendingPromptLink() {
+        const link = promptLinks[promptLinks.length - 1];
+        if (!link) return null;
+        if (link.chat !== chatKey(getCtx())) {
+            clearPromptLinks();
+            return null;
+        }
+        return link;
+    }
+
     function sendPromptObjectToChatInput(tplTitle, tplContent, promptId = null) {
         const $ta = $('#send_textarea');
         if (!$ta.length) {
@@ -1913,9 +1938,13 @@
         }
 
         $ta.val(finalValue).trigger('input').trigger('change');
-        if (promptId) {
-            cfg.activePromptId = promptId;
-            saveGlobalSettings();
+        const next = ctx.chat?.length ?? 0;
+        // 仅保留正在生成或刚生成、尚未完成入库的上一条。
+        promptLinks = promptLinks.filter(link => link.chat === chatKey(ctx) && link.next >= next - 2 &&
+            link.next < next && ctx.chat[link.next]?.is_user);
+        if (promptId != null) {
+            promptLinks.push({ id: promptId, title: tplTitle, next, chat: chatKey(ctx),
+                before: finalValue.slice(0, finalCursorPos).trim(), after: finalValue.slice(finalCursorPos).trim() });
         }
 
         if (opts.autoCapture && !state.captureEnabled) {
@@ -1942,7 +1971,7 @@
     }
 
     function applyTemplateToChatInput(tpl) {
-        sendPromptObjectToChatInput(tpl.title || '番外模板', tpl.content || '', tpl.id || null);
+        sendPromptObjectToChatInput(tpl.title || '番外模板', tpl.content || '', tpl.id ?? null);
     }
 
     function insertTextAtTextareaCursor($ta, snippet) {
@@ -2318,7 +2347,7 @@ ${articlesHtml}
             ];
             const payload = {
                 type: 'SideStoryBox_Prompts',
-                version: '3.4.0',
+                version: '3.5.0',
                 exportedAt: formatNow(),
                 templates,
                 prompts,
@@ -2556,7 +2585,7 @@ ${articlesHtml}
             settings: null,
             // 附带酒馆侧扩展配置以便双向往返不丢分组和标签定义
             sideStoryBoxExt: {
-                version: '3.4.0',
+                version: '3.5.0',
                 tagCategories: cfg.tagCategories,
                 regexGroups: cfg.regexGroups,
                 composer: cfg.composer,
@@ -2571,7 +2600,7 @@ ${articlesHtml}
         return JSON.stringify(
             {
                 app: 'SideStoryBox',
-                version: '3.4.0',
+                version: '3.5.0',
                 exportedAt: formatNow(),
                 stories: state.stories,
                 tagCategories: cfg.tagCategories,
@@ -2727,7 +2756,7 @@ ${articlesHtml}
     }
 
     // =========================================================================
-    // 8. 外观、14 款组件级主题应用（主窗口与悬浮阅读小窗同步渲染）
+    // 8. 外观、18 款组件级主题应用（主窗口与悬浮阅读小窗同步渲染）
     // =========================================================================
     function applyThemeVarsToScope(el, app, palette, resolvedFont) {
         if (!el) return;
@@ -2878,6 +2907,7 @@ ${articlesHtml}
 
     function applyAppearance() {
         const app = getSettings().appearance;
+        syncDecor35(app);
         const modalEl = document.getElementById('ssb-modal');
         const floatEl = document.getElementById('ssb-float-reader');
         const miniEl = document.getElementById('ssb-float-mini-pill');
@@ -3060,6 +3090,7 @@ ${articlesHtml}
         }
 
         const msg = chat[targetIdx];
+        const capturedChat = chatKey(ctx);
         const content = msg.mes.trim();
         const dedupSig = `${ctx.chatId || ''}::${targetIdx}::${content.length}::${content.slice(0, 60)}::${content.slice(-40)}`;
 
@@ -3069,20 +3100,13 @@ ${articlesHtml}
         state.lastCapturedHash = dedupSig;
 
         const cfg = getSettings();
-        const activePrompt =
-            cfg.prompts.find((p) => p.id === cfg.activePromptId) ||
-            cfg.templates.find((t) => t.id === cfg.activePromptId);
+        const preceding = chat[targetIdx - 1];
+        const sent = preceding?.is_user ? String(preceding.mes || '').trim() : '';
+        const activePrompt = promptLinks.find(link => link.chat === capturedChat && link.next === targetIdx - 1 &&
+            sent && sent.startsWith(link.before) && sent.endsWith(link.after));
 
-        let promptTitle = '';
-        let promptText = '';
-
-        if (targetIdx > 0 && chat[targetIdx - 1]?.is_user && chat[targetIdx - 1]?.mes) {
-            promptTitle = activePrompt ? activePrompt.title : '上一楼发送指令';
-            promptText = chat[targetIdx - 1].mes.trim();
-        } else if (activePrompt) {
-            promptTitle = activePrompt.title;
-            promptText = activePrompt.content;
-        }
+        const promptTitle = activePrompt?.title || (sent ? '上一楼发送指令' : '');
+        const promptText = sent;
 
         const charName = ctx.name2 || '未命名角色';
         const modelName = detectMessageModel(msg);
@@ -3111,15 +3135,13 @@ ${articlesHtml}
         try {
             await dbPutStory(newStory);
             state.stories.unshift(newStory);
-            state.selectedStoryId = newStory.id;
-            state.editingStory = false;
+            promptLinks = promptLinks.filter(link => link.chat !== capturedChat || link.next >= targetIdx);
+            if (!promptLinks.length) clearPromptLinks();
+            const keepReader = workspace.active && (state.editingStory || $('#ssb-modal').hasClass('ssb-mobile-reading'));
+            if (!keepReader && !state.editingStory) state.selectedStoryId = newStory.id;
             captureNotice(newStory, isManual);
-
-
-
-
-
-            if ($('#ssb-modal-overlay').hasClass('open')) {
+            if (!keepReader && !state.editingStory && state.activeTab === 'stories' &&
+                (workspace.active || $('#ssb-modal-overlay').hasClass('open'))) {
                 renderAll();
             }
             if (state.floatReader.open && !state.floatReader.storyId) {
@@ -3128,12 +3150,14 @@ ${articlesHtml}
             }
         } catch (err) {
             console.error('[番外录] 保存番外失败:', err);
+            if (state.lastCapturedHash === dedupSig) state.lastCapturedHash = '';
             notify('error', '保存到全局书架失败');
         }
     }
 
     function setCaptureEnabled(flag) {
         state.captureEnabled = Boolean(flag);
+        if (!state.captureEnabled) clearTimeout(captureTimer);
         state.lastCapturedHash = '';
         syncCaptureUI();
         banner(state.captureEnabled ? '自动抓取已开启 · 新回复将自动收录' : '自动抓取已关闭 · 可使用补抓');
@@ -3594,9 +3618,9 @@ ${articlesHtml}
         const gap = isFloat ? 32 : 44;
         pState.gap = gap;
 
-        const recalcAndApply = (restoreFromProgress = false) => {
-            const vw = Math.max(200, Math.floor(viewportEl.clientWidth));
-            const vh = Math.max(160, Math.floor(viewportEl.clientHeight));
+        const recalcAndApply = () => {
+            const vw = viewportEl.clientWidth, vh = viewportEl.clientHeight;
+            if (!vw || !vh || !viewportEl.isConnected) return;
             pState.pageWidth = vw;
             colsEl.style.columnWidth = `${vw}px`;
             colsEl.style.columnGap = `${gap}px`;
@@ -3606,11 +3630,7 @@ ${articlesHtml}
             const totalPages = Math.max(1, Math.round((totalW + gap) / (vw + gap)));
             pState.total = totalPages;
 
-            if (restoreFromProgress && story.scrollProgress > 0) {
-                pState.page = Math.min(totalPages - 1, Math.max(0, Math.round(story.scrollProgress * (totalPages - 1))));
-            } else {
-                pState.page = Math.min(totalPages - 1, Math.max(0, pState.page));
-            }
+            pState.page = Math.min(totalPages - 1, Math.max(0, Math.round((story.scrollProgress || 0) * (totalPages - 1))));
             applyPageTransform(false, 0);
         };
 
@@ -3741,12 +3761,12 @@ ${articlesHtml}
         );
 
         requestAnimationFrame(() => {
-            recalcAndApply(true);
-            setTimeout(() => recalcAndApply(true), 120);
+            recalcAndApply();
+            setTimeout(recalcAndApply, 120);
         });
 
         if (typeof ResizeObserver !== 'undefined') {
-            pState.resizeObs = new ResizeObserver(() => recalcAndApply(false));
+            pState.resizeObs = new ResizeObserver(recalcAndApply);
             pState.resizeObs.observe(viewportEl);
         }
 
@@ -4231,6 +4251,7 @@ ${articlesHtml}
                         <div class="ssb-edit-field">
                             <div class="ssb-edit-field-head">
                                 <label class="ssb-form-label" for="ssb-edit-prompt">关联指令（可选）</label>
+                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-edit-unlink">解除关联</button>
                                 <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-edit-copy-prompt">${iconSvg('copy', 'ssb-icon-xs')}<span>复制</span></button>
                             </div>
                             <textarea class="ssb-textarea" id="ssb-edit-prompt" rows="3" placeholder="记录生成本篇番外的提示词指令...">${escapeHtml(current.promptText || '')}</textarea>
@@ -4255,6 +4276,12 @@ ${articlesHtml}
                 renderStoriesPanel();
             });
             $('#ssb-edit-open-tags').on('click', () => openStoryTaggingModal([current.id]));
+            $('#ssb-edit-unlink').on('click', () => {
+                const field = document.getElementById('ssb-edit-prompt');
+                field.value = '';
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+                tell('已清空本篇指令，保存修改后生效');
+            });
             $('#ssb-edit-copy-prompt').on('click', async () => {
                 const ok = await copyText($('#ssb-edit-prompt').val() || '');
                 notify(ok ? 'success' : 'warning', ok ? '已复制关联指令' : '关联指令为空或复制失败');
@@ -4288,13 +4315,22 @@ ${articlesHtml}
                 });
             });
             $('#ssb-btn-save-edit').on('click', async () => {
-                current.title = $('#ssb-edit-title').val().trim() || '未命名番外';
-                current.character = $('#ssb-edit-char').val().trim() || '未命名角色';
-                current.model = $('#ssb-edit-model').val().trim();
-                current.promptText = $('#ssb-edit-prompt').val().trim();
-                current.content = $('#ssb-edit-content').val();
-                current.hash = computeContentHash(current.content);
-                await dbPutStory(current);
+                const promptText = $('#ssb-edit-prompt').val().trim();
+                const content = $('#ssb-edit-content').val();
+                const changes = {
+                    title: $('#ssb-edit-title').val().trim() || '未命名番外',
+                    character: $('#ssb-edit-char').val().trim() || '未命名角色',
+                    model: $('#ssb-edit-model').val().trim(),
+                    promptText, promptTitle: promptText ? current.promptTitle : '',
+                    content, hash: computeContentHash(content),
+                };
+                try {
+                    await dbPutStory({ ...current, ...changes });
+                } catch (err) {
+                    console.error('[番外录] 保存编辑失败', err);
+                    return tell('保存失败，已保留草稿，请重试');
+                }
+                Object.assign(current, changes);
                 previewDraftDrop(current.id);
                 state.editingStory = false;
                 notify('success', '番外修改已保存');
@@ -5237,7 +5273,7 @@ ${articlesHtml}
                 e.stopPropagation();
                 if (!confirm(`确定删除通用模板「${tpl.title}」吗？`)) return;
                 cfg.templates = cfg.templates.filter((item) => item.id !== tpl.id);
-                if (cfg.activePromptId === tpl.id) cfg.activePromptId = null;
+                promptLinks = promptLinks.filter(link => link.id !== tpl.id);
                 saveGlobalSettings();
                 renderPromptsPanel();
             });
@@ -5399,6 +5435,7 @@ ${articlesHtml}
     }
 
     function renderPromptsPanel() {
+        const link = pendingPromptLink();
         renderTemplateDeck();
         renderComposerSection();
 
@@ -5420,13 +5457,13 @@ ${articlesHtml}
         }
 
         cfg.prompts.forEach((p) => {
-            const isActive = cfg.activePromptId === p.id;
+            const isActive = link?.id != null && link.id === p.id;
             const $card = $(`
                 <div class="ssb-card ssb-prompt-lib-card ${isActive ? 'active-card' : ''}">
                     <div class="ssb-card-head">
                         <div class="ssb-card-title">
                             <span>${formatVarsPillHtml(p.title)}</span>
-                            ${isActive ? '<span class="ssb-badge-inline">当前关联</span>' : ''}
+                            ${isActive ? '<button type="button" class="ssb-badge-inline" title="取消关联">当前关联 ×</button>' : ''}
                         </div>
                     </div>
                     <div class="ssb-prompt-card-toolbar">
@@ -5445,6 +5482,10 @@ ${articlesHtml}
                 </div>
             `);
 
+            $card.find('.ssb-badge-inline').on('click', (event) => {
+                event.stopPropagation();
+                $('#ssb-pending-link button').trigger('click');
+            });
             $card.on('click', '[data-act="fill"]', () => applyTemplateToChatInput(p));
             $card.on('click', '[data-act="tocomp"]', () => {
                 cfg.composer.draftCore = p.content;
@@ -5482,7 +5523,7 @@ ${articlesHtml}
             $card.on('click', '[data-act="delete"]', () => {
                 if (!confirm(`确定删除指令「${p.title}」吗？`)) return;
                 cfg.prompts = cfg.prompts.filter((item) => item.id !== p.id);
-                if (cfg.activePromptId === p.id) cfg.activePromptId = null;
+                promptLinks = promptLinks.filter(link => link.id !== p.id);
                 if (state.editingPromptId === p.id) {
                     state.editingPromptId = null;
                     $('#ssb-prompt-title-input').val('');
@@ -5979,7 +6020,110 @@ ${articlesHtml}
         refreshCustomPickers();
     }
 
+    // 悬浮时沿用原 DOM，保留编辑内容、阅读位置和当前面板。
+    const workspace = { active: false, width: null, height: null, left: null, top: null };
+
+    function fitWorkspace() {
+        if (!workspace.active) return;
+        const viewport = window.visualViewport;
+        const vw = viewport?.width || innerWidth, vh = viewport?.height || innerHeight;
+        const w = Math.min(vw - 8, Math.max(300, workspace.width ?? Math.min(452, vw * .92)));
+        const h = Math.min(vh - 8, Math.max(340, workspace.height ?? Math.min(585, vh * .68)));
+        const x = Math.max(4, Math.min(workspace.left ?? vw - w - 18, vw - w - 4));
+        const y = Math.max(4, Math.min(workspace.top ?? (vh - h) * .36, vh - h - 4));
+        $('#ssb-modal-overlay').css({
+            '--win-x': (x + (viewport?.offsetLeft || 0)) + 'px',
+            '--win-y': (y + (viewport?.offsetTop || 0)) + 'px',
+            '--win-w': w + 'px', '--win-h': h + 'px',
+        });
+    }
+
+    function setWorkspace(active) {
+        if (active && state.desktopFullscreen) setDesktopReaderFullscreen(false);
+        keepPosition();
+        workspace.active = active;
+        $('#ssb-work-restore').hide();
+        $('#ssb-work-options').prop('hidden', true);
+        $('#ssb-modal-overlay').toggleClass('ssb-window', active).addClass('open');
+        $('body').toggleClass('ssb-lock-scroll', !active);
+        fitWorkspace();
+        revive();
+    }
+
+    function setupWorkspace() {
+        const modal = $('#ssb-modal');
+        const overlay = $('#ssb-modal-overlay')[0];
+        modal.prepend(`
+            <div id="ssb-work-handle">
+                <strong>${iconSvg('grip', 'ssb-icon-xs')} 番外录</strong>
+                <button type="button" class="ssb-btn" id="ssb-work-settings" title="窗口设置">${iconSvg('sliders')}</button>
+                <button type="button" class="ssb-btn" id="ssb-work-expand" title="恢复大窗">${iconSvg('maximize')}</button>
+                <button type="button" class="ssb-btn" id="ssb-work-min" title="收起">${iconSvg('minus')}</button>
+                <button type="button" class="ssb-btn" id="ssb-work-close" title="关闭">${iconSvg('close')}</button>
+            </div>
+            <div id="ssb-work-options" hidden>
+                <label>不透明度 <input type="range" min="40" max="100" value="96"><output>96%</output></label>
+                <button class="ssb-btn" type="button">小</button>
+                <button class="ssb-btn" type="button">中</button>
+                <button class="ssb-btn" type="button">大</button>
+            </div>
+            <div id="ssb-work-grip" title="拖动调整尺寸"></div>`);
+        $('<button type="button" id="ssb-work-restore" title="恢复悬浮窗">番外录</button>')
+            .hide().appendTo('body').on('click', () => setWorkspace(true));
+        $('#ssb-work-close').on('click', closeModal);
+        $('#ssb-work-min').on('click', () => {
+            stopAutoScroll();
+            $('#ssb-modal-overlay').removeClass('open');
+            $('#ssb-work-restore').show();
+        });
+        $('#ssb-work-expand').on('click', () => setWorkspace(false));
+        const options = $('#ssb-work-options');
+        $('#ssb-work-settings').on('click', () => options.prop('hidden', !options.prop('hidden')));
+        options.find('input').on('input', function () {
+            modal.css('--win-opacity', Number(this.value) / 100);
+            options.find('output').text(this.value + '%');
+        });
+        options.find('button').each(function (i) {
+            this.onclick = () => {
+                [workspace.width, workspace.height] = [[340, 430], [452, 585], [680, 750]][i];
+                fitWorkspace();
+                options.prop('hidden', true);
+            };
+        });
+        for (const resize of [true, false]) {
+            const handle = document.getElementById(resize ? 'ssb-work-grip' : 'ssb-work-handle');
+            handle.onpointerdown = (e) => {
+                if (e.button !== 0 || e.target.closest('button')) return;
+                const r = overlay.getBoundingClientRect();
+                const x = r.left - (window.visualViewport?.offsetLeft || 0);
+                const y = r.top - (window.visualViewport?.offsetTop || 0);
+                handle.setPointerCapture(e.pointerId);
+                if (resize) keepPosition();
+                handle.onpointermove = (ev) => {
+                    if (ev.pointerId !== e.pointerId) return;
+                    const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
+                    workspace.left = x + (resize ? 0 : dx);
+                    workspace.top = y + (resize ? 0 : dy);
+                    if (resize) {
+                        workspace.width = Math.min(innerWidth - x - 4, r.width + dx);
+                        workspace.height = Math.min(innerHeight - y - 4, r.height + dy);
+                    }
+                    fitWorkspace();
+                };
+                handle.onlostpointercapture = () => {
+                    handle.onpointermove = null;
+                    if (resize) revive();
+                };
+            };
+        }
+    }
+
     async function openModal(tab) {
+        if (state.floatReader.open) closeFloatingReader();
+        if (workspace.active) {
+            setWorkspace(false);
+            if (!tab || tab === state.activeTab || state.editingStory) return;
+        }
         if (tab) state.activeTab = tab;
         if (!state.dbReady) {
             try {
@@ -6007,6 +6151,7 @@ ${articlesHtml}
                   ? 'none'
                   : modeOrBool;
         const isFs = mode === 'web' || mode === 'native';
+        if (isFs && workspace.active) setWorkspace(false);
         state.desktopFsMode = mode;
         state.desktopFullscreen = isFs;
         $('#ssb-modal-overlay, #ssb-modal').toggleClass('ssb-desktop-fullscreen', isFs);
@@ -6158,6 +6303,11 @@ ${articlesHtml}
     }
 
     function closeModal() {
+        workspace.active = false;
+        $('#ssb-work-restore').hide();
+        $('#cap-note, #v-toast').remove();
+        $('#ssb-modal-overlay').removeClass('ssb-window');
+        vclose();
         previewExitEditor();
         if (state.composerFloating) {
             setComposerFloating(false);
@@ -6372,7 +6522,7 @@ ${articlesHtml}
             const $extDrawer = $(`
                 <div class="inline-drawer" id="ssb-ext-drawer">
                     <div class="inline-drawer-toggle inline-drawer-header">
-                        <b>番外录 (SideStory Box v3.4)</b>
+                        <b>番外录 (SideStory Box v3.5)</b>
                         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                     </div>
                     <div class="inline-drawer-content">
@@ -6383,7 +6533,8 @@ ${articlesHtml}
                             </label>
                             <div class="ssb-ext-row">
                                 <button class="menu_button" id="ssb-ext-open-stories">全局藏书阁</button>
-                                <button class="menu_button" id="ssb-ext-open-float">悬浮窗阅读</button>
+                                <button class="menu_button" id="ssb-ext-open-workspace">悬浮窗</button>
+                                <button class="menu_button" id="ssb-ext-open-float">精简阅读窗</button>
                                 <button class="menu_button" id="ssb-ext-open-prompts">指令拼装与模板</button>
                                 <button class="menu_button" id="ssb-ext-open-regex">正则分组渲染</button>
                             </div>
@@ -6397,6 +6548,10 @@ ${articlesHtml}
             });
             $('#ssb-ext-open-stories').on('click', () => openModal('stories'));
             $('#ssb-ext-open-float').on('click', () => openFloatingReader(null));
+            $('#ssb-ext-open-workspace').on('click', async () => {
+                if (!workspace.active) await openModal();
+                setWorkspace(true);
+            });
             $('#ssb-ext-open-prompts').on('click', () => openModal('prompts'));
             $('#ssb-ext-open-regex').on('click', () => openModal('regex'));
         }
@@ -6607,7 +6762,7 @@ ${articlesHtml}
         $('body').append($floatWin, $miniPill);
         setupFloatingWindowInteractions($floatWin, $miniPill);
 
-        // 3. 14 款材质日夜主题网格
+        // 3. 18 款材质日夜主题网格
         const lightThemesHtml = THEMES.filter((t) => t.mode === 'light')
             .map(
                 (t) => `
@@ -7324,6 +7479,7 @@ ${articlesHtml}
         `);
 
         $('body').append($overlay);
+        setupWorkspace();
 
         // =====================================================================
         // 事件绑定区
@@ -7393,7 +7549,7 @@ ${articlesHtml}
             if (state.composerFloating) setComposerFloating(false);
         });
         $('#ssb-comp-drag-handle').on('mousedown', (e) => {
-            if (!state.composerFloating) return;
+            if (!state.composerFloating || workspace.active) return;
             if ($(e.target).closest('button, input, textarea, select').length) return;
             const compEl = document.querySelector('#ssb-panel-prompts .ssb-composer-section');
             if (!compEl) return;
@@ -7421,6 +7577,7 @@ ${articlesHtml}
 
         // 键盘快捷键：Esc 优先退出子抽屉/组合台悬浮/桌面阅读全屏，其次关闭插件；左右方向键翻页
         $(document).on('keydown.ssbPager', (e) => {
+            if ($('#ssb-modal dialog[open]').length || (workspace.active && !e.target.closest?.('#ssb-modal'))) return;
             if (e.key === 'Escape' && $('#ssb-modal-overlay').hasClass('open')) {
                 const $openSub = $('.ssb-subsheet-backdrop.open, #ssb-picker-backdrop.open');
                 if ($openSub.length) {
@@ -7471,7 +7628,7 @@ ${articlesHtml}
         $('#ssb-header-float-btn').on('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            openFloatingReader(state.selectedStoryId);
+            setWorkspace(!workspace.active);
         });
         $('#ssb-toggle-shelf-view').on('click', '.ssb-view-seg-btn', function () {
             const targetMode = $(this).data('vmode');
@@ -7820,6 +7977,7 @@ ${articlesHtml}
         $('#ssb-export-all').on('click', () => openExportSheet('collection'));
 
         $('#ssb-toggle-batch').on('click', () => {
+            $('#cap-note').remove();
             state.batchMode = !state.batchMode;
             state.batchSelectedIds.clear();
             renderStoriesPanel();
@@ -8557,6 +8715,7 @@ ${articlesHtml}
 
         // 主 Tab 切换
         $('.ssb-tab').on('click', function () {
+            $('#cap-note').remove();
             state.editingStory = false; previewExitEditor(); state.hudVisible = true;
             stopAutoScroll();
             state.activeTab = $(this).data('tab');
@@ -8577,6 +8736,7 @@ ${articlesHtml}
         refreshCustomPickers();
 
         const onViewportResize = () => {
+            fitWorkspace();
             syncVisualViewportHeight();
             const fw = document.getElementById('ssb-float-reader');
             if (fw && fw.classList.contains('open')) {
@@ -8585,6 +8745,7 @@ ${articlesHtml}
         };
         if (window.visualViewport) {
             window.visualViewport.addEventListener('resize', onViewportResize);
+            window.visualViewport.addEventListener('scroll', fitWorkspace);
         }
         window.addEventListener('resize', onViewportResize);
     }
@@ -8596,7 +8757,11 @@ ${articlesHtml}
 
         const onGenerated = () => {
             if (!state.captureEnabled) return;
-            setTimeout(() => captureLatestAssistantMessage(false), 140);
+            clearTimeout(captureTimer);
+            const chat = chatKey(getCtx());
+            captureTimer = setTimeout(() => {
+                if (state.captureEnabled && chat === chatKey(getCtx())) captureLatestAssistantMessage(false);
+            }, 140);
         };
 
         if (eventTypes.GENERATION_ENDED) {
@@ -8607,8 +8772,10 @@ ${articlesHtml}
 
         if (eventTypes.CHAT_CHANGED) {
             eventSource.on(eventTypes.CHAT_CHANGED, () => {
+                clearTimeout(captureTimer);
+                clearPromptLinks();
                 state.lastCapturedHash = '';
-                if ($('#ssb-modal-overlay').hasClass('open')) {
+                if (!state.editingStory && $('#ssb-modal-overlay').hasClass('open')) {
                     renderAll();
                 }
             });
@@ -8712,6 +8879,7 @@ return s+'</svg>'}
         const dark = $('#ssb-modal').attr('data-mode') === 'dark';
         const dnLabel = dark ? '切换到日间' : '切换到夜间';
         $('#ssb-hud-top-edit').before($('<button type="button" id="ssb-hud-daynight-btn" class="ssb-btn ssb-btn-sm">').attr({ title: dnLabel, 'aria-label': dnLabel }).html(iconSvg(dark ? 'sun' : 'moon')));
+        reader.find('.ssb-reader-top-progress-track').toggleClass('off35', !!prefs.noTrack35);
         const header = reader.find('.ssb-book-header');
         if (prefs.decor && !paged) header.prepend(art(2, true)).addClass('v-land');
         $('#ssb-hud-top-tag').before(`<button type="button" class="ssb-btn ssb-btn-sm" id="ssb-hud-top-bm" title="添加书签">${iconSvg('bookmark')}</button>`);
@@ -8722,7 +8890,14 @@ return s+'</svg>'}
         $('#ssb-btn-autoscroll').on('click', () => { if (state.autoScroll.active) stopAutoScroll(); else startAutoScroll(); });
         $('#v-read-more').on('click', () => {
             const view = getSettings().appearance;
-            vbox('阅读工具', `<div class="v-label">阅读方式</div><div class="v-row">${['滚动', '翻页', '仿真翻页'].map((x, j) => vb('mode' + j, x, '', view.readingMode === ['scroll', 'paged', 'sim-paged'][j] ? 'ssb-btn-primary' : '')).join('')}</div><div class="v-label">滚动速度</div><div class="v-row">${[.5, 1, 1.5, 2, 3].map((x) => vb('speed' + x, x + '×', '', state.autoScroll.speed === x ? 'ssb-btn-primary' : '')).join('')}</div><div class="v-label">本篇正则</div><select class="ssb-select" id="v-rx">${options}</select><div class="v-label">文章</div><div class="v-row">${vb('tagging', '标签', 'tag')}${vb('raw', '复制原文', 'copy')}${vb('clean', '复制精简正文', 'copy')}${vb('export', '导出', 'download')}${vb('cover', '自定义封面', 'book')}${vb('theme', '主题', 'palette')}${vb('web', '网页全屏', 'maximize')}${vb('float', '悬浮窗', 'float')}</div><input id="v-image" hidden type="file" accept="image/jpeg,image/png,image/webp">`);
+            vbox('阅读工具', `<div class="v-label">阅读方式</div><div class="v-row">${['滚动', '翻页', '仿真翻页'].map((x, j) => vb('mode' + j, x, '', view.readingMode === ['scroll', 'paged', 'sim-paged'][j] ? 'ssb-btn-primary' : '')).join('')}</div><div class="v-label">滚动速度</div><div class="v-row">${[.5, 1, 1.5, 2, 3].map((x) => vb('speed' + x, x + '×', '', state.autoScroll.speed === x ? 'ssb-btn-primary' : '')).join('')}</div><div class="v-label">本篇正则</div><select class="ssb-select" id="v-rx">${options}</select><div class="v-label">文章</div><div class="v-row">${vb('tagging', '标签', 'tag')}${vb('raw', '复制原文', 'copy')}${vb('clean', '复制精简正文', 'copy')}${vb('export', '导出', 'download')}${vb('cover', '自定义封面', 'book')}${vb('theme', '主题', 'palette')}${vb('web', '网页全屏', 'maximize')}${vb('float', workspace.active ? '恢复大窗' : '悬浮窗', 'float')}${vb('pip', '精简阅读窗', 'book')}</div><input id="v-image" hidden type="file" accept="image/jpeg,image/png,image/webp">`);
+            const track = $('<label class="check32">显示顶部阅读进度条<input type="checkbox"></label>');
+            track.find('input').prop('checked', !prefs.noTrack35).on('change', function () {
+                prefs.noTrack35 = !this.checked;
+                writePref('view', prefs);
+                reader.find('.ssb-reader-top-progress-track').toggleClass('off35', prefs.noTrack35);
+            });
+            $('#v-rx').prev().before(track);
             $('#v-rx').after(vb('titles', '标题美化'));
             $('#v-rx').on('change', function () { state.readerRegexOverride = this.value; vclose(); renderStoriesPanel(); });
             $('#v-image').on('change', async function () {
@@ -8772,7 +8947,8 @@ return s+'</svg>'}
         }
         if (act === 'export') { vclose(); return s ? openExportSheet('single', s) : undefined; }
         if (act === 'web') { vclose(); setDesktopReaderFullscreen('web'); toggleReaderHud(false); return; }
-        if (act === 'float') { vclose(); if (state.desktopFullscreen) setDesktopReaderFullscreen('none'); return openFloatingReader(s?.id || state.selectedStoryId); }
+        if (act === 'float') { vclose(); return setWorkspace(!workspace.active); }
+        if (act === 'pip') { vclose(); return openFloatingReader(s?.id); }
         if (act === 'theme') { vclose(); return $('#ssb-appearance-btn').click(); }
         if (act === 'bak') { vclose(); return $('#ssb-import-btn').click(); }
         if (act === 'fav') { state.selectedFilters = state.selectedFilters.includes('__FAV__') ? [] : ['__FAV__']; vclose(); renderStoriesPanel(); return; }
@@ -8853,6 +9029,7 @@ return s+'</svg>'}
         });
         document.addEventListener('keydown', (e) => {
             if (!$('#ssb-modal-overlay').hasClass('open')) return;
+            if ($('#ssb-modal dialog[open]').length || (workspace.active && !e.target.closest?.('#ssb-modal'))) return;
             if (e.key === 'Escape' && $('#vbox').length) { e.stopImmediatePropagation(); e.preventDefault(); vclose(); }
             else if (e.key === 'Escape' && state.editingStory) { e.stopImmediatePropagation(); $('#ssb-btn-cancel-edit').click(); }
             if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 's' && ($('#v-edit-body').length || state.editingStory)) {
@@ -8932,6 +9109,7 @@ function previewStoryEditor(current) {
         const text = $reader.find('#ssb-edit-content').val() || '';
         $reader.find('.ssb-preview-word-count').text(`${text.length.toLocaleString()} 字`);
         previewDraftStore(current.id, { values: values(), updatedAt: Date.now() });
+        $reader.find('.draft35').text('草稿已暂存');
     };
     const input = (e) => { if ($reader[0].contains(e.target) && fields.some(s => e.target.matches(s))) update(); };
     const click = (e) => {
@@ -8977,9 +9155,95 @@ function previewStoryEditor(current) {
             });
         });
     });
-    $reader.find('#ssb-btn-save-edit').off('click.previewDraft').on('click.previewDraft', () => previewDraftDrop(current.id));
+    enhanceEditor35($reader);
 }
 
+
+function enhanceEditor35(reader) {
+    const old = reader.find('#ssb-edit-title')
+    const title = $('<textarea rows="1" id="ssb-edit-title" class="ssb-input" placeholder="番外标题">').val(old.val())
+    old.replaceWith(title)
+    title.on('input',function(){this.style.height='auto';this.style.height=this.scrollHeight+2+'px'})
+    reader.find('.ssb-edit-top-bar #ssb-btn-save-edit').before('<small class="draft35"></small>')
+    const meta=reader.find('.ssb-edit-meta-grid')
+    meta.append($('<div class="ssb-edit-field count35"><span class="ssb-form-label">正文字数</span></div>').append(reader.find('.ssb-preview-word-count')))
+    reader.find('.ssb-preview-title-row,label[for=ssb-edit-title]').remove()
+    title.attr('aria-label', '番外标题')
+    if (typeof HTMLDialogElement === 'undefined' || !HTMLDialogElement.prototype.showModal) return
+    for(const role of [true,false]){
+        const field=reader.find(role?'#ssb-edit-char':'#ssb-edit-model')
+        const label=role?'归属角色':'执笔模型'
+        const trigger=$('<button type="button" class="choose35" aria-haspopup="dialog">').insertAfter(field).attr('aria-label','选择'+label)
+        field.hide()
+        const refresh=()=>trigger.text(field.val()||'请选择')
+        field.on('input change',refresh)
+        reader.find('[data-draft-act=restore]').on('click',refresh)
+        refresh()
+        trigger.on('click',()=>chooseEntry35(trigger[0],role,field.val(),value=>{
+            field.val(value)
+            field[0].dispatchEvent(new Event('input',{bubbles:true}))
+        }))
+    }
+}
+function chooseEntry35(anchor,role,current,apply){
+    const key=role?'character':'model',label=role?'归属角色':'执笔模型'
+    const counts=new Map()
+    for(const t of state.stories){
+        const n=String(t[key]||'').trim()
+        if(n)counts.set(n,1+(counts.get(n)||0))
+    }
+    const ctx=getCtx(),saved=readPref('recent35-'+key,[])
+    const recent=Array.isArray(saved)?saved:[]
+    const names=[...new Set([current,role?ctx.name2:'',...recent,...counts.keys(),...(role?Object.values(ctx.characters||{}).map(c=>c?.name):[])].filter(n=>typeof n==='string'&&n.trim()))]
+    const dlg=$('<dialog class="picker35"><header><b></b><button type="button" aria-label="关闭">×</button></header><input class="ssb-input" type="search" autocomplete="off"><section></section></dialog>').appendTo('#ssb-modal')
+    dlg.find('b').text('选择'+label)
+    const input=dlg.find('input').attr('placeholder',role?'搜索角色或输入新名字':'搜索或输入模型名称').attr('aria-label',label)
+    const list=dlg.find('section')
+    function pick(n){
+        if(n&&n!=='未归属')writePref('recent35-'+key,[n,...recent.filter(x=>x!==n)].slice(0,6))
+        dlg[0].close()
+        apply(n)
+    }
+    function row(name,detail,value=name){
+        const b=$('<button type="button"><span></span><small></small></button>').appendTo(list).on('click',()=>pick(value))
+        b.find('span').text(name)
+        b.find('small').text(detail)
+        if(value===current)b.addClass('active35')
+    }
+    function render(){
+        const q=input.val().trim()
+        list.empty()
+        const hits=names.filter(n=>n.toLowerCase().includes(q.toLowerCase()))
+        for(const n of hits)row(n,[n===current?'✓':role&&n===ctx.name2?'当前聊天':recent.includes(n)?'最近':'',counts.has(n)?counts.get(n)+' 篇':''].filter(Boolean).join(' · '))
+        if(q&&!names.includes(q))row('使用「'+q+'」','自定义',q)
+        if(!q&&(!role||!names.includes('未归属')))row(role?'未归属':'清空模型','',role?'未归属':'')
+        list.scrollTop(0)
+    }
+    input.on('input',render)
+    dlg.on('keydown',e=>{
+        if(e.originalEvent.isComposing)return
+        const buttons=list.find('button'),index=buttons.index(document.activeElement)
+        if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+            e.preventDefault()
+            const n=index+(e.key==='ArrowDown'?1:-1)
+            if(n<0)input.focus()
+            else buttons.eq(Math.min(n,buttons.length-1)).focus()
+        }else if(e.key==='Enter'&&e.target===input[0]){
+            e.preventDefault()
+            const q=input.val().trim()
+            if(q)pick(q)
+        }
+    })
+    dlg.on('close',()=>dlg.remove()).on('click',e=>{if(e.target===dlg[0])dlg[0].close()})
+    dlg.find('header button').click(()=>dlg[0].close())
+    render()
+    dlg[0].showModal()
+    if(innerWidth>650){
+        const r=anchor.getBoundingClientRect()
+        dlg.css({margin:0,left:Math.max(8,Math.min(innerWidth-dlg.outerWidth()-10,r.left)),top:Math.max(8,Math.min(innerHeight-dlg.outerHeight()-10,r.bottom+6))})
+        input.focus()
+    }
+}
 
 let pIndex=-1,pBatch=false,pChecked=new Set(),pTag='',splitStage,splitSel,splitParts
 const pTags=s=>[...new Set(String(s).split(/[,，、\s]+/).map(x=>x.trim()).filter(Boolean))]
@@ -8995,6 +9259,12 @@ function previewPrompts(){
  if(pTag&&!tags.includes(pTag))pTag=''
  const key=$('#v-pbar')
  key.html(`<div class="v-row"><strong>指令库</strong><select aria-label="按标签筛选" id="v-tagfilter" class="ssb-select"><option value="">全部标签</option>${tags.map(t=>'<option>'+escapeHtml(t)+'</option>').join('')}</select><span style="flex:1"></span>${vb('batch',pBatch?'完成':'批量')}${vb('new','新建','plus','ssb-btn-primary')}</div>`+(pBatch?'<div class="v-row">'+vb('checkall','全选')+vb('mass','批量编辑')+vb('masstag','打标签')+'<span id="v-count"></span></div>':''))
+ const link = pendingPromptLink()
+ if(link) {
+    const bar = $('<div id="ssb-pending-link" class="v-row"><span></span><button type="button" class="ssb-btn ssb-btn-sm">取消关联</button></div>').prependTo(key)
+    bar.find('span').text('待抓取 · ' + link.title)
+    bar.find('button').on('click', () => { clearPromptLinks(); tell('已取消关联，聊天输入框内容已保留') })
+ }
  $('#v-tagfilter').val(pTag).on('change',function(){pTag=this.value;pChecked.clear();renderPromptsPanel()})
  cards.children('.ssb-prompt-lib-card').each(function(i){
  const card=$(this),p=cfg.prompts[i],tags=Array.isArray(p.tags)?p.tags:[]
@@ -9047,7 +9317,7 @@ function libraryAct(act,el){
  case 'pmore':vbox(p.title,'<div class="v-row">'+vb('split','选区拆分')+vb('fast','快速拆分')+vb('ptpl','存为模板')+vb('pout','导出')+vb('pdel','删除','','ssb-btn-danger')+'</div>');break
  case 'ptpl':cfg.templates.unshift({id:'tpl_'+Date.now(),title:p.title,content:p.content});done();tell('已存入通用模板');break
  case 'pout':vclose();$('[data-idx="'+pIndex+'"] [data-act=exp-one]').trigger('click');break
- case 'pdel':if(confirm('删除指令「'+p.title+'」？')){pChecked.delete(p.id);cfg.prompts.splice(pIndex,1);done()}break
+ case 'pdel':if(confirm('删除指令「'+p.title+'」？')){pChecked.delete(p.id);promptLinks=promptLinks.filter(link=>link.id!==p.id);cfg.prompts.splice(pIndex,1);done()}break
  case 'edit':promptEdit(pIndex);break
  case 'new':promptEdit(-1);break
  case 'p-save':{const t=getPromptEdit();if(!t.content.trim())return tell('请先输入内容');if(!t.title.trim())t.title='未命名指令'
@@ -9126,9 +9396,13 @@ function banner(text,action,run){
  noticeTimer=setTimeout(()=>bar.remove(),action?6500:2200)
 }
 function captureNotice(story,manual){writePref('log33',[(manual?'补抓':'自动')+' · '+new Date().toLocaleString()+' · '+story.title,...readPref('log33',[])].slice(0,30));
+ if(!$('#ssb-modal-overlay').hasClass('open') || state.editingStory || state.activeTab!=='stories'){
+  tell((manual?'补抓成功':'自动抓取成功')+' · '+story.title)
+  return
+ }
  banner('✓ '+(manual?'补抓成功':'自动抓取成功')+' · '+story.title,'查看',()=>{
   state.selectedStoryId=story.id;state.hallReadingOpen=true
-  $('[data-tab=stories]').click();$('#ssb-panel-stories').addClass('mobile-reading hall-reading');renderStoriesPanel();updateModalReadingClasses()
+  $('#ssb-modal .ssb-tab[data-tab=stories]').click();$('#ssb-panel-stories').addClass('mobile-reading hall-reading');renderStoriesPanel();updateModalReadingClasses()
  })
 }
 function shelfActions(el){
@@ -9557,13 +9831,189 @@ function options34(){
  })
 }
 
+    // V3.5 theme registration must run before mountUI / getSettings.
+    function registerThemes35() {
+        for (const [style, name, darkName, sub, day, night] of [
+            ['ink35', '宣纸墨韵', '墨夜朱印', '朱印 · 远山', ['#f6f2e8', '#2c322e', '#a34335'], ['#191f1f', '#ede4cf', '#df9c79']],
+            ['forest35', '森林来信', '夜林来信', '松林 · 苔绿', ['#eef2e9', '#213c32', '#3d7054'], ['#15231e', '#dfebdf', '#9cc9a4']],
+        ]) {
+            for (const mode of ['light', 'dark']) {
+                const light = mode === 'light';
+                const [bg, fg, accent] = light ? day : night;
+                const id = style + '-' + mode;
+                if (!THEMES.some((theme) => theme.id === id)) {
+                    THEMES.push({ id, style, name: light ? name : darkName, shortName: name, sub, mode, bg, fg, accent, pairId: style + (light ? '-dark' : '-light') });
+                }
+            }
+        }
+    }
+
+    function syncDecor35(app = getSettings().appearance) {
+        const strength = ['minimal', 'standard', 'rich'].includes(app.decor35) ? app.decor35 : 'standard';
+        $('#ssb-modal,#ssb-float-reader,#ssb-float-mini-pill').attr('data-decor35', strength);
+        $('#decor35 [data-strength]').each(function () {
+            this.setAttribute('aria-pressed', String(strength === this.dataset.strength));
+        });
+    }
+
+    function initThemes35() {
+        const modal = $('#ssb-modal');
+        if (modal.find('#decor35').length) return;
+        const grids = modal.find('.ssb-theme-grid');
+        grids.each(function () {
+            const label = $(this).prev().find('span')[0];
+            if (label) {
+                for (const node of label.childNodes) {
+                    if (node.nodeType === Node.TEXT_NODE) node.textContent = node.textContent.replace(/\d+\s*款/, this.children.length + ' 款');
+                }
+            }
+        });
+        const row = $('<div id="decor35" role="group" aria-label="装饰强度"><span>装饰强度</span><button type="button" data-strength="minimal">极简</button><button type="button" data-strength="standard">标准</button><button type="button" data-strength="rich">丰富</button></div>');
+        grids.first().parent().before(row);
+        row.on('click', '[data-strength]', function () {
+            const app = getSettings().appearance;
+            app.decor35 = this.dataset.strength;
+            saveGlobalSettings();
+            syncDecor35(app);
+        });
+        grids.find('.ssb-theme-swatch').each(function () {
+            const theme = THEMES.find((item) => item.id === this.dataset.themeId);
+            if (!theme) return;
+            this.style.setProperty('--sample35', theme.accent);
+            $(this).attr({ role: 'button', tabindex: 0, 'aria-label': theme.name })
+                .on('keydown', function (event) {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        this.click();
+                    }
+                }).find('.ssb-swatch-dot').replaceWith('<span aria-hidden="true" class="sample35"><i></i><b></b><em></em></span>');
+        });
+        syncDecor35();
+    }
+
+    // Compare and update only character inside one IndexedDB transaction, preserving other fields.
+    async function changeStoryRole35(id, from, to) {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            const store = tx.objectStore(STORE_NAME);
+            const request = store.get(id);
+            let changed = false;
+            request.onsuccess = () => {
+                const record = request.result;
+                if (!record || normalizeStoryRecord(record).character !== from) return;
+                store.put({ ...record, character: to });
+                changed = true;
+            };
+            tx.oncomplete = () => resolve(changed);
+            tx.onabort = () => reject(tx.error || new Error('角色归属保存失败'));
+            tx.onerror = () => reject(tx.error || new Error('角色归属保存失败'));
+        });
+    }
+
+    function initBatch35() {
+        const bar = $('#ssb-batch-bar');
+        if (!bar.length || bar.find('#batch-role35').length) return;
+        const button = $('<button type="button" class="ssb-btn ssb-btn-sm" id="batch-role35">改角色</button>').insertBefore('#ssb-batch-tag');
+        for (const id of ['tag', 'export', 'del']) bar.find('#ssb-batch-' + id).text((_, label) => label.replace('批量', ''));
+        let busy = false;
+
+        async function apply(changes, undo = false) {
+            if (busy) return;
+            busy = true;
+            button.prop('disabled', true);
+            const done = [];
+            let failed = 0;
+            let skipped = 0;
+            try {
+                for (const [id, from, to] of changes) {
+                    try {
+                        if (!await changeStoryRole35(id, from, to)) {
+                            skipped++;
+                            continue;
+                        }
+                        const story = state.stories.find((item) => item.id === id);
+                        if (story) story.character = to;
+                        done.push([id, to, from]);
+                    } catch (error) {
+                        failed++;
+                        console.warn('[番外录] 修改角色归属失败', id, error);
+                    }
+                }
+            } finally {
+                busy = false;
+                button.prop('disabled', false);
+            }
+            if (state.activeTab === 'stories' && !state.editingStory) renderStoriesPanel();
+            const status = (undo ? '已撤销 ' : '已修改 ') + done.length + ' 篇归属'
+                + (skipped ? ' · 跳过 ' + skipped + ' 篇' : '')
+                + (failed ? ' · 保存失败 ' + failed + ' 篇' : '');
+            if (!undo && done.length) banner(status, '撤销', () => apply(done, true));
+            else tell(status);
+        }
+
+        button.on('click', () => {
+            if (busy) return;
+            const picked = state.stories.filter((story) => state.batchSelectedIds.has(story.id))
+                .map((story) => ({ id: story.id, character: story.character }));
+            if (!picked.length) return tell('请先勾选番外');
+
+            const names = new Map();
+            for (const story of state.stories) {
+                if (story.character) names.set(story.character, (names.get(story.character) || 0) + 1);
+            }
+            const ctx = getCtx();
+            const addName = (name) => {
+                if (typeof name === 'string' && name.trim() && !names.has(name.trim())) names.set(name.trim(), 0);
+            };
+            for (const character of Object.values(ctx.characters || {})) addName(character?.name);
+            addName(ctx.name2);
+            addName('未归属');
+
+            function show(last = '') {
+                const layer = vbox('修改归属 · ' + picked.length + ' 篇', '<section class="batch35"><input id="role-query35" class="ssb-input" placeholder="搜索或输入新角色名" aria-label="搜索或输入角色"><div class="choices35"></div></section>');
+                const input = layer.find('input').val(last);
+                const choices = layer.find('.choices35');
+
+                function choose(name) {
+                    const changes = picked.filter((item) => item.character !== name).map((item) => [item.id, item.character, name]);
+                    if (!changes.length) return tell('选中的作品已属于该角色');
+                    const box = vbox('确认修改 ' + changes.length + ' 篇', '<section class="batch35"><div class="orig35"></div><strong></strong><p>仅修改选中番外的角色归属。</p><div class="v-row"><button type="button" class="ssb-btn">返回</button><button type="button" class="ssb-btn ssb-btn-primary" id="confirm35">确认修改</button></div></section>');
+                    const original = new Map();
+                    for (const [, old] of changes) original.set(old, (original.get(old) || 0) + 1);
+                    box.find('.orig35').text([...original].map(([name, count]) => (name || '未归属') + ' · ' + count + ' 篇').join('，'));
+                    box.find('.batch35 strong').text('归入「' + name + '」');
+                    box.find('.batch35 button').first().click(() => show(name));
+                    box.find('#confirm35').click(() => { vclose(); apply(changes); });
+                }
+                function refresh() {
+                    const query = input.val().trim();
+                    choices.empty();
+                    function row(name, label) {
+                        $('<button type="button">').append($('<span>').text(name), $('<small>').text(label)).click(() => choose(name)).appendTo(choices);
+                    }
+                    for (const [name, count] of names) {
+                        if (name.toLowerCase().includes(query.toLowerCase())) row(name, count + ' 篇');
+                    }
+                    if (query && !names.has(query)) row(query, '使用新名称');
+                }
+                input.on('input', refresh);
+                refresh();
+            }
+            show();
+        });
+    }
+
     jQuery(async () => {
+        registerThemes35();
         mountUI();
         bindEvents();
+        initThemes35();
+        initBatch35();
         syncCaptureUI();
         applyAppearance();
         initV34UI();
-        console.log('[SideStory Box v3.4] 番外录插件已加载（V3.4 响应式藏书阁 + 14款日夜主题 + 标题美化/精修阅读器）');
+        console.log('[SideStory Box v3.5] 番外录插件已加载（V3.5 响应式藏书阁 + 18款日夜主题 + 标题美化/精修阅读器）');
         await loadGlobalShelf();
         syncCaptureUI();
         if ($('#ssb-modal-overlay').hasClass('open')) {
