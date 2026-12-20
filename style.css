@@ -6462,7 +6462,7 @@ details[open] > summary .ssb-fold-arrow {
 #ssb-modal .landscape32{height:76px;overflow:hidden}
 #ssb-modal .landscape32 svg{width:100%;height:100%}
 #ssb-modal #ssb-story-list.land32 .ssb-book-cover-title{font-family:var(--ssb-font-family,inherit)!important;font-size:17px!important}
-#ssb-modal .line32{position:absolute;bottom:0;left:0;height:2px;background:var(--tint)}
+#ssb-modal .line32{width:var(--read-percent,0%);position:absolute;bottom:0;left:0;height:2px;background:var(--tint)}
 #ssb-modal #ssb-story-reader .matched32{padding:18px 0 6px!important;text-align:center!important}
 #ssb-modal #ssb-story-reader .matched32 .ssb-book-title{max-width:100%!important;text-align:center!important;overflow-wrap:anywhere;margin:0!important}
 #ssb-modal #ssb-story-reader .matched32 .ssb-book-sub{justify-content:center!important;text-align:center!important;margin-top:14px}
@@ -6539,7 +6539,7 @@ details[open] > summary .ssb-fold-arrow {
 #ssb-modal .grid33 .item33 .fav33{top:auto!important;bottom:0!important}
 #ssb-modal #ssb-story-list.grid33 .buttons33{right:auto!important;left:0!important;bottom:0!important}
 #ssb-modal .grid33 .hero33{margin:0}
-#ssb-modal .grid33 .bar33{margin:-8px 0}
+#ssb-modal .grid33 .bar33{margin:0}
 #ssb-modal .ssb-sidebar-tools{padding:6px 14px!important}
 @container(max-width:302px){#ssb-modal .tags33 i:nth-child(2){display:none}#ssb-modal .bar33{gap:4px}#ssb-modal .bar33 :is(button,select){font-size:12px}#ssb-modal .bar33 .on{font-size:14px}#ssb-modal .cover33{width:49px}#ssb-modal .title33{font-size:18px}}
 @media(max-width:899px){#ssb-modal .ssb-header #ssb-daynight-btn{display:none!important}#ssb-modal .ssb-tabs .ssb-tab{flex-direction:column!important;gap:1px!important;line-height:1.4!important;padding:4px 16px!important;font-size:12px!important}#ssb-modal .ssb-header{padding:0 15px!important;height:56px!important;min-height:56px!important}#ssb-modal .title33{font-size:18px;line-height:1.4}}
@@ -6825,7 +6825,7 @@ details[open] > summary .ssb-fold-arrow {
 #ssb-modal-overlay.ssb-window #ssb-modal :is(.ssb-subsheet-card,.v-pane) {max-height:100%!important;max-width:100%!important;box-sizing:border-box}
 #ssb-modal-overlay.ssb-window #ssb-modal .ssb-header {height:42px!important;min-height:42px!important;padding-inline:10px!important}
 #ssb-modal-overlay.ssb-window #ssb-modal #v-pbar .v-row {flex-wrap:wrap}
-#ssb-modal-overlay.ssb-window #ssb-modal #ssb-panel-stories.hall-mode #ssb-story-list.grid33 {grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:12px!important;padding:10px!important}
+#ssb-modal-overlay.ssb-window #ssb-modal #ssb-panel-stories.hall-mode #ssb-story-list.grid33 {grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:12px!important;padding:0 10px 10px!important}
 #ssb-modal-overlay.ssb-window #ssb-modal .grid33 .bar33 {gap:6px!important}
 #ssb-modal-overlay.ssb-window #ssb-modal .ssb-preview-editor .ssb-edit-meta-grid {grid-template-columns:repeat(2,minmax(0,1fr))!important}
 #ssb-modal-overlay.ssb-window #ssb-modal .ssb-book-sheet {padding-inline:18px!important}
@@ -6883,3 +6883,23 @@ details[open] > summary .ssb-fold-arrow {
     #ssb-modal .ssb-prompt-card-toolbar {gap:3px!important}
     #ssb-modal .ssb-prompt-card-toolbar .ssb-btn {padding-inline:5px!important}
 }
+
+/* 吸顶栏紧贴滚动区域，避免卡片从上沿露出。 */
+#ssb-modal #ssb-panel-stories.hall-mode #ssb-story-list.grid33 {padding-top:0!important}
+#ssb-modal .bar33 {z-index:10;isolation:isolate}
+#ssb-modal .bar33 :is(#all33,#fav33) {font-size:14px!important;flex:none}
+#ssb-modal .bar33 #sort33 {min-width:0;max-width:6.5em}
+#ssb-modal .shelf-progress {color:var(--tint);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;margin-right:7px}
+#ssb-modal .grid33 .shelf-progress {display:flex;align-items:center;gap:8px;margin:0;line-height:1.4}
+#ssb-modal .grid33 .shelf-progress::before {content:"";flex:1;height:3px;border-radius:3px;background:linear-gradient(to right,var(--tint) var(--read-percent),var(--line) var(--read-percent))}
+#ssb-modal-overlay.ssb-window #ssb-modal .ssb-header .ssb-title-wrap {display:none!important}
+#ssb-modal-overlay.ssb-window #ssb-modal .ssb-header-actions {width:100%;justify-content:space-between}
+#ssb-modal #ssb-work-handle #ssb-work-settings {background:var(--soft);color:var(--tint);gap:4px;padding:4px 7px;font-size:12px;white-space:nowrap}
+#ssb-work-settings b,#ssb-work-options output {font-variant-numeric:tabular-nums}
+#ssb-modal #ssb-work-options {width:min(280px,calc(100% - 12px));box-sizing:border-box}
+#ssb-modal #ssb-work-options label {margin-bottom:2px}
+#ssb-modal #ssb-work-options input {flex:1;min-width:0;height:30px}
+#ssb-modal #ssb-work-options small {display:block;margin-bottom:10px;color:var(--sub);font-size:12px}
+#ssb-modal #ssb-work-options input,#ssb-float-reader #ssb-float-opacity {accent-color:var(--ssb-accent);cursor:pointer}
+#ssb-float-reader #ssb-float-opacity-val {font-size:12px!important;color:var(--ssb-text)!important;font-weight:600}
+#ssb-float-reader #ssb-float-opacity {width:86px!important;height:28px}

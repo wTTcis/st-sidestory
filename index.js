@@ -2347,7 +2347,7 @@ ${articlesHtml}
             ];
             const payload = {
                 type: 'SideStoryBox_Prompts',
-                version: '3.5.1',
+                version: '3.5.2',
                 exportedAt: formatNow(),
                 templates,
                 prompts,
@@ -2585,7 +2585,7 @@ ${articlesHtml}
             settings: null,
             // 附带酒馆侧扩展配置以便双向往返不丢分组和标签定义
             sideStoryBoxExt: {
-                version: '3.5.1',
+                version: '3.5.2',
                 tagCategories: cfg.tagCategories,
                 regexGroups: cfg.regexGroups,
                 composer: cfg.composer,
@@ -2600,7 +2600,7 @@ ${articlesHtml}
         return JSON.stringify(
             {
                 app: 'SideStoryBox',
-                version: '3.5.1',
+                version: '3.5.2',
                 exportedAt: formatNow(),
                 stories: state.stories,
                 tagCategories: cfg.tagCategories,
@@ -2876,15 +2876,15 @@ ${articlesHtml}
     }
 
     // 两个滑块保留原始百分比，只有渲染时才增强高段不透明度。
-    const floatAlphaStops = [70, 78, 85, 91, 96, 99, 100]; // 70% 起，每 5% 一个控制点
+    const floatAlphaStops = [80, 88, 94, 98, 100]; // 80% 起，每 5% 一个控制点
     function floatSurface(percent) {
         const level = Number.isFinite(percent) ? Math.max(40, Math.min(100, Math.round(percent))) : 96;
-        if (level <= 70 || level === 100) return { level, alpha: level / 100, filter: 'none' };
+        if (level <= 80 || level === 100) return { level, alpha: level / 100, filter: 'none' };
 
-        const index = Math.floor((level - 70) / 5);
+        const index = Math.floor((level - 80) / 5);
         const start = floatAlphaStops[index];
         const alpha = (start + (floatAlphaStops[index + 1] - start) * (level % 5) / 5) / 100;
-        const blur = level <= 85 ? (level - 70) * 8 / 15 : 8 + (level - 85) * 6 / 14;
+        const blur = level <= 90 ? (level - 80) * 8 / 10 : 8 + (level - 90) * 6 / 9;
         return { level, alpha, filter: `blur(${blur.toFixed(2)}px)` };
     }
 
@@ -2940,6 +2940,7 @@ ${articlesHtml}
         const rootFontVar = (getComputedStyle(document.documentElement).getPropertyValue('--mainFontFamily') || '').trim();
         const stMesEl = document.querySelector('#chat .mes_text') || document.querySelector('#chat') || document.body;
         const stStyle = getComputedStyle(stMesEl);
+        syncRegexTypography(document.querySelector('#ssb-story-reader .matched32 .ssb-book-title'), stStyle);
         const resolvedFont =
             app.fontFamily === 'follow'
                 ? (document.querySelector('#chat .mes_text') ? stStyle.fontFamily : '') || rootFontVar || stStyle.fontFamily || FONT_FAMILIES.follow
@@ -3258,17 +3259,28 @@ ${articlesHtml}
     // =========================================================================
     // 11. 阅读进度记忆与自动回滚 + 自动平滑滚屏 + 左右平滑翻页引擎
     // =========================================================================
-    let scrollSaveTimer = null;
+    const scrollSaveTimers = new Map();
+    function updateShelfProgress(card, ratio) {
+        const label = card?.querySelector('.shelf-progress');
+        const pct = Math.round(ratio * 100);
+        if (!label || label.dataset.percent === String(pct)) return;
+        label.dataset.percent = String(pct);
+        label.textContent = pct + '%';
+        label.setAttribute('aria-label', '阅读进度 ' + pct + '%');
+        card.style.setProperty('--read-percent', pct + '%');
+    }
 
     function persistStoryProgressDebounced(story, progress) {
         if (!story) return;
         const clamped = Math.max(0, Math.min(1, Number(progress.toFixed(4))));
         story.scrollProgress = clamped;
-        $(`.ssb-book-progress-bar[data-sid="${story.id}"]`).css('width', `${Math.round(clamped * 100)}%`);
-        if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
-        scrollSaveTimer = setTimeout(() => {
-            dbPutStory(story).catch(() => {});
-        }, 380);
+        const card = document.querySelector('#ssb-story-list [data-book="' + CSS.escape(String(story.id)) + '"]');
+        updateShelfProgress(card, clamped);
+        clearTimeout(scrollSaveTimers.get(story.id));
+        scrollSaveTimers.set(story.id, setTimeout(() => {
+            scrollSaveTimers.delete(story.id);
+            if (state.stories.includes(story)) dbPutStory(story).catch(() => {});
+        }, 380));
     }
 
     function stopAutoScroll() {
@@ -3904,8 +3916,9 @@ ${articlesHtml}
 
         // 渲染已激活筛选胶囊栏
         const $activeBar = $('#ssb-active-filters').empty();
-        if (state.selectedFilters.length > 0) {
-            state.selectedFilters.forEach((fk) => {
+        const pills = state.selectedFilters.filter(key => key !== '__FAV__');
+        if (pills.length) {
+            pills.forEach((fk) => {
                 const $pill = $(`<span class="ssb-active-tag" title="点击移除此筛选条件">${escapeHtml(describeFilterKey(fk))} ×</span>`);
                 $pill.on('click', () => toggleFilterSelection(fk));
                 $activeBar.append($pill);
@@ -6053,6 +6066,7 @@ ${articlesHtml}
         workspace.active = active;
         $('#ssb-work-restore').hide();
         $('#ssb-work-options').prop('hidden', true);
+        $('#ssb-work-settings').attr('aria-expanded', 'false');
         $('#ssb-modal-overlay').toggleClass('ssb-window', active).addClass('open');
         $('body').toggleClass('ssb-lock-scroll', !active);
         fitWorkspace();
@@ -6065,13 +6079,13 @@ ${articlesHtml}
         modal.prepend(`
             <div id="ssb-work-handle">
                 <strong>${iconSvg('grip', 'ssb-icon-xs')} 番外录</strong>
-                <button type="button" class="ssb-btn" id="ssb-work-settings" title="窗口设置">${iconSvg('sliders')}</button>
+                <button type="button" class="ssb-btn" id="ssb-work-settings" title="调整不透明度与尺寸" aria-controls="ssb-work-options" aria-expanded="false">${iconSvg('sliders')}<span>不透明度 <b>96%</b></span></button>
                 <button type="button" class="ssb-btn" id="ssb-work-expand" title="恢复大窗">${iconSvg('maximize')}</button>
                 <button type="button" class="ssb-btn" id="ssb-work-min" title="收起">${iconSvg('minus')}</button>
                 <button type="button" class="ssb-btn" id="ssb-work-close" title="关闭">${iconSvg('close')}</button>
             </div>
             <div id="ssb-work-options" hidden>
-                <label>不透明度 <input type="range" min="40" max="100" value="96"><output>96%</output></label>
+                <label>不透明度 <input type="range" min="40" max="100" value="96"><output>96%</output></label><small></small>
                 <button class="ssb-btn" type="button">小</button>
                 <button class="ssb-btn" type="button">中</button>
                 <button class="ssb-btn" type="button">大</button>
@@ -6087,18 +6101,24 @@ ${articlesHtml}
         });
         $('#ssb-work-expand').on('click', () => setWorkspace(false));
         const options = $('#ssb-work-options');
-        $('#ssb-work-settings').on('click', () => options.prop('hidden', !options.prop('hidden')));
+        const settings = $('#ssb-work-settings').on('click', () => {
+            const open = options.prop('hidden');
+            options.prop('hidden', !open);
+            settings.attr('aria-expanded', String(open));
+        });
         options.find('input').on('input', function () {
             const { level, alpha, filter } = floatSurface(this.valueAsNumber);
             modal.css('--win-opacity', alpha.toFixed(3));
             overlay.style.setProperty('--ssb-float-filter', filter);
-            options.find('output').text(level + '%');
+            options.find('output').add(settings.find('b')).text(level + '%');
+            options.find('small').text(level === 100 ? '完全不透明' : level > 80 ? '背景模糊 · 实际不透明度 ' + Number((alpha * 100).toFixed(1)) + '%' : '超过 80% 后增强遮挡和背景模糊');
         }).triggerHandler('input');
         options.find('button').each(function (i) {
             this.onclick = () => {
                 [workspace.width, workspace.height] = [[340, 430], [452, 585], [680, 750]][i];
                 fitWorkspace();
                 options.prop('hidden', true);
+                settings.attr('aria-expanded', 'false');
             };
         });
         for (const resize of [true, false]) {
@@ -6533,7 +6553,7 @@ ${articlesHtml}
             const $extDrawer = $(`
                 <div class="inline-drawer" id="ssb-ext-drawer">
                     <div class="inline-drawer-toggle inline-drawer-header">
-                        <b>番外录 (SideStory Box v3.5.1)</b>
+                        <b>番外录 (SideStory Box v3.5.2)</b>
                         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                     </div>
                     <div class="inline-drawer-content">
@@ -9515,6 +9535,14 @@ function title32(s){
  }
  return {body,hide:mode==='only'}
 }
+// 正则卡片继承酒馆正文的排版基准，内部样式留给规则自行控制。
+function syncRegexTypography(host, style) {
+    if (!host?.shadowRoot) return;
+    const source = style || getComputedStyle(document.querySelector('#chat .mes_text') || document.querySelector('#chat') || document.body);
+    for (const key of ['font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'word-spacing', 'text-align', 'text-transform', 'text-shadow']) {
+        host.style.setProperty(key, source.getPropertyValue(key), 'important');
+    }
+}
 function mount32(s,result){
  const reader=$('#ssb-story-reader'),head=reader.find('.ssb-book-header'),title=head.find('.ssb-book-title')
  if(result.markup&&title.length){
@@ -9524,6 +9552,7 @@ function mount32(s,result){
    const shadow=hostEl.shadowRoot||hostEl.attachShadow({mode:'open'})
    shadow.innerHTML=''
    shadow.append(result.markup)
+   syncRegexTypography(hostEl)
    title.attr('title','标题美化 · '+(result.name||'渲染规则'))
   }catch{title.text(s.title||'未命名番外')}
  }else if(result.hide){title.remove();head.find('.art').remove()}
@@ -9669,7 +9698,8 @@ function card33(el,t){
  ops.find('span').remove()
  ops.add(star).find('button').each(function(){this.setAttribute('aria-label',this.title)})
  el.append(star,ops,check)
- if(t.scrollProgress>0&&prefs.progress)el.append($('<i class="line32">').width(t.scrollProgress*100+'%'))
+ if(prefs.progress)el.append('<i class="line32"></i>')
+ updateShelfProgress(el[0], t.scrollProgress || 0)
 }
 function layout33(mode){
  const a=getSettings().appearance
@@ -9689,18 +9719,18 @@ function menu33(){
 }
 function home33(){
  const list=$('#ssb-story-list'),grid=getSettings().appearance.shelfViewMode==='hall'
- const logs=readPref('reads',{}),pool=state.stories.slice().sort((a,b)=>(logs[b.id]||0)-(logs[a.id]||0))
- const s=pool.find(t=>String(t.id)===String(prefs.pin))||pool[0]
  const fav=state.selectedFilters.includes('__FAV__')
+ const logs=readPref('reads',{}),pool=state.stories.filter(t=>!fav||t.favorite).sort((a,b)=>(logs[b.id]||0)-(logs[a.id]||0))
+ const s=pool.find(t=>String(t.id)===String(prefs.pin))||pool[0]
  list.toggleClass('grid33',grid).toggleClass('compact33',!!prefs.compact&&!grid).toggleClass('batch33',state.batchMode)
  const bar=$('<div class="bar33"><button id="all33">全部藏书</button><button id="fav33">收藏</button><button id="grab33">补抓</button><select id="sort33" aria-label="排序"><option value="time">最近收录</option><option value="recent">最近阅读</option><option value="star">收藏优先</option><option value="words">字数最多</option></select><button id="more33" aria-label="更多与布局">•••</button></div>').prependTo(list)
  bar.find(fav?'#fav33':'#all33').addClass('on')
- $('#all33,#fav33').on('click',function(){state.selectedFilters=this.id==='fav33'?['__FAV__']:[];renderStoriesPanel()})
+ $('#all33,#fav33').on('click',function(){state.selectedFilters=this.id==='fav33'?['__FAV__']:[];renderStoriesPanel();list.scrollTop(0)})
  $('#grab33').click(()=>$('#ssb-manual-capture').click())
  $('#sort33').val(prefs.order||'time').change(function(){prefs.order=this.value;writePref('view',prefs);renderStoriesPanel()})
  $('#more33').click(menu33)
  if(state.batchMode)$('#more33').text('完成').off().click(()=>$('#ssb-toggle-batch').click())
- if(!s||state.batchMode||prefs.noBanner||state.searchQuery||state.selectedFilters.length)return
+ if(!s||state.batchMode||prefs.noBanner||state.searchQuery||state.selectedFilters.some(key=>key!=='__FAV__'))return
  const hero=$('<div class="hero33" tabindex="0" role="button">'+art(2,true)+'<div class="kicker33">'+iconSvg('book')+(String(s.id)===String(prefs.pin)?'已置顶':logs[s.id]?'正在读':'最近收录')+'</div><div class="title33">'+escapeHtml(s.title||'未命名番外')+'</div><div class="info33">'+escapeHtml([s.character,...(Array.isArray(s.tags)?s.tags:[]).slice(0,1).map(formatTagDisplay),s.scrollProgress?Math.round(100*s.scrollProgress)+'%':''].filter(Boolean).join('  ·  '))+'</div><button class="go33">'+(logs[s.id]||s.scrollProgress?'继续阅读':'开始阅读')+'　→</button><button id="recent33" title="最近阅读与置顶">•••</button></div>').prependTo(list)
  function open(t){vclose();list.find('.item33').filter(function(){return String(this.dataset.book)===String(t.id)}).first().click()}
  hero.click(()=>open(s)).keydown(e=>{if(e.target===hero[0]&&e.key==='Enter')open(s)})
@@ -9825,6 +9855,9 @@ function book34(el,t,grid,compact,tags,excerpt){
   if(prefs.excerpt)copy.append(text('short33',excerpt))
   if(!prefs.noTags)copy.append('<div class="tags33">'+tags+'</div>')
  }
+ const progress=$('<span class="shelf-progress" title="阅读进度"></span>')
+ if(grid)copy.find('.facts34').before(progress)
+ else copy.find(compact?'.meta34':'.sub33').prepend(progress)
  el.append(copy)
 }
 function options34(){
@@ -10023,7 +10056,7 @@ function options34(){
         syncCaptureUI();
         applyAppearance();
         initV34UI();
-        console.log('[SideStory Box v3.5.1] 番外录插件已加载（V3.5 响应式藏书阁 + 18款日夜主题 + 标题美化/精修阅读器）');
+        console.log('[SideStory Box v3.5.2] 番外录插件已加载（V3.5 响应式藏书阁 + 18款日夜主题 + 标题美化/精修阅读器）');
         await loadGlobalShelf();
         syncCaptureUI();
         if ($('#ssb-modal-overlay').hasClass('open')) {
