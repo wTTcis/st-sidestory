@@ -1,9 +1,9 @@
+import { StoryStore, TavernFiles } from './storage.js';
+import { LegacyShelf } from './local-store.js';
+import { computeContentHash, countWords, describeStory, fingerprint, formatTimestamp, mapLimit, mobileRecord, nonce, normalizeStoryRecord } from './stories.js';
+
 (() => {
     const MODULE_NAME = 'sidestory_box';
-    const DB_NAME = 'SideStoryBoxGlobalDB';
-    const DB_VERSION = 1;
-    const STORE_NAME = 'stories';
-
     // =========================================================================
     // 0. 18 款组件级材质主题（9 日间 + 9 夜间）、平滑映射与预设色板定义
     // =========================================================================
@@ -507,170 +507,205 @@
     ];
 
     // =========================================================================
-    // 2. 指纹哈希（与安卓/iOS FanwaiLu 100% 同源）与全局 IndexedDB 持久化层
+    // 2. 当前账户的服务端目录、只读旧藏及按需加载
     // =========================================================================
-    function computeContentHash(text) {
-        const normalized = String(text ?? '').replace(/\r\n/g, '\n').trim();
-        let h1 = 0x811c9dc5;
-        let h2 = 0x01000193;
-        for (let i = 0; i < normalized.length; i++) {
-            const ch = normalized.charCodeAt(i);
-            h1 ^= ch;
-            h1 = Math.imul(h1, 0x01000193);
-            h2 ^= ch + (i & 0xff);
-            h2 = Math.imul(h2, 0x85ebca6b);
+    const library = new StoryStore(new TavernFiles(getCtx));
+    const legacyShelf = new LegacyShelf();
+    const sync = {
+        loading: null, busy: false, error: '', message: '', legacyError: '', legacyCount: null,
+        legacyOwner: '', legacy: null, legacyKeys: new Map(), render: 0, floating: 0,
+    };
+    const details = new Map();
+    const loadedVersions = new WeakMap();
+    const loadingBodies = new Map();
+    let shelfGeneration = 0;
+
+    function storageError(error) {
+        const message = error?.message || '未能完成数据操作';
+        if (error?.remote || error?.cause?.remote) sync.error = message;
+        if (library.blocked) {
+            closeFloatingReader();
+            sync.legacy?.close();
+            sync.legacy = null;
+            sync.legacyKeys.clear();
+            clearBackupLink();
+            state.stories = [];
+            state.dbReady = false;
+            invalidateDetails();
+            $('#ssb-story-list, #ssb-story-reader, #ssb-float-body, #ssb-bk-paste-input').empty().val('');
+            sync.error = message;
         }
-        const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
-        const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
-        return `${hex1}${hex2}_${normalized.length}`;
+        sync.message = message;
+        updateStorageStatus();
+        notify('error', escapeHtml(message));
     }
 
-    function countWords(text) {
-        const s = String(text ?? '');
-        if (!s) return 0;
-        const cjk = (s.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g) || []).length;
-        const nonCjk = (s.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, ' ').match(/[A-Za-z0-9_]+/g) || []).length;
-        return cjk + nonCjk;
+    function invalidateDetails() {
+        shelfGeneration++;
+        details.clear();
+        loadingBodies.clear();
+        sync.render++;
+        sync.floating++;
+        cancelSearch();
     }
 
-    function extractCleanExcerpt(rawContent, maxLen = 58) {
-        const cleaned = String(rawContent ?? '')
-            .replace(/<(think|thinking|thought|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-            .replace(/```[\s\S]*?```/g, '')
-            .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
-            .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '')
-            .replace(/:::[\s\S]*?:::/g, '')
-            .replace(/<[^>]+>/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-        if (!cleaned) return '（含富文本卡片或折叠内容，点击展卷阅览）';
-        return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}…` : cleaned;
+    function setCatalog(stories) {
+        invalidateDetails();
+        state.stories = stories;
+        if (!stories.some(s => s.id === state.selectedStoryId)) {
+            state.selectedStoryId = null;
+            state.hallReadingOpen = false;
+            state.editingStory = false;
+            $('#ssb-panel-stories').removeClass('mobile-reading hall-reading');
+        }
+        const ids = new Set(stories.map(s => s.id));
+        for (const id of state.batchSelectedIds) if (!ids.has(id)) state.batchSelectedIds.delete(id);
+        if (state.floatReader.open && !ids.has(state.floatReader.storyId)) closeFloatingReader();
+        if (state.searchQuery) searchBodies();
     }
 
-    function normalizeStoryRecord(s) {
-        if (!s || typeof s !== 'object') return null;
-        return {
-            ...s,
-            id: s.id != null && s.id !== '' ? String(s.id) : `ss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            title: s.title || '未命名番外',
-            character: s.character || '未命名角色',
-            tags: Array.isArray(s.tags) ? s.tags : [],
-            model: typeof s.model === 'string' ? s.model : '',
-            scrollProgress: typeof s.scrollProgress === 'number' && Number.isFinite(s.scrollProgress) ? Math.max(0, Math.min(1, s.scrollProgress)) : 0,
-            content: String(s.content ?? s.rawContent ?? ''),
-            promptTitle: s.promptTitle || '',
-            promptText: String(s.promptText ?? s.prompt ?? ''),
-            favorite: Boolean(s.favorite),
-            createdAt: s.createdAt ? String(s.createdAt) : formatTimestamp(s.timestamp || Date.now()),
-            timestamp: typeof s.timestamp === 'number' ? s.timestamp : Date.now(),
-            hash: s.hash || computeContentHash(s.content ?? s.rawContent ?? ''),
-        };
-    }
-
-    let dbPromise = null;
-
-    function openDB() {
-        if (dbPromise) return dbPromise;
-        dbPromise = new Promise((resolve, reject) => {
-            let settled = false;
-            const timer = setTimeout(() => {
-                if (settled) return;
-                settled = true;
-                dbPromise = null;
-                reject(new Error('IndexedDB 打开超时'));
-            }, 2500);
-            try {
-                const req = indexedDB.open(DB_NAME, DB_VERSION);
-                req.onupgradeneeded = (e) => {
-                    const db = e.target.result;
-                    if (!db.objectStoreNames.contains(STORE_NAME)) {
-                        const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-                        store.createIndex('timestamp', 'timestamp', { unique: false });
-                        store.createIndex('character', 'character', { unique: false });
-                    }
-                };
-                req.onblocked = () => {
-                    console.warn('[番外录] IndexedDB 连接被其他标签页占用，等待释放...');
-                };
-                req.onsuccess = () => {
-                    if (settled) return;
-                    settled = true;
-                    clearTimeout(timer);
-                    resolve(req.result);
-                };
-                req.onerror = () => {
-                    if (settled) return;
-                    settled = true;
-                    clearTimeout(timer);
-                    dbPromise = null;
-                    reject(req.error);
-                };
-            } catch (err) {
-                settled = true;
-                clearTimeout(timer);
-                dbPromise = null;
-                reject(err);
-            }
-        });
-        return dbPromise;
-    }
-
-    async function dbGetAllStories() {
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE_NAME, 'readonly');
-            const req = tx.objectStore(STORE_NAME).getAll();
-            req.onsuccess = () => {
-                const rawList = Array.isArray(req.result) ? req.result : [];
-                const list = rawList.map(normalizeStoryRecord).filter(Boolean);
-                list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-                resolve(list);
-            };
-            req.onerror = () => reject(req.error);
-        });
-    }
-
-    async function dbPutStory(story) {
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            tx.objectStore(STORE_NAME).put(story);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-        });
-    }
-
-    async function dbDeleteStory(id) {
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            tx.objectStore(STORE_NAME).delete(id);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-        });
-    }
-
-    async function dbBulkDeleteStories(ids) {
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            const store = tx.objectStore(STORE_NAME);
-            for (const id of ids) store.delete(id);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-        });
-    }
-
-    async function loadGlobalShelf() {
+    async function checkLegacy() {
         try {
-            state.stories = await dbGetAllStories();
-            state.dbReady = true;
-        } catch (err) {
-            console.error('[番外录] 读取全局书架失败:', err);
-            state.stories = Array.isArray(state.stories) ? state.stories : [];
-            state.dbReady = true;
-            notify('error', '读取全局书架数据库失败，请检查浏览器存储权限');
+            sync.legacyCount = await legacyShelf.count();
+            sync.legacyOwner = sync.legacyCount ? await library.local.owner() || '' : '';
+            sync.legacyError = '';
+        } catch (error) {
+            sync.legacyCount = null;
+            sync.legacyError = '旧库读取失败，' + error.message;
         }
+    }
+
+    function loadGlobalShelf(fresh = false) {
+        if (sync.loading) return sync.loading;
+        sync.loading = (async () => {
+            const legacy = checkLegacy();
+            try {
+                const catalog = await library.refresh(fresh);
+                sync.error = '';
+                state.dbReady = true;
+                if (!sync.legacy && !state.editingStory) setCatalog(catalog);
+            } catch (error) {
+                sync.error = error.message;
+                if (library.blocked) storageError(error);
+            } finally {
+                await legacy;
+                sync.migrated = sync.legacyCount > 0 && readPref('migratedCount', 0) === sync.legacyCount;
+                sync.loading = null;
+                updateStorageStatus();
+            }
+        })();
+        updateStorageStatus();
+        return sync.loading;
+    }
+
+    async function readStory(meta, cache = false) {
+        if (!meta) throw new Error('没有选中篇目');
+        if (details.has(meta.id)) return details.get(meta.id);
+        const generation = shelfGeneration;
+        const task = loadingBodies.get(meta.id) || (async () => {
+            const revision = !sync.legacy && library.revision(meta.id);
+            const story = sync.legacy
+                ? normalizeStoryRecord(await sync.legacy.get(sync.legacyKeys.get(meta.id)))
+                : await library.detail(meta.id);
+            story.id = meta.id;
+            if (revision) loadedVersions.set(story, revision);
+            return story;
+        })();
+        loadingBodies.set(meta.id, task);
+        try {
+            const story = await task;
+            if (generation !== shelfGeneration) throw new Error('目录已变化，请重新打开篇目');
+            if (cache) {
+                details.set(meta.id, story);
+                if (details.size > 4) details.delete(details.keys().next().value);
+            }
+            return story;
+        } finally {
+            if (loadingBodies.get(meta.id) === task) loadingBodies.delete(meta.id);
+        }
+    }
+
+    function showReadError(container, error, retry) {
+        container.empty();
+        const box = $('<div class="ssb-empty">').text('读取失败，' + error.message).appendTo(container);
+        $('<button type="button" class="ssb-btn">重试</button>').appendTo(box).on('click', retry);
+        $('<button type="button" class="ssb-btn">返回藏书阁</button>').appendTo(box).on('click', () => {
+            if (container.is('#ssb-float-body')) return closeFloatingReader();
+            state.hallReadingOpen = state.editingStory = false;
+            $('#ssb-panel-stories').removeClass('mobile-reading hall-reading');
+            updateModalReadingClasses();
+        });
+    }
+
+    function writable() {
+        if (!sync.legacy) return true;
+        tell('旧藏仅供查看，请在数据管理中迁移后再修改');
+        return false;
+    }
+
+    async function saveField(story, kind, value) {
+        if (!writable()) return false;
+        try {
+            const meta = await library.save(story.id, kind, value);
+            const card = state.stories.find(s => s.id === story.id);
+            if (meta && card && !sync.legacy) {
+                const progress = card.scrollProgress;
+                Object.assign(card, meta);
+                if (kind !== 'progress' && scrollSaveTimers.has(story.id)) card.scrollProgress = progress;
+                const detail = details.get(story.id);
+                if (detail) {
+                    const field = kind === 'cover' ? 'v3Cover' : kind === 'progress' ? 'scrollProgress' : kind;
+                    detail[field] = value;
+                    if (kind === 'character' && loadedVersions.has(detail)) {
+                        loadedVersions.get(detail).character = library.revision(story.id).character;
+                    }
+                }
+            }
+            updateStorageStatus();
+            return true;
+        } catch (error) {
+            storageError(error);
+            return false;
+        }
+    }
+
+    const search = { generation: 0, hits: new Set(), timer: null, busy: false, failed: false };
+    function cancelSearch() {
+        search.generation++;
+        clearTimeout(search.timer);
+        search.hits.clear();
+        search.busy = search.failed = false;
+    }
+
+    function matchesMetadata(s, query) {
+        return [s.title, s.character, s.model, s.tags.join(' '), s.excerpt].some(text => text?.toLowerCase().includes(query));
+    }
+
+    function searchBodies() {
+        cancelSearch();
+        const query = state.searchQuery.trim().toLowerCase();
+        if (!query) return;
+        const generation = search.generation;
+        search.busy = true;
+        search.timer = setTimeout(async () => {
+            const candidates = state.stories.filter(s => !matchesMetadata(s, query));
+            try {
+                await mapLimit(candidates, async meta => {
+                    if (generation !== search.generation) return;
+                    const record = await readStory(meta);
+                    if (generation === search.generation && [record.content, record.promptText].some(s => s.toLowerCase().includes(query))) {
+                        search.hits.add(meta.id);
+                    }
+                }, 3);
+            } catch (error) {
+                if (generation !== search.generation) return;
+                search.failed = true;
+                storageError(error);
+            }
+            if (generation !== search.generation) return;
+            search.busy = false;
+            if (!state.editingStory && state.activeTab === 'stories' && !state.hallReadingOpen) renderStoriesPanel();
+        }, 550);
     }
 
     // =========================================================================
@@ -788,12 +823,6 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
-    }
-
-    function formatTimestamp(ts) {
-        const d = new Date(ts || Date.now());
-        const pad = (n) => String(n).padStart(2, '0');
-        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }
 
     function formatNow() {
@@ -2255,7 +2284,7 @@ ${articlesHtml}
         return blocks[0] || '';
     }
 
-    function buildExportPayload(formatId) {
+    async function buildExportPayload(formatId) {
         const ctx = state.exportCtx;
         if (!ctx) return null;
 
@@ -2292,6 +2321,13 @@ ${articlesHtml}
         }
 
         if (!stories.length) return null;
+        try {
+            stories = await mapLimit(stories, story => readStory(story));
+        } catch (error) {
+            storageError(error);
+            return null;
+        }
+        if (ctx !== state.exportCtx) return null;
 
         const fmt = EXPORT_FORMATS.find((f) => f.id === formatId) || EXPORT_FORMATS[0];
         let content = '';
@@ -2347,7 +2383,7 @@ ${articlesHtml}
             ];
             const payload = {
                 type: 'SideStoryBox_Prompts',
-                version: '3.5.2',
+                version: '4.0.0',
                 exportedAt: formatNow(),
                 templates,
                 prompts,
@@ -2429,7 +2465,8 @@ ${articlesHtml}
                 if (item.type === 'special') {
                     if (!hasPrContent(item.content)) {
                         cfg.prompts.push({
-                            id: item.id || `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                            ...item,
+                            id: item.id && !cfg.prompts.some(p => p.id === item.id) ? item.id : `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                             title: item.title || titlesOf(item.content)[0] || '导入专项指令',
                             content: item.content,
                         });
@@ -2437,7 +2474,8 @@ ${articlesHtml}
                     }
                 } else if (!hasTplContent(item.content)) {
                     cfg.templates.push({
-                        id: item.id || `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                        ...item,
+                        id: item.id && !cfg.templates.some(t => t.id === item.id) ? item.id : `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                         title: item.title || '导入通用模板',
                         content: item.content,
                     });
@@ -2450,7 +2488,8 @@ ${articlesHtml}
             for (const p of data.prompts) {
                 if (p && p.content && !hasPrContent(p.content)) {
                     cfg.prompts.push({
-                        id: p.id || `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                        ...p,
+                        id: p.id && !cfg.prompts.some(item => item.id === p.id) ? p.id : `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                         title: p.title || titlesOf(p.content)[0] || '导入专项指令',
                         content: p.content,
                     });
@@ -2481,9 +2520,9 @@ ${articlesHtml}
     }
 
     /**
-     * 导出与安卓/iOS 独立版「番外录 (FanwaiLuDB)」100% 协议兼容的互通 JSON 备份包
+     * 导出安卓/iOS 独立版「番外录 (FanwaiLuDB)」互通 JSON 备份包
      */
-    function buildMobileFanwaiLuBackupJson() {
+    function buildMobileFanwaiLuBackupJson(stories) {
         const cfg = getSettings();
         const ctx = getCtx();
         const userName = ctx.name1 || '旅人';
@@ -2513,10 +2552,14 @@ ${articlesHtml}
             return sid;
         };
 
-        const entries = state.stories.map((s) => {
+        const entries = stories.map((s) => {
             const shelfId = s.shelfId || charToShelfId(s.character);
+            if (!shelvesMap.has(shelfId)) {
+                shelvesMap.set(shelfId, s.mobileShelf || { id: shelfId, name: s.character, keywords: [], variables: { user: userName, char: s.character } });
+            }
             const ts = s.timestamp || Date.now();
             return {
+                ...Object.fromEntries(Object.entries(s).filter(([key]) => !['content', 'promptText', 'mobileShelf'].includes(key))),
                 id: s.id,
                 title: s.title,
                 shelfId,
@@ -2524,10 +2567,10 @@ ${articlesHtml}
                 prompt: s.promptText || '',
                 wordCount: countWords(s.content),
                 hash: s.hash || computeContentHash(s.content),
-                renderPresetOverride: '',
+                renderPresetOverride: s.renderPresetOverride || '',
                 scrollProgress: typeof s.scrollProgress === 'number' ? s.scrollProgress : 0,
                 createdAt: ts,
-                updatedAt: ts,
+                updatedAt: s.updatedAt || ts,
                 // 扩展互通元数据（供升级后的移动端或回导酒馆时无损还原）
                 character: s.character || '',
                 model: s.model || '',
@@ -2585,7 +2628,7 @@ ${articlesHtml}
             settings: null,
             // 附带酒馆侧扩展配置以便双向往返不丢分组和标签定义
             sideStoryBoxExt: {
-                version: '3.5.2',
+                version: '4.0.0',
                 tagCategories: cfg.tagCategories,
                 regexGroups: cfg.regexGroups,
                 composer: cfg.composer,
@@ -2595,164 +2638,395 @@ ${articlesHtml}
         return JSON.stringify(payload, null, 2);
     }
 
-    function buildFullBackupJsonString() {
-        const cfg = getSettings();
-        return JSON.stringify(
-            {
-                app: 'SideStoryBox',
-                version: '3.5.2',
-                exportedAt: formatNow(),
-                stories: state.stories,
-                tagCategories: cfg.tagCategories,
-                templates: cfg.templates,
-                templateOptions: cfg.templateOptions,
-                prompts: cfg.prompts,
-                composer: cfg.composer,
-                regexGroups: cfg.regexGroups,
-                regexRules: cfg.regexRules,
-                appearance: cfg.appearance,
-            },
-            null,
-            2
-        );
+    function legacyLocked() {
+        return Boolean(sync.legacyOwner && sync.legacyOwner !== library.account);
     }
 
-    /** 双协议自适应导入：同时支持酒馆 SideStoryBox 备份包 与 安卓/iOS FanwaiLu 备份包 */
-    async function importJsonBackupText(text) {
-        try {
-            const data = JSON.parse(text);
-            const cfg = getSettings();
-            let addedStories = 0;
+    function updateStorageStatus() {
+        const loaded = library.ready && !sync.error;
+        const incomplete = library.problems.length;
+        const oldCount = legacyLocked() ? '其他账户' : sync.legacyCount == null ? '未知' : sync.legacyCount + ' 篇';
+        const count = !loaded || (incomplete && !library.count) ? '未知' : library.count + ' 篇' + (incomplete ? '（待核对）' : '');
+        const pending = library.pending.size;
+        const branches = [...library.entries.values()].filter(e => e.row.sourceId && !e.fields.deleted?.value).length;
+        const branchHint = branches ? `同时修改的 ${branches} 份稿件已在书架标记为「并发副本」，请核对${pending ? '待存稿和副本' : ''}` : '';
+        const mode = library.files.compat ? '兼容模式' : '文件列表模式';
+        const status = sync.error || (sync.loading ? '正在同步…' :
+            incomplete ? '发现目录或文件异常，请检查并修复' :
+            !loaded ? '等待连接酒馆' : sync.legacy ? '正在查看本机旧藏 · 只读' : '已连接酒馆 · ' + mode);
+        $('#ssb-server-count').text(count);
+        $('#ssb-legacy-count').text(oldCount);
+        $('#ssb-sync-account').text(library.account || '尚未确认账户');
+        $('#ssb-sync-status').text([status, branchHint, sync.legacyError, library.localError, library.files.registry?.warning].filter(Boolean).join(' · '));
+        $('#ssb-sync-message').text(sync.message);
+        $('#ssb-sync-panel').toggleClass('ssb-sync-warning', !!(sync.error || sync.legacyError || incomplete || pending || library.localError));
+        $('#ssb-pending-zone').toggle(pending > 0);
+        $('#ssb-pending-count').text(pending + ' 项待存');
+        $('#ssb-restore-backdrop button').not('#ssb-restore-close').prop('disabled', sync.busy);
+        $('#ssb-old-preview').text(sync.legacy ? '返回服务端' : '查看旧藏');
+        const available = !!sync.legacyCount && !legacyLocked();
+        $('#ssb-old-preview').prop('disabled', sync.busy || (!sync.legacy && !available));
+        $('#ssb-old-export, #ssb-old-copy').prop('disabled', sync.busy || !available);
+        $('#ssb-migrate').prop('disabled', sync.busy || !available || !loaded);
+        $('#ssb-bk-download, #ssb-bk-copy-json, #ssb-bk-export-mobile, #ssb-bk-copy-mobile')
+            .prop('disabled', sync.busy || !loaded || !!incomplete || pending > 0);
+        $('#ssb-modal').toggleClass('ssb-old-shelf', !!sync.legacy);
+        const hint = sync.legacy ? '本机旧藏 · 只读，点此返回或迁移' : pending ? `${pending} 项尚未保存 · 前往重试` :
+            sync.error ? '读取服务端失败 · 点击重试' : incomplete ? '目录需要检查 · 数据管理' :
+            branches ? branchHint : available && (!sync.migrated || !library.count) ? `本机有 ${oldCount}旧藏 · 备份与迁移` :
+            sync.legacyError ? '旧藏读取失败 · 数据管理' : '';
+        $('#ssb-storage-hint').text(hint).toggle(Boolean(hint));
+        $('#ssb-ext-data-status').text(`服务端 ${count} · 本机旧藏 ${oldCount}${pending ? ' · 待存 ' + pending : ''}`);
+        if ($('#ssb-restore-backdrop').hasClass('open')) renderPending();
+    }
 
-            const existingIds = new Set(state.stories.map((s) => s.id));
-            const existingHashes = new Set(state.stories.map((s) => s.hash || computeContentHash(s.content)));
-
-            // A. 识别安卓/iOS 版 FanwaiLu 备份格式 (entries + shelves)
-            if (Array.isArray(data.entries)) {
-                const shelfMap = new Map();
-                if (Array.isArray(data.shelves)) {
-                    for (const sh of data.shelves) {
-                        if (sh && sh.id) shelfMap.set(sh.id, sh);
-                    }
-                }
-                for (const entry of data.entries) {
-                    if (!entry || !entry.rawContent) continue;
-                    if (entry.id === 'entry_sample_guide') continue; // 跳过移动端内置体验指南样本
-                    const hash = entry.hash || computeContentHash(entry.rawContent);
-                    if (existingIds.has(entry.id) || existingHashes.has(hash)) continue;
-
-                    const shelf = shelfMap.get(entry.shelfId);
-                    let charName = entry.character || '';
-                    const autoTags = Array.isArray(entry.tags) ? [...entry.tags] : [];
-
-                    if (!charName && shelf) {
-                        if (shelf.variables?.char && shelf.variables.char !== 'TA') {
-                            charName = shelf.variables.char;
-                        } else if (shelf.id !== 'shelf_default') {
-                            charName = shelf.name;
-                        }
-                    }
-                    const ts = typeof entry.createdAt === 'number' ? entry.createdAt : Date.now();
-                    const migrated = normalizeStoryRecord({
-                        id: entry.id,
-                        title: entry.title || '移动端导入番外',
-                        character: charName || '移动端导入',
-                        tags: autoTags,
-                        shelfId: entry.shelfId || '',
-                        model: entry.model || '',
-                        scrollProgress: entry.scrollProgress || 0,
-                        content: entry.rawContent,
-                        promptText: entry.prompt || '',
-                        favorite: Boolean(entry.favorite),
-                        createdAt: formatTimestamp(ts),
-                        timestamp: ts,
-                        hash,
-                    });
-                    await dbPutStory(migrated);
-                    existingIds.add(migrated.id);
-                    existingHashes.add(hash);
-                    addedStories++;
-                }
+    function renderPending() {
+        const list = $('#ssb-pending-list').empty();
+        const types = { body: '正文', progress: '阅读进度', tags: '标签', favorite: '收藏', bookmarks: '书签', cover: '封面', character: '角色', deleted: '移除或撤销' };
+        for (const op of library.pending.values()) {
+            const title = (op.kind === 'body' ? op.value.title : library.metadata(op.id)?.title) || op.id;
+            const line = $('<div class="ssb-tool-row">').appendTo(list);
+            $('<span>').text(`${types[op.kind]} · ${title}`).appendTo(line);
+            if (op.kind === 'body' && op.account && op.base) {
+                $('<button class="ssb-btn ssb-btn-sm">另存副本</button>').prop('disabled', sync.busy).appendTo(line).on('click', () => dataAction(async () => {
+                    if (!confirm('将这份待存稿另存为新篇？原篇不会被修改。')) return;
+                    await library.saveCopy(op);
+                    showServerCatalog();
+                    reportProgress('已另存副本');
+                }));
             }
-
-            // B. 识别酒馆版 SideStoryBox 备份格式 (stories)
-            if (Array.isArray(data.stories)) {
-                for (const item of data.stories) {
-                    if (!item || (!item.content && !item.rawContent)) continue;
-                    const norm = normalizeStoryRecord(item);
-                    if (!existingIds.has(norm.id) && !existingHashes.has(norm.hash)) {
-                        await dbPutStory(norm);
-                        existingIds.add(norm.id);
-                        existingHashes.add(norm.hash);
-                        addedStories++;
-                    }
-                }
-            }
-
-            if (addedStories > 0) {
-                await loadGlobalShelf();
-            }
-
-            // 合并分类定义、正则分组、模板、指令与拼装积木
-            const extBlock = data.sideStoryBoxExt || data;
-            if (Array.isArray(extBlock.tagCategories)) {
-                for (const cat of extBlock.tagCategories) {
-                    if (!cat || !cat.id || !cat.name) continue;
-                    const existCat = cfg.tagCategories.find((c) => c.id === cat.id);
-                    if (existCat) {
-                        for (const opt of cat.options || []) {
-                            if (!existCat.options.includes(opt)) existCat.options.push(opt);
-                        }
-                    } else {
-                        cfg.tagCategories.push(cat);
-                    }
-                }
-            }
-
-            if (Array.isArray(extBlock.regexGroups)) {
-                const existGrpIds = new Set(cfg.regexGroups.map((g) => g.id));
-                for (const g of extBlock.regexGroups) {
-                    if (g && g.id && g.name && !existGrpIds.has(g.id)) {
-                        cfg.regexGroups.push(g);
-                        existGrpIds.add(g.id);
-                    }
-                }
-            }
-
-            if (Array.isArray(data.templates) || Array.isArray(data.prompts)) {
-                importPromptsJsonText(JSON.stringify(data));
-            }
-
-            if (extBlock.composer && typeof extBlock.composer === 'object') {
-                importPromptsJsonText(JSON.stringify({ composerBlocks: extBlock.composer }));
-            }
-
-            if (Array.isArray(data.regexRules)) {
-                const convertedRules = parseImportedRegexRules(JSON.stringify(data.regexRules), cfg.regexGroups[0].id);
-                const existRxSigs = new Set(cfg.regexRules.map((r) => `${r.name}::${r.pattern}`));
-                for (const r of convertedRules) {
-                    const sig = `${r.name}::${r.pattern}`;
-                    if (!existRxSigs.has(sig)) {
-                        cfg.regexRules.push(r);
-                        existRxSigs.add(sig);
-                    }
-                }
-            }
-
-            saveGlobalSettings();
-            renderAll();
-            notify(
-                'success',
-                data.app === 'FanwaiLu'
-                    ? `已成功导入安卓/iOS番外录互通包（新增 ${addedStories} 篇番外）`
-                    : `备份恢复完成（新增 ${addedStories} 篇番外）`
-            );
-            return true;
-        } catch (err) {
-            console.error('[番外录] 导入备份失败:', err);
-            notify('error', '导入失败：JSON 格式不正确');
-            return false;
+            $('<button class="ssb-btn ssb-btn-sm">放弃</button>').prop('disabled', sync.busy).appendTo(line).on('click', () => dataAction(async () => {
+                if (confirm('确定放弃这项本机待存操作？请先导出需要保留的内容。已写入酒馆的内容不会回滚。')) await library.forget(op);
+            }));
         }
+    }
+
+    async function dataAction(task) {
+        if (sync.busy) return;
+        sync.busy = true;
+        sync.message = '';
+        $('#ssb-restore-backdrop .ssb-subsheet-card').scrollTop(0);
+        updateStorageStatus();
+        try {
+            if (sync.loading) await sync.loading;
+            await flushAllProgress();
+            await task();
+        } catch (error) {
+            storageError(error);
+        } finally {
+            sync.busy = false;
+            updateStorageStatus();
+        }
+    }
+
+    async function openLegacySnapshot() {
+        const account = await library.identify();
+        if (legacyLocked()) throw new Error('请切换到之前确认此旧库的账户');
+        if (!sync.legacyOwner) {
+            if (!confirm(`旧版在本机按站点保存，未区分账户。确认此旧库属于当前酒馆账户「${account}」？确认后仅允许该账户在本机访问。此步骤不会上传或修改旧库。`)) return;
+            await library.local.claim(account);
+            sync.legacyOwner = account;
+        }
+        return legacyShelf.snapshot();
+    }
+
+    function resetShelfView() {
+        state.selectedStoryId = null;
+        state.hallReadingOpen = state.batchMode = state.editingStory = false;
+        state.batchSelectedIds.clear();
+        state.selectedFilters = [];
+        state.searchQuery = '';
+        $('#ssb-search-input').val('');
+        $('#ssb-panel-stories').removeClass('mobile-reading hall-reading');
+        state.activeTab = 'stories';
+    }
+
+    function showServerCatalog() {
+        if (sync.legacy) {
+            sync.legacy.close();
+            sync.legacy = null;
+            sync.legacyKeys.clear();
+            resetShelfView();
+        }
+        sync.error = '';
+        state.dbReady = library.ready;
+        if (!state.editingStory) {
+            setCatalog(library.catalog());
+            if (state.activeTab === 'stories') renderAll();
+        }
+    }
+
+    async function toggleLegacy() {
+        if (sync.legacy) {
+            await library.refresh(true);
+            showServerCatalog();
+        } else {
+            const source = await openLegacySnapshot();
+            if (!source) return;
+            try {
+                const catalog = [];
+                const keys = new Map();
+                for (let i = 0; i < source.length; i++) {
+                    const meta = describeStory(normalizeStoryRecord(await source.get(i)));
+                    while (keys.has(meta.id)) meta.id += '_old';
+                    keys.set(meta.id, i);
+                    catalog.push(meta);
+                    if (i % 25 === 0) reportProgress(`读取本机目录 ${i + 1} / ${source.length}`);
+                }
+                await source.verify();
+                clearBackupLink();
+                sync.legacy = source;
+                sync.legacyKeys = keys;
+                resetShelfView();
+                setCatalog(catalog.sort((a, b) => b.timestamp - a.timestamp));
+                renderAll();
+            } catch (error) {
+                source.close();
+                throw error;
+            }
+        }
+        $('#ssb-restore-backdrop').removeClass('open');
+    }
+
+    async function migrateLegacy() {
+        const source = await openLegacySnapshot();
+        if (!source) return;
+        try {
+            await library.refresh(true);
+            if (!source.length) throw new Error('本机旧库为空，未写入任何数据');
+            const warning = library.problems.length ? '有未完成的目录，将先尝试用已上传正文修复。' : '';
+            if (!confirm(`本机旧藏 ${source.length} 篇，账户「${library.account}」服务端已识别 ${library.count} 篇。${warning}确认合并并校验？不会清空服务端或删除本机原件。`)) return;
+            const result = await library.merge(source, reportProgress).catch(error => {
+                throw new Error(error.message + '。本机原件未删除，刷新后可再次点击「合并 / 续迁」', { cause: error });
+            });
+            showServerCatalog();
+            sync.migrated = true;
+            writePref('migratedCount', source.length);
+            reportProgress('迁移完成。' + mergeResult(result) + '。本机原件已保留');
+        } finally {
+            source.close();
+        }
+    }
+
+    function openDataManagement() {
+        $('#ssb-restore-backdrop').addClass('open').find('.ssb-subsheet-card').scrollTop(0);
+        updateStorageStatus();
+        if (!sync.busy && !sync.loading) loadGlobalShelf().then(() => {
+            if (state.activeTab === 'stories' && !state.editingStory) renderStoriesPanel();
+        });
+    }
+
+    function bindDataActions() {
+        $('#ssb-open-backup, #ssb-import-btn, #ssb-storage-hint').on('click', openDataManagement);
+        $('#ssb-refresh').on('click', () => dataAction(async () => {
+            await loadGlobalShelf(true);
+            if (!sync.error && !sync.legacy && !state.editingStory && state.activeTab === 'stories') renderStoriesPanel();
+        }));
+        $('#ssb-repair').on('click', () => dataAction(async () => {
+            if (!confirm('检查所有正文和目录，并用校验通过的文件重建缺失或损坏的目录页？可能需要一些时间，不会删除正文。')) return;
+            await library.repair(reportProgress);
+            showServerCatalog();
+            reportProgress('目录检查完成，正文文件与目录已对应');
+        }));
+        $('#ssb-old-preview').on('click', () => dataAction(toggleLegacy));
+        $('#ssb-migrate').on('click', () => dataAction(migrateLegacy));
+        $('#ssb-retry').on('click', () => dataAction(async () => {
+            let adoptAccount;
+            const unknown = [...library.pending.values()].filter(op => !op.account).length;
+            if (unknown) {
+                adoptAccount = await library.identify();
+                if (!confirm(`有 ${unknown} 项本页临时操作在断网时未能确认账户。确认属于当前账户「${adoptAccount}」并保存吗？`)) return;
+            }
+            await library.retry({ adoptAccount });
+            showServerCatalog();
+            reportProgress('待存操作已重试并校验');
+        }));
+        $('#ssb-pending-export').on('click', () => dataAction(async () => {
+            const changes = [...library.pending.values()];
+            const stories = changes.filter(op => op.kind === 'body').map(op => op.value);
+            offerBackup('番外录待存数据.json', new Blob([JSON.stringify({ app: 'SideStoryBox', stories, changes })], { type: 'application/json' }));
+            reportProgress('待存数据已发起下载。正文可用导入恢复，其他操作请在本机重试');
+        }));
+        for (const [id, options] of Object.entries({
+            'ssb-old-export': { old: true }, 'ssb-old-copy': { old: true, copy: true },
+            'ssb-bk-download': {}, 'ssb-bk-copy-json': { copy: true },
+            'ssb-bk-export-mobile': { mobile: true }, 'ssb-bk-copy-mobile': { mobile: true, copy: true },
+        })) {
+            $('#' + id).on('click', () => dataAction(() => exportBackup(options)));
+        }
+        $('#ssb-bk-pick-file').on('click', () => $('#ssb-backup-file-input').click());
+        $('#ssb-backup-file-input').on('change', function () {
+            const file = this.files?.[0];
+            this.value = '';
+            if (file) dataAction(async () => importJsonBackupText(await file.text()));
+        });
+        $('#ssb-bk-paste-import').on('click', () => dataAction(() => importJsonBackupText($('#ssb-bk-paste-input').val().trim())));
+    }
+
+    function backupSettings() {
+        const cfg = getSettings();
+        const device = { view: prefs, reads: readPref('reads', {}), log33: readPref('log33', []) };
+        return {
+            app: 'SideStoryBox', version: '4.0.0', exportedAt: formatNow(),
+            tagCategories: cfg.tagCategories, captureDefaultTags: cfg.captureDefaultTags,
+            templates: cfg.templates, templateOptions: cfg.templateOptions, prompts: cfg.prompts,
+            composer: cfg.composer, regexGroups: cfg.regexGroups, regexRules: cfg.regexRules,
+            appearance: cfg.appearance, device,
+        };
+    }
+
+    function reportProgress(message) {
+        sync.message = message;
+        $('#ssb-sync-message').text(message);
+    }
+
+    // Generate the file incrementally. Only mobile conversion / explicit clipboard
+    // export require the whole library as one JS object / string.
+    async function exportBackup({ old = false, mobile = false, copy = false } = {}) {
+        const source = old ? await openLegacySnapshot() : await library.snapshot();
+        if (!source) return;
+        try {
+            const base = old ? { app: 'SideStoryBox', version: '4.0.0', exportedAt: formatNow() } : backupSettings();
+            const header = { ...base, source: old ? 'legacy' : 'server', storyCount: source.length };
+            const parts = [JSON.stringify(header).slice(0, -1), ',"stories":['];
+            const records = [];
+            const checks = [];
+            for (let start = 0; start < source.length; start += 16) {
+                const keys = Array.from({ length: Math.min(16, source.length - start) }, (_, i) => i + start);
+                const batch = await mapLimit(keys, i => source.get(i));
+                if (mobile) records.push(...batch);
+                else {
+                    const text = batch.map(entry => {
+                        checks.push(fingerprint(entry));
+                        return JSON.stringify(entry);
+                    }).join(',');
+                    parts.push(new Blob([start ? ',' : '', text]));
+                }
+                reportProgress(`准备备份 ${start + batch.length} / ${source.length}`);
+            }
+            await source.verify?.();
+            parts.push('],"storyChecks":', JSON.stringify(checks), '}');
+            const blob = new Blob(mobile ? [buildMobileFanwaiLuBackupJson(records)] : parts, { type: 'application/json' });
+            const label = mobile ? 'FanwaiLu_Sync' : old ? '番外录本机旧藏' : '番外录全量备份';
+            const filename = `${label}_${source.length}篇_${formatNow().replace(/[: ]/g, '-')}.json`;
+            if (copy) {
+                if (!await copyText(await blob.text())) throw new Error('未能复制，请尝试下载到本机');
+                reportProgress(`已复制 ${source.length} 篇的 JSON 备份`);
+            } else {
+                offerBackup(filename, blob);
+                reportProgress(`已发起下载，共 ${source.length} 篇。请确认文件确实保存到本机`);
+            }
+        } finally {
+            source.close?.();
+        }
+    }
+
+    let backupUrl;
+    function clearBackupLink() {
+        if (backupUrl) URL.revokeObjectURL(backupUrl);
+        backupUrl = null;
+        $('#ssb-save-again').removeAttr('href download').hide();
+    }
+
+    function offerBackup(filename, blob) {
+        clearBackupLink();
+        backupUrl = URL.createObjectURL(blob);
+        const link = $('#ssb-save-again').attr({ href: backupUrl, download: filename }).show()[0];
+        link.click();
+    }
+
+    function mergeResult(result) {
+        const { before, after, added, restored, skippedDeleted, conflicts, verified } = result;
+        return `服务端 ${before} → ${after} 篇。新增 ${added}，已核对原文 ${verified} 篇`
+            + (result.recovered ? `，修复正文 ${result.recovered} 篇` : '')
+            + (conflicts ? `，其中 ${conflicts} 篇同编号但内容或元数据有差异，已另存` : '')
+            + (restored ? `，恢复已删除 ${restored} 篇` : '')
+            + (skippedDeleted ? `，保留 ${skippedDeleted} 篇的删除状态` : '');
+    }
+
+    function parseBackup(text) {
+        let data;
+        try {
+            data = JSON.parse(text.replace(/^\uFEFF/, ''));
+        } catch {
+            throw new Error('备份 JSON 无法解析，请检查文件是否完整');
+        }
+        if (!Array.isArray(data?.stories) && !Array.isArray(data?.entries)) {
+            throw new Error('未找到酒馆 stories 或移动版 entries');
+        }
+        if (['stories', 'entries', 'shelves'].some(key => data[key] != null && !Array.isArray(data[key]))) {
+            throw new Error('备份中的藏书或书架格式错误');
+        }
+        const stories = data.stories || [];
+        if ((data.storyCount != null && data.storyCount !== stories.length)
+            || (data.storyChecks && (!Array.isArray(data.storyChecks) || data.storyChecks.length !== stories.length))) {
+            throw new Error('备份篇数校验失败，文件可能不完整');
+        }
+        for (let i = 0; i < stories.length; i++) {
+            if (data.storyChecks && data.storyChecks[i] !== fingerprint(stories[i])) throw new Error(`备份第 ${i + 1} 篇校验失败`);
+            normalizeStoryRecord(stories[i]);
+        }
+        const shelves = new Map((data.shelves || []).map(shelf => [shelf.id, shelf]));
+        const entries = (data.entries || []).filter(entry => entry?.id !== 'entry_sample_guide');
+        const records = stories.concat(entries.map(entry => mobileRecord(entry, shelves.get(entry?.shelfId))));
+        return { data, records };
+    }
+
+    async function importJsonBackupText(text) {
+        const { data, records } = parseBackup(text);
+        const restoreDeleted = $('#ssb-restore-deleted').prop('checked');
+        const restoreOptions = $('#ssb-restore-options').prop('checked');
+        const includeSettings = $('#ssb-restore-settings').prop('checked');
+        await library.refresh(true);
+        if (!confirm(`备份共 ${records.length} 篇，账户「${library.account}」当前有 ${library.count} 篇。确认合并并核对正文？`
+            + (restoreDeleted ? ' 将重新显示备份中匹配的已删除篇目。' : '')
+            + (includeSettings ? ' 将合并指令、标签及正则。' : '')
+            + (restoreOptions ? ' 将替换阅读偏好及组合台草稿。' : ''))) return;
+        const result = await library.merge({ length: records.length, get: i => records[i] }, reportProgress, { restoreDeleted });
+        const cfg = getSettings();
+        const extBlock = data.sideStoryBoxExt || data;
+        if (includeSettings) {
+            for (const cat of extBlock.tagCategories || []) {
+                if (!cat?.id || !cat.name || !Array.isArray(cat.options)) continue;
+                const existing = cfg.tagCategories.find(c => c.id === cat.id);
+                if (existing) existing.options = [...new Set([...existing.options, ...cat.options])];
+                else cfg.tagCategories.push(cat);
+            }
+            for (const group of extBlock.regexGroups || []) {
+                if (group?.id && group.name && !cfg.regexGroups.some(g => g.id === group.id)) cfg.regexGroups.push(group);
+            }
+            importPromptsJsonText(JSON.stringify({
+                templates: data.templates, prompts: data.prompts, composerBlocks: extBlock.composer,
+            }));
+            for (const raw of data.regexRules || []) {
+                const [rule] = parseImportedRegexRules(JSON.stringify([raw]), cfg.regexGroups[0].id);
+                if (!rule || cfg.regexRules.some(r => r.name === rule.name && r.pattern === rule.pattern &&
+                    r.groupId === rule.groupId && r.replaceString === rule.replaceString && r.mode === rule.mode)) continue;
+                if (raw.id && !cfg.regexRules.some(r => r.id === raw.id)) rule.id = raw.id;
+                cfg.regexRules.push(rule);
+            }
+        }
+        if (restoreOptions) {
+            if (data.appearance) cfg.appearance = { ...cfg.appearance, ...data.appearance };
+            if (data.templateOptions) cfg.templateOptions = { ...cfg.templateOptions, ...data.templateOptions };
+            if (Array.isArray(data.captureDefaultTags)) cfg.captureDefaultTags = data.captureDefaultTags;
+            for (const key of ['enablePrefix', 'enableSuffix', 'draftPrefix', 'draftCore', 'draftSuffix']) {
+                if (extBlock.composer?.[key] != null) cfg.composer[key] = extBlock.composer[key];
+            }
+            if (data.device?.view) {
+                for (const [key, value] of Object.entries(data.device.view)) {
+                    if (!['__proto__', 'constructor', 'prototype'].includes(key)) prefs[key] = value;
+                }
+                writePref('view', prefs);
+                applyPrefs();
+            }
+            if (data.device?.reads) writePref('reads', data.device.reads);
+            if (Array.isArray(data.device?.log33)) writePref('log33', data.device.log33);
+        }
+        if (includeSettings || restoreOptions) saveGlobalSettings();
+        showServerCatalog();
+        reportProgress('导入完成。' + mergeResult(result));
+        $('#ssb-bk-paste-input').val('');
     }
 
     // =========================================================================
@@ -3123,7 +3397,7 @@ ${articlesHtml}
         const sameCharCount = state.stories.filter((s) => s.character === charName).length;
 
         const newStory = normalizeStoryRecord({
-            id: `ss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            id: 'ss_' + nonce(),
             title:
                 promptTitle && promptTitle !== '上一楼发送指令'
                     ? `${promptTitle} · 卷${sameCharCount + 1}`
@@ -3143,10 +3417,19 @@ ${articlesHtml}
         });
 
         try {
-            await dbPutStory(newStory);
-            state.stories.unshift(newStory);
+            if (sync.loading) await sync.loading;
+            const meta = await library.save(newStory.id, 'body', newStory, { body: '', character: '', deleted: '' });
+            if (!sync.legacy) {
+                state.stories.unshift(meta);
+                details.set(newStory.id, newStory);
+                loadedVersions.set(newStory, library.revision(newStory.id));
+                if (details.size > 4) details.delete(details.keys().next().value);
+                if (state.searchQuery) searchBodies();
+            }
+            updateStorageStatus();
             promptLinks = promptLinks.filter(link => link.chat !== capturedChat || link.next >= targetIdx);
             if (!promptLinks.length) clearPromptLinks();
+            if (sync.legacy) return tell('已收录到服务端。当前正在查看只读旧藏');
             const keepReader = workspace.active && (state.editingStory || $('#ssb-modal').hasClass('ssb-mobile-reading'));
             if (!keepReader && !state.editingStory) state.selectedStoryId = newStory.id;
             captureNotice(newStory, isManual);
@@ -3160,8 +3443,8 @@ ${articlesHtml}
             }
         } catch (err) {
             console.error('[番外录] 保存番外失败:', err);
-            if (state.lastCapturedHash === dedupSig) state.lastCapturedHash = '';
-            notify('error', '保存到全局书架失败');
+            if (!library.pending.size && state.lastCapturedHash === dedupSig) state.lastCapturedHash = '';
+            storageError(err);
         }
     }
 
@@ -3234,15 +3517,7 @@ ${articlesHtml}
                 }
             }
             if (!q) return true;
-            const tagsStr = Array.isArray(s.tags) ? s.tags.join(' ').toLowerCase() : '';
-            return (
-                (s.title || '').toLowerCase().includes(q) ||
-                (s.character || '').toLowerCase().includes(q) ||
-                (s.model || '').toLowerCase().includes(q) ||
-                tagsStr.includes(q) ||
-                (s.content || '').toLowerCase().includes(q) ||
-                (s.promptText || '').toLowerCase().includes(q)
-            );
+            return matchesMetadata(s, q) || search.hits.has(s.id);
         }));
     }
 
@@ -3270,18 +3545,49 @@ ${articlesHtml}
         card.style.setProperty('--read-percent', pct + '%');
     }
 
+    function flushProgress(id) {
+        const pending = scrollSaveTimers.get(id);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        scrollSaveTimers.delete(id);
+        if (!sync.legacy && state.stories.some(item => item.id === id)) {
+            return saveField(pending.story, 'progress', pending.progress);
+        }
+    }
+
+    function flushAllProgress() {
+        return Promise.all([...scrollSaveTimers.keys()].map(flushProgress));
+    }
+
     function persistStoryProgressDebounced(story, progress) {
-        if (!story) return;
+        if (!story || !Number.isFinite(progress)) return;
         const clamped = Math.max(0, Math.min(1, Number(progress.toFixed(4))));
+        if (story.scrollProgress === clamped) return;
         story.scrollProgress = clamped;
+        const meta = state.stories.find(s => s.id === story.id);
+        if (!meta) return;
+        meta.scrollProgress = clamped;
         const card = document.querySelector('#ssb-story-list [data-book="' + CSS.escape(String(story.id)) + '"]');
         updateShelfProgress(card, clamped);
-        clearTimeout(scrollSaveTimers.get(story.id));
-        scrollSaveTimers.set(story.id, setTimeout(() => {
-            scrollSaveTimers.delete(story.id);
-            if (state.stories.includes(story)) dbPutStory(story).catch(() => {});
-        }, 380));
+        if (sync.legacy) return;
+        const prior = scrollSaveTimers.get(story.id);
+        clearTimeout(prior?.timer);
+        const since = prior?.since || Date.now();
+        const wait = Math.min(1200, Math.max(0, 12000 - (Date.now() - since)));
+        const timer = setTimeout(() => flushProgress(story.id), wait);
+        scrollSaveTimers.set(story.id, { story, progress: clamped, timer, since });
     }
+
+    window.addEventListener('pagehide', flushAllProgress);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) flushAllProgress();
+        else if ($('#ssb-modal-overlay').hasClass('open') && !sync.busy && !state.editingStory && !sync.legacy &&
+            state.activeTab === 'stories' && !state.hallReadingOpen && !$('#ssb-panel-stories').hasClass('mobile-reading')) {
+            loadGlobalShelf().then(() => {
+                if (!state.editingStory && state.activeTab === 'stories' && !state.hallReadingOpen) renderStoriesPanel();
+            });
+        }
+    });
 
     function stopAutoScroll() {
         if (state.autoScroll.rafId) {
@@ -3370,10 +3676,11 @@ ${articlesHtml}
             if (state.autoScroll.active) stopAutoScroll();
         });
 
+        let restoring = true;
         $scrollView.on('scroll', () => {
             const maxScroll = el.scrollHeight - el.clientHeight;
             const ratio = maxScroll > 4 ? Math.max(0, Math.min(1, el.scrollTop / maxScroll)) : 0;
-            persistStoryProgressDebounced(story, ratio);
+            if (!restoring && maxScroll > 4) persistStoryProgressDebounced(story, ratio);
             const pct = Math.round(ratio * 100);
             const pctText = `${pct}%`;
             if (isFloat) {
@@ -3388,6 +3695,7 @@ ${articlesHtml}
         // 延迟一帧等待 DOM 与 Shadow DOM 完成布局后恢复滚动位置
         requestAnimationFrame(() => {
             const maxScroll = el.scrollHeight - el.clientHeight;
+            requestAnimationFrame(() => { restoring = false; });
             if (!isFloat && typeof state.preserveScrollOnRerender === 'number') {
                 el.scrollTop = state.preserveScrollOnRerender;
                 state.preserveScrollOnRerender = null;
@@ -3453,16 +3761,15 @@ ${articlesHtml}
     }
 
     async function toggleBookmarkAtPara(story, paraIdx, excerptText = '') {
-        if (!story) return;
-        const list = ensureStoryBookmarks(story);
+        if (!story || !writable()) return;
+        const list = [...ensureStoryBookmarks(story)];
         const idxNum = Math.max(0, Number(paraIdx) || 0);
         const existingIdx = list.findIndex((b) => Number(b.paraIdx) === idxNum);
         const $target = $(`#ssb-story-reader [data-para-idx="${idxNum}"]`);
 
         if (existingIdx >= 0) {
             list.splice(existingIdx, 1);
-            $target.removeClass('ssb-para-bookmarked');
-            notify('info', '已移除该段落书签');
+
         } else {
             const rawExcerpt = (excerptText || $target.text() || '').replace(/\s+/g, ' ').trim().slice(0, 48);
             const pct = Number($('#ssb-reader-progress-range').val()) || Math.round((story.scrollProgress || 0) * 100);
@@ -3473,10 +3780,11 @@ ${articlesHtml}
                 progress: pct,
                 createdAt: Date.now(),
             });
-            $target.addClass('ssb-para-bookmarked');
-            notify('success', '已添加段落书签');
         }
-        await dbPutStory(story).catch(() => {});
+        if (!await saveField(story, 'bookmarks', list)) return;
+        story.bookmarks = list;
+        $target.toggleClass('ssb-para-bookmarked', existingIdx < 0);
+        notify('info', existingIdx < 0 ? '已添加段落书签' : '已移除该段落书签');
         const count = list.length;
         $('#ssb-hud-bm-count').text(count > 0 ? String(count) : '').toggle(count > 0);
         if ($('#ssb-toc-backdrop').hasClass('open')) {
@@ -3542,13 +3850,15 @@ ${articlesHtml}
                 return;
             }
             for (const bm of bms) {
-                const displayTitle = bm.label || bm.excerpt || `第 ${bm.paraIdx + 1} 段`;
-                const subNote = bm.label && bm.excerpt ? ` · ${bm.excerpt.slice(0, 20)}` : '';
+                const para = Math.max(0, Math.trunc(Number(bm.paraIdx)) || 0);
+                const progress = Math.max(0, Math.min(100, Number(bm.progress) || 0));
+                const displayTitle = bm.label || bm.excerpt || `第 ${para + 1} 段`;
+                const subNote = bm.label && bm.excerpt ? ` · ${String(bm.excerpt).slice(0, 20)}` : '';
                 const $row = $(`
-                    <div class="ssb-toc-item" data-jump-para="${bm.paraIdx}">
+                    <div class="ssb-toc-item" data-jump-para="${para}">
                         <div class="ssb-toc-item-main">
                             <div class="ssb-toc-item-title">${escapeHtml(displayTitle)}</div>
-                            <div class="ssb-toc-item-meta">第 ${bm.paraIdx + 1} 段 · 进度 ${bm.progress || 0}% · ${formatTimestamp(bm.createdAt)}${escapeHtml(subNote)}</div>
+                            <div class="ssb-toc-item-meta">第 ${para + 1} 段 · 进度 ${progress}% · ${formatTimestamp(bm.createdAt)}${escapeHtml(subNote)}</div>
                         </div>
                         <div style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
                             <button type="button" class="ssb-btn ssb-btn-sm ssb-bm-edit-btn" data-edit-bm="${escapeHtml(bm.id)}" title="编辑自定义书签索引">${iconSvg('edit', 'ssb-icon-xs')}</button>
@@ -3570,8 +3880,9 @@ ${articlesHtml}
                 if (!targetBm) return;
                 const nextLabel = prompt('编辑自定义书签索引名称（留空则恢复默认段落摘要）：', targetBm.label || targetBm.excerpt || '');
                 if (nextLabel === null) return;
-                targetBm.label = nextLabel.trim();
-                await dbPutStory(story).catch(() => {});
+                const changed = story.bookmarks.map(b => b === targetBm ? { ...b, label: nextLabel.trim() } : b);
+                if (!await saveField(story, 'bookmarks', changed)) return;
+                story.bookmarks = changed;
                 renderTocBookmarksSheet(story);
                 notify('success', '书签索引已更新');
             });
@@ -3580,11 +3891,12 @@ ${articlesHtml}
                 const bid = $(this).attr('data-del-bm');
                 const bmsArr = ensureStoryBookmarks(story);
                 const removed = bmsArr.find((x) => x.id === bid);
-                story.bookmarks = bmsArr.filter((x) => x.id !== bid);
+                const remaining = bmsArr.filter((x) => x.id !== bid);
+                if (!await saveField(story, 'bookmarks', remaining)) return;
+                story.bookmarks = remaining;
                 if (removed) {
                     $(`#ssb-story-reader [data-para-idx="${removed.paraIdx}"]`).removeClass('ssb-para-bookmarked');
                 }
-                await dbPutStory(story).catch(() => {});
                 const count = story.bookmarks.length;
                 $('#ssb-hud-bm-count').text(count > 0 ? String(count) : '').toggle(count > 0);
                 renderTocBookmarksSheet(story);
@@ -3593,12 +3905,12 @@ ${articlesHtml}
             const list = getFilteredStories();
             for (const item of list) {
                 const isCur = story && item.id === story.id;
-                const bmLen = Array.isArray(item.bookmarks) ? item.bookmarks.length : 0;
+                const bmLen = item.bookmarkCount || 0;
                 const $row = $(`
                     <div class="ssb-toc-item ${isCur ? 'active' : ''}" data-open-story="${escapeHtml(item.id)}">
                         <div class="ssb-toc-item-main">
                             <div class="ssb-toc-item-title">${escapeHtml(item.title)}</div>
-                            <div class="ssb-toc-item-meta">${escapeHtml(item.character || '未命名角色')} · ${countWords(item.content)} 字${bmLen ? ` · ${bmLen} 书签` : ''}</div>
+                            <div class="ssb-toc-item-meta">${escapeHtml(item.character || '未命名角色')} · ${item.wordCount} 字${bmLen ? ` · ${bmLen} 书签` : ''}</div>
                         </div>
                         ${isCur ? '<span class="ssb-badge-soft">阅读中</span>' : ''}
                     </div>
@@ -3976,24 +4288,32 @@ ${articlesHtml}
         }
     }
 
-    async function deleteStoryDirectly(story) {
-        if (!story) return;
-        if (!confirm(`确定要从全局书架删除《${story.title}》吗？`)) return;
-        await dbDeleteStory(story.id);
-        state.stories = state.stories.filter((s) => s.id !== story.id);
-        banner('已删除 · ' + story.title, '撤销', async () => { await dbPutStory(story); state.stories.unshift(story); renderAll(); });
+    async function deleteOne(story) {
+        if (!story || !writable()) return false;
+        await flushProgress(story.id);
+        if (!await saveField(story, 'deleted', true)) return false;
+        state.stories = state.stories.filter(s => s.id !== story.id);
+        details.delete(story.id);
         state.batchSelectedIds.delete(story.id);
         if (state.selectedStoryId === story.id) {
-            state.selectedStoryId = state.stories[0]?.id || null;
-            state.hallReadingOpen = false;
+            state.selectedStoryId = null;
+            state.hallReadingOpen = state.editingStory = false;
             $('#ssb-panel-stories').removeClass('mobile-reading hall-reading');
         }
-        if (state.floatReader.storyId === story.id) {
-            state.floatReader.storyId = state.stories[0]?.id || null;
-            if (state.floatReader.open) renderFloatingReader();
-        }
+        if (state.floatReader.storyId === story.id) closeFloatingReader();
+        return true;
+    }
 
+    async function deleteStoryDirectly(story) {
+        if (!story || !writable()) return;
+        if (!confirm(`确定从各端藏书阁移除《${story.title}》吗？服务端保留历史版本。`)) return;
+        if (!await deleteOne(story)) return;
         renderAll();
+        banner('已删除 · ' + story.title, '撤销', async () => {
+            if (!await saveField(story, 'deleted', false)) return;
+            setCatalog(library.catalog());
+            renderAll();
+        });
     }
 
     function updateModalReadingClasses() {
@@ -4007,7 +4327,12 @@ ${articlesHtml}
         $('#ssb-modal').toggleClass('ssb-hall-reading', inHallReading);
     }
 
-    function renderStoriesPanel() {
+    async function renderStoriesPanel() {
+        const generation = ++sync.render;
+        if (sync.legacy && state.editingStory) {
+            state.editingStory = false;
+            writable();
+        }
         previewExitEditor(); $('#ssb-story-reader').removeClass('ssb-preview-editor');
         const cfg = getSettings();
         const app = cfg.appearance;
@@ -4039,7 +4364,12 @@ ${articlesHtml}
         const filtered = getFilteredStories();
         const $list = $('#ssb-story-list').empty();
 
-        if (!filtered.length) {
+        if (!filtered.length && !sync.legacy && (sync.error || !state.dbReady || library.problems.length || sync.legacyCount)) {
+            const message = sync.error ? '服务端目录读取失败，请到数据管理重试' :
+                !state.dbReady ? '正在读取服务端目录…' :
+                library.problems.length ? '服务端目录需要检查' : '本机有旧藏。请先备份，再手动合并至服务端';
+            $('<div class="ssb-empty">').text(message).appendTo($list);
+        } else if (!filtered.length) {
             $list.html(`
                 <div class="ssb-empty">
                     <div>${iconSvg('book', 'ssb-icon-lg')}</div>
@@ -4075,12 +4405,12 @@ ${articlesHtml}
                                 </div>
                             </div>
                             <div class="ssb-book-cover-body">
-                                <div class="ssb-book-cover-title">${escapeHtml(story.title)}</div>
-                                <div class="ssb-book-cover-excerpt">${escapeHtml(extractCleanExcerpt(story.content, 54))}</div>
+                                <div class="ssb-book-cover-title">${story.concurrent ? '【并发副本】' : ''}${escapeHtml(story.title)}</div>
+                                <div class="ssb-book-cover-excerpt">${escapeHtml(story.excerpt.slice(0, 54))}</div>
                             </div>
                             <div class="ssb-book-card-bottom">
                                 <div class="ssb-book-card-foot">
-                                    <span class="ssb-book-foot-words">${(story.content || '').length} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
+                                    <span class="ssb-book-foot-words">${story.charCount} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
                                     <span class="ssb-book-foot-model" title="${escapeHtml(story.model || '')}">${story.model ? escapeHtml(story.model) : escapeHtml((story.createdAt || '').slice(5, 10))}</span>
                                 </div>
                             </div>
@@ -4120,9 +4450,7 @@ ${articlesHtml}
                     });
                     $book.on('click', '[data-qact="fav"]', async (e) => {
                         e.stopPropagation();
-                        story.favorite = !story.favorite;
-                        await dbPutStory(story);
-                        renderStoriesPanel();
+                        if (await saveField(story, 'favorite', !story.favorite)) renderStoriesPanel();
                     });
                     $book.on('click', '[data-qact="tag"]', (e) => {
                         e.stopPropagation();
@@ -4141,7 +4469,7 @@ ${articlesHtml}
                             <div class="ssb-item-head">
                                 <div class="ssb-item-title-wrap">
                                     ${state.batchMode ? `<input type="checkbox" class="ssb-batch-chk" ${isChecked ? 'checked' : ''} />` : ''}
-                                    <div class="ssb-item-title">${escapeHtml(story.title)}</div>
+                                    <div class="ssb-item-title">${story.concurrent ? '【并发副本】' : ''}${escapeHtml(story.title)}</div>
                                 </div>
                                 <div class="ssb-card-quick-ops">
                                     <button type="button" class="ssb-quick-icon-btn" data-qact="edit" title="直接编辑本篇">${iconSvg('edit', 'ssb-icon-xs')}</button>
@@ -4151,11 +4479,11 @@ ${articlesHtml}
                                     <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除">${iconSvg('trash', 'ssb-icon-xs')}</button>
                                 </div>
                             </div>
-                            <div class="ssb-item-excerpt">${escapeHtml(extractCleanExcerpt(story.content, 68))}</div>
+                            <div class="ssb-item-excerpt">${escapeHtml(story.excerpt)}</div>
                             <div class="ssb-item-meta">
                                 <span class="ssb-char-pill" title="${escapeHtml(story.character || '')}">${escapeHtml(story.character || '未知')}</span>
                                 <span class="ssb-item-meta-right">
-                                    <span>${(story.content || '').length} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
+                                    <span>${story.charCount} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
                                     ${story.model ? `<span class="ssb-item-model" title="${escapeHtml(story.model)}">${escapeHtml(story.model)}</span>` : `<span>${escapeHtml((story.createdAt || '').slice(5))}</span>`}
                                 </span>
                             </div>
@@ -4194,9 +4522,7 @@ ${articlesHtml}
                     });
                     $item.on('click', '[data-qact="fav"]', async (e) => {
                         e.stopPropagation();
-                        story.favorite = !story.favorite;
-                        await dbPutStory(story);
-                        renderStoriesPanel();
+                        if (await saveField(story, 'favorite', !story.favorite)) renderStoriesPanel();
                     });
                     $item.on('click', '[data-qact="tag"]', (e) => {
                         e.stopPropagation();
@@ -4212,32 +4538,44 @@ ${articlesHtml}
             });
         }
 
-        // 移动端大厅网格尚未点开某本书时无需重绘阅读器；桌面端（>=900px）始终右侧同步预览
+        // Only the desktop split layout has a visible preview before a book is opened.
         previewCovers(filtered);
-        if (isHallMode && !state.hallReadingOpen && window.innerWidth < 900) {
+        updateStorageStatus();
+        if (search.busy || search.failed) {
+            $('<div class="ssb-search-progress" role="status">').text(search.busy ? '正在检索正文与关联指令…' : '正文检索未完成，请稍后重试').insertAfter('#ssb-story-list .bar33');
+        }
+        $('#ssb-batch-all, #ssb-export-all').prop('disabled', search.busy || search.failed);
+        if (!state.hallReadingOpen && !$panel.hasClass('mobile-reading') && (isHallMode || window.innerWidth < 900)) {
+            $('#ssb-story-reader').empty();
             return;
         }
 
-        const current = state.stories.find((s) => s.id === state.selectedStoryId) || filtered[0] || null;
-        if (current && !state.selectedStoryId) {
-            state.selectedStoryId = current.id;
-        }
-
+        const meta = state.stories.find(s => s.id === state.selectedStoryId) || filtered[0];
         const $reader = $('#ssb-story-reader').empty();
-        if (!current) {
-            $reader.html(`
-                <div class="ssb-empty">
-                    <div>选择篇目以展卷翻阅</div>
-                    <div style="font-size:12px;opacity:0.75;">全局书架独立保存，收录后可安心删除原楼层</div>
-                </div>
-            `);
+        if (!meta) {
+            $reader.html('<div class="ssb-empty">选择篇目以展卷翻阅</div>');
             return;
+        }
+        state.selectedStoryId = meta.id;
+        let current = details.get(meta.id);
+        if (!current) {
+            $reader.html('<div class="ssb-empty" role="status">正在读取正文…</div>');
+            try {
+                current = await readStory(meta, true);
+            } catch (error) {
+                if (generation === sync.render) showReadError($reader, error, renderStoriesPanel);
+                return;
+            }
+            if (generation !== sync.render || state.activeTab !== 'stories' || state.selectedStoryId !== meta.id) return;
         }
 
         const isFirstOpenOfStory = state.lastRenderedStoryId !== current.id;
         state.lastRenderedStoryId = current.id;
 
         if (state.editingStory) {
+            // Pin to the version actually read, even if a background refresh
+            // updated the catalog while this editor was open.
+            const editVersion = loadedVersions.get(current) || library.revision(current.id);
             const curTagText = Array.isArray(current.tags) && current.tags.length ? `${current.tags.length} 个标签` : '点击设置';
             $reader.html(`
                 <div class="ssb-reader-bar ssb-edit-top-bar">
@@ -4346,13 +4684,24 @@ ${articlesHtml}
                     promptText, promptTitle: promptText ? current.promptTitle : '',
                     content, hash: computeContentHash(content),
                 };
+                if (!writable() || $('#ssb-btn-save-edit').prop('disabled')) return;
+                $('#ssb-btn-save-edit').prop('disabled', true);
+                const updated = { ...current, ...changes, updatedAt: Date.now() };
+                if ('rawContent' in updated) updated.rawContent = content;
+                if ('prompt' in updated) updated.prompt = promptText;
                 try {
-                    await dbPutStory({ ...current, ...changes });
+                    const card = await library.save(current.id, 'body', updated, editVersion);
+                    Object.assign(meta, card);
+                    Object.assign(current, updated);
+                    loadedVersions.set(current, library.revision(current.id));
+                    if (state.searchQuery) searchBodies();
+                    updateStorageStatus();
                 } catch (err) {
-                    console.error('[番外录] 保存编辑失败', err);
-                    return tell('保存失败，已保留草稿，请重试');
+                    storageError(err);
+                    $('#ssb-btn-save-edit').prop('disabled', false);
+                    return;
                 }
-                Object.assign(current, changes);
+                if (generation !== sync.render) return;
                 previewDraftDrop(current.id);
                 state.editingStory = false;
                 notify('success', '番外修改已保存');
@@ -4563,6 +4912,7 @@ ${articlesHtml}
             state.hallReadingOpen = false;
             state.hudVisible = true;
             $panel.removeClass('hall-reading mobile-reading');
+            flushAllProgress();
             updateModalReadingClasses();
             renderStoriesPanel();
         });
@@ -4785,6 +5135,8 @@ ${articlesHtml}
     }
 
     function closeFloatingReader() {
+        sync.floating++;
+        flushAllProgress();
         stopAutoScroll();
         state.floatReader.open = false;
         state.floatReader.minimized = false;
@@ -4792,10 +5144,11 @@ ${articlesHtml}
         $('#ssb-float-mini-pill').removeClass('open').css('display', 'none');
     }
 
-    function renderFloatingReader() {
+    async function renderFloatingReader() {
+        const generation = ++sync.floating;
         if (!state.floatReader.open || state.floatReader.minimized) return;
         const app = getSettings().appearance;
-        const story = state.stories.find((s) => s.id === state.floatReader.storyId) || state.stories[0] || null;
+        let story = state.stories.find((s) => s.id === state.floatReader.storyId) || state.stories[0] || null;
         const $body = $('#ssb-float-body').empty();
 
         if (!story) {
@@ -4805,6 +5158,14 @@ ${articlesHtml}
         }
 
         state.floatReader.storyId = story.id;
+        $body.html('<div class="ssb-empty" role="status">正在读取正文…</div>');
+        try {
+            story = await readStory(story, true);
+        } catch (error) {
+            if (generation === sync.floating) showReadError($body, error, renderFloatingReader);
+            return;
+        }
+        if (generation !== sync.floating || !state.floatReader.open || state.floatReader.minimized || state.floatReader.storyId !== story.id) return;
         $('#ssb-float-title').html(`${iconSvg('grip', 'ssb-icon-xs')}<span>${escapeHtml(story.title)}</span>`);
         const isSimPaged = app.readingMode === 'sim-paged';
         const isPaged = app.readingMode === 'paged' || isSimPaged;
@@ -5062,7 +5423,7 @@ ${articlesHtml}
     }
 
     function openStoryTaggingModal(storyIds) {
-        if (!Array.isArray(storyIds) || !storyIds.length) return;
+        if (!Array.isArray(storyIds) || !storyIds.length || !writable()) return;
         state.taggingTargetIds = storyIds;
         renderStoryTaggingModal();
         $('#ssb-tagging-backdrop').addClass('open');
@@ -5107,16 +5468,14 @@ ${articlesHtml}
             if (!key) return;
             const willAdd = !$(this).hasClass('selected');
             for (const st of targets) {
-                if (!Array.isArray(st.tags)) st.tags = [];
-                if (willAdd && !st.tags.includes(key)) st.tags.push(key);
-                if (!willAdd) st.tags = st.tags.filter((k) => k !== key);
-                await dbPutStory(st);
+                const tags = willAdd ? [...new Set([...st.tags, key])] : st.tags.filter(k => k !== key);
+                if (!await saveField(st, 'tags', tags)) break;
             }
             renderStoryTaggingModal();
             if (state.editingStory) { $('#ssb-edit-open-tags').text((targets[0]?.tags?.length || 0) + ' 个标签'); } else renderStoriesPanel();
         });
 
-        $body.off('click', '[data-tadd]').on('click', '[data-tadd]', function () {
+        $body.off('click', '[data-tadd]').on('click', '[data-tadd]', async function () {
             const catId = $(this).attr('data-tadd');
             const cat = cfg.tagCategories.find((c) => c.id === catId);
             if (!cat) return;
@@ -5125,14 +5484,12 @@ ${articlesHtml}
                 const clean = val.trim();
                 if (!cat.options.includes(clean)) cat.options.push(clean);
                 const key = `${cat.id}::${clean}`;
-                targets.forEach((st) => {
-                    if (!Array.isArray(st.tags)) st.tags = [];
-                    if (!st.tags.includes(key)) st.tags.push(key);
-                    dbPutStory(st);
-                });
+                for (const st of targets) {
+                    if (!st.tags.includes(key) && !await saveField(st, 'tags', [...st.tags, key])) break;
+                }
                 saveGlobalSettings();
                 renderStoryTaggingModal();
-            if (state.editingStory) { $('#ssb-edit-open-tags').text((targets[0]?.tags?.length || 0) + ' 个标签'); } else renderStoriesPanel();
+                if (state.editingStory) { $('#ssb-edit-open-tags').text((targets[0]?.tags?.length || 0) + ' 个标签'); } else renderStoriesPanel();
             }
         });
     }
@@ -5183,7 +5540,7 @@ ${articlesHtml}
                         <input type="checkbox" class="ssb-exp-story-chk" value="${escapeHtml(item.id)}" checked />
                         <div class="ssb-exp-story-info">
                             <div class="ssb-exp-story-title">${escapeHtml(item.title)}</div>
-                            <div class="ssb-exp-story-meta">${escapeHtml(item.character || '未知角色')} · ${countWords(item.content)} 字</div>
+                            <div class="ssb-exp-story-meta">${escapeHtml(item.character || '未知角色')} · ${item.wordCount} 字</div>
                         </div>
                     </label>
                 `);
@@ -6156,11 +6513,8 @@ ${articlesHtml}
             if (!tab || tab === state.activeTab || state.editingStory) return;
         }
         if (tab) state.activeTab = tab;
-        if (!state.dbReady) {
-            try {
-                await Promise.race([loadGlobalShelf(), new Promise((r) => setTimeout(r, 1500))]);
-            } catch {}
-        }
+        const refresh = !sync.legacy && !state.editingStory && !sync.busy && state.activeTab === 'stories'
+            ? loadGlobalShelf() : null;
         if (window.innerWidth < 900 && !state.selectedStoryId) {
             state.hallReadingOpen = false;
             $('#ssb-panel-stories').removeClass('mobile-reading hall-reading');
@@ -6172,6 +6526,10 @@ ${articlesHtml}
         $('#ssb-modal-overlay').addClass('open');
         syncVisualViewportHeight();
         renderAll();
+        if (refresh) {
+            await refresh;
+            if ($('#ssb-modal-overlay').hasClass('open') && state.activeTab === 'stories' && !state.editingStory) renderAll();
+        }
     }
 
     function setDesktopReaderFullscreen(modeOrBool, { syncNative = true } = {}) {
@@ -6334,6 +6692,8 @@ ${articlesHtml}
     }
 
     function closeModal() {
+        sync.render++;
+        flushAllProgress();
         workspace.active = false;
         $('#ssb-work-restore').hide();
         $('#cap-note, #v-toast').remove();
@@ -6348,6 +6708,7 @@ ${articlesHtml}
         }
         stopAutoScroll();
         state.filterDropdownOpen = false;
+        clearBackupLink();
         $('.ssb-subsheet-backdrop').removeClass('open');
         $('#ssb-picker-backdrop').removeClass('open');
         $('#ssb-modal-overlay').removeClass('open');
@@ -6553,7 +6914,7 @@ ${articlesHtml}
             const $extDrawer = $(`
                 <div class="inline-drawer" id="ssb-ext-drawer">
                     <div class="inline-drawer-toggle inline-drawer-header">
-                        <b>番外录 (SideStory Box v3.5.2)</b>
+                        <b>番外录 (SideStory Box v4.0.0)</b>
                         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                     </div>
                     <div class="inline-drawer-content">
@@ -6568,6 +6929,8 @@ ${articlesHtml}
                                 <button class="menu_button" id="ssb-ext-open-float">精简阅读窗</button>
                                 <button class="menu_button" id="ssb-ext-open-prompts">指令拼装与模板</button>
                                 <button class="menu_button" id="ssb-ext-open-regex">正则分组渲染</button>
+                                <button class="menu_button" id="ssb-ext-open-data">数据管理</button>
+                                <small id="ssb-ext-data-status"></small>
                             </div>
                         </div>
                     </div>
@@ -6585,6 +6948,11 @@ ${articlesHtml}
             });
             $('#ssb-ext-open-prompts').on('click', () => openModal('prompts'));
             $('#ssb-ext-open-regex').on('click', () => openModal('regex'));
+            $('#ssb-ext-open-data').on('click', () => {
+                openModal('stories');
+                openDataManagement();
+            });
+            updateStorageStatus();
         }
 
         if (!$('#ssb-wand-menu-item').length && $('#extensionsMenu').length) {
@@ -7021,20 +7389,53 @@ ${articlesHtml}
                     <div class="ssb-subsheet-backdrop" id="ssb-restore-backdrop">
                         <div class="ssb-subsheet-card ssb-wide-subsheet">
                             <div class="ssb-subsheet-head">
-                                <span class="ssb-subsheet-title">数据备份 & 安卓/iOS 番外录双向互通</span>
+                                <span class="ssb-subsheet-title">数据管理</span>
                                 <button type="button" class="ssb-close-btn" id="ssb-restore-close">${iconSvg('close')}</button>
                             </div>
 
+                            <div class="ssb-pop-section" id="ssb-sync-panel">
+                                <div class="ssb-account-row">
+                                    <strong id="ssb-sync-account"></strong>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-refresh">刷新</button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-repair">检查并修复目录</button>
+                                </div>
+                                <div class="ssb-sync-counts">
+                                    <div>服务端藏书<strong id="ssb-server-count">读取中</strong></div>
+                                    <div>本机旧藏<strong id="ssb-legacy-count">读取中</strong></div>
+                                </div>
+                                <div id="ssb-sync-status" role="status"></div>
+                                <div id="ssb-sync-message" role="status" aria-live="polite"></div>
+                                <a id="ssb-save-again" style="display:none">未弹出下载？点此保存刚生成的文件</a>
+                                <div id="ssb-pending-zone" style="display:none">
+                                    <div class="ssb-tool-row">
+                                        <strong id="ssb-pending-count"></strong>
+                                        <button type="button" class="ssb-btn ssb-btn-primary ssb-btn-sm" id="ssb-retry">重试待存</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-pending-export">导出待存</button>
+                                    </div>
+                                    <div id="ssb-pending-list"></div>
+                                </div>
+                            </div>
                             <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>1. 酒馆番外录全量备份（含标签分组、拼装积木与全部藏书）</span></div>
+                                <div class="ssb-pop-label"><span>旧版迁移</span></div>
+                                <div class="ssb-data-note">在原 APK 和原酒馆地址操作。先导出旧藏，核对账户后再合并。中断可续迁，原件始终保留。</div>
                                 <div class="ssb-tool-row">
-                                    <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-bk-download">${iconSvg('download')}<span>导出酒馆全量备份 (.json)</span></button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-old-preview">查看旧藏</button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-old-export">导出旧藏 JSON</button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-old-copy">复制旧藏</button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-migrate">合并 / 续迁</button>
+                                </div>
+                            </div>
+                            <div class="ssb-pop-section">
+                                <div class="ssb-pop-label"><span>服务端完整备份 · 含正文、阅读进度、标签、指令与正则</span></div>
+                                <div class="ssb-data-note">酒馆清理「未引用文件」时请保留所有 <code>ssb4-</code> 文件。清理前请下载备份。</div>
+                                <div class="ssb-tool-row">
+                                    <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-bk-download">${iconSvg('download')}<span>下载完整 JSON</span></button>
                                     <button type="button" class="ssb-btn ssb-flex-1" id="ssb-bk-copy-json">${iconSvg('copy')}<span>复制全量 JSON</span></button>
                                 </div>
                             </div>
 
                             <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>2. 与安卓 / iOS 独立版「番外录 (FanwaiLu)」互通导出</span></div>
+                                <div class="ssb-pop-label"><span>安卓 / iOS 独立版互通</span></div>
                                 <div class="ssb-export-tip">
                                     自动转换全部番外、阅读进度、角色书架、通用/专项模板与正则规则为移动端 <code>FanwaiLu</code> 标准备份格式，手机 App 点击「恢复备份」即可直接导入。
                                 </div>
@@ -7045,7 +7446,10 @@ ${articlesHtml}
                             </div>
 
                             <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>3. 智能恢复 / 导入（自动识别酒馆备份包 & 安卓/iOS 备份包，指纹防重复）</span></div>
+                                <div class="ssb-pop-label"><span>导入恢复 · 支持旧版及 FanwaiLu</span></div>
+                                <label class="ssb-data-option"><input type="checkbox" id="ssb-restore-settings" checked />合并指令、模板、标签和正则</label>
+                                <label class="ssb-data-option"><input type="checkbox" id="ssb-restore-options" />恢复偏好并替换组合台草稿</label>
+                                <label class="ssb-data-option"><input type="checkbox" id="ssb-restore-deleted" />恢复备份中匹配的已删除篇目</label>
                                 <button type="button" class="ssb-btn" id="ssb-bk-pick-file">${iconSvg('folder')}<span>选择备份文件 (.json) 导入合并</span></button>
                                 <input type="file" id="ssb-backup-file-input" accept=".json,application/json,text/plain,*/*" style="display:none;" />
                                 <textarea class="ssb-textarea" id="ssb-bk-paste-input" rows="4" placeholder="或直接在此粘贴来自酒馆版 / 安卓版 / iOS版的备份 JSON 文本…"></textarea>
@@ -7306,6 +7710,7 @@ ${articlesHtml}
 
                                 <div class="ssb-sidebar-scroll">
                                     <div class="ssb-eink-ornament"><span>—</span><span>✦</span><span>藏书阁</span><span>✦</span><span>—</span></div>
+                                    <button type="button" class="ssb-btn" id="ssb-storage-hint" style="display:none"></button>
                                     <div class="ssb-list" id="ssb-story-list"></div>
                                 </div>
                             </aside>
@@ -7677,8 +8082,8 @@ ${articlesHtml}
         });
         $('.ssb-toc-tab-btn').on('click', function () {
             state.tocTab = $(this).data('toc-tab');
-            const cur = state.stories.find((s) => s.id === state.selectedStoryId) || state.stories[0];
-            renderTocBookmarksSheet(cur);
+            const cur = details.get(state.selectedStoryId);
+            if (cur) renderTocBookmarksSheet(cur);
         });
         $('#ssb-toc-op-edit').on('click', () => {
             $('#ssb-toc-backdrop').removeClass('open');
@@ -7689,7 +8094,9 @@ ${articlesHtml}
         $('#ssb-toc-op-copy').on('click', async () => {
             const cur = state.stories.find((s) => s.id === state.selectedStoryId);
             if (!cur) return;
-            const ok = await copyText(getProcessedBody(cur, Boolean(getSettings().appearance.exportCleanFolded)));
+            const full = details.get(cur.id);
+            if (!full) return tell('正文尚未加载，请稍后重试');
+            const ok = await copyText(getProcessedBody(full, Boolean(getSettings().appearance.exportCleanFolded)));
             notify(ok ? 'success' : 'error', ok ? '已复制正文到剪贴板' : '复制失败');
         });
         $('#ssb-toc-op-export').on('click', () => {
@@ -8001,6 +8408,7 @@ ${articlesHtml}
         });
         $('#ssb-search-input').on('input', function () {
             state.searchQuery = $(this).val();
+            searchBodies();
             renderStoriesPanel();
         });
         $('#ssb-manual-capture').on('click', () => captureLatestAssistantMessage(true));
@@ -8033,17 +8441,15 @@ ${articlesHtml}
         $('#ssb-batch-del').on('click', async () => {
             const count = state.batchSelectedIds.size;
             if (!count) return notify('warning', '请先勾选要删除的番外');
-            if (!confirm(`确定批量删除选中的 ${count} 篇番外吗？此操作不可恢复。`)) return;
-            const ids = Array.from(state.batchSelectedIds);
-            await dbBulkDeleteStories(ids);
-            const idSet = new Set(ids);
-            state.stories = state.stories.filter((s) => !idSet.has(s.id));
-            state.batchSelectedIds.clear();
-            state.batchMode = false;
-            if (idSet.has(state.selectedStoryId)) {
-                state.selectedStoryId = state.stories[0]?.id || null;
+            if (!writable() || !confirm(`确定从各端移除选中的 ${count} 篇番外吗？服务端保留历史版本。`)) return;
+            const selected = state.stories.filter(story => state.batchSelectedIds.has(story.id));
+            let done = 0;
+            for (const story of selected) {
+                if (!await deleteOne(story)) break;
+                done++;
             }
-            notify('success', `已批量删除 ${count} 篇番外`);
+            state.batchMode = state.batchSelectedIds.size > 0;
+            notify(done === count ? 'success' : 'warning', `已删除 ${done} / ${count} 篇，未完成的篇目仍保留勾选`);
             renderAll();
         });
 
@@ -8107,8 +8513,8 @@ ${articlesHtml}
             getSettings().appearance.exportKeepRegexRender = $(this).is(':checked');
             saveGlobalSettings();
         });
-        $('#ssb-exp-btn-download').on('click', () => {
-            const payload = buildExportPayload(getSettings().appearance.exportFormat || 'doc');
+        $('#ssb-exp-btn-download').on('click', async () => {
+            const payload = await buildExportPayload(getSettings().appearance.exportFormat || 'doc');
             if (!payload) return notify('warning', '没有可导出的内容');
             try {
                 downloadViaBlob(payload.filename, payload.content, payload.mime);
@@ -8119,7 +8525,7 @@ ${articlesHtml}
             closeExportSheet();
         });
         $('#ssb-exp-btn-share').on('click', async () => {
-            const payload = buildExportPayload(getSettings().appearance.exportFormat || 'doc');
+            const payload = await buildExportPayload(getSettings().appearance.exportFormat || 'doc');
             if (!payload) return notify('warning', '没有可导出的内容');
             const res = await shareFileNative(payload.filename, payload.content, payload.mime, payload.title);
             if (res.ok) {
@@ -8129,8 +8535,8 @@ ${articlesHtml}
                 notify('warning', '当前环境不支持系统分享，请改用兼容下载或复制全文');
             }
         });
-        $('#ssb-exp-btn-dataurl').on('click', () => {
-            const payload = buildExportPayload(getSettings().appearance.exportFormat || 'doc');
+        $('#ssb-exp-btn-dataurl').on('click', async () => {
+            const payload = await buildExportPayload(getSettings().appearance.exportFormat || 'doc');
             if (!payload) return notify('warning', '没有可导出的内容');
             downloadViaDataUrl(payload.filename, payload.content, payload.mime);
             notify('success', `已发起兼容下载：${payload.filename}`);
@@ -8138,7 +8544,7 @@ ${articlesHtml}
         });
         $('#ssb-exp-btn-copy').on('click', async () => {
             const fmt = getSettings().appearance.exportFormat || 'doc';
-            const payload = buildExportPayload(fmt);
+            const payload = await buildExportPayload(fmt);
             if (!payload) return notify('warning', '没有可复制的内容');
             const textToCopy = fmt === 'doc' || fmt === 'html' ? payload.plainText : payload.content;
             const ok = await copyText(textToCopy);
@@ -8147,7 +8553,7 @@ ${articlesHtml}
         });
 
         // 备份恢复 & 安卓/iOS 番外录双向互通事件
-        $('#ssb-open-backup, #ssb-import-btn').on('click', () => $('#ssb-restore-backdrop').addClass('open'));
+        bindDataActions();
         $('#ssb-comp-blocks-close').on('click', () => $('#ssb-comp-blocks-backdrop').removeClass('open'));
         $('#ssb-comp-blocks-backdrop').on('click', (e) => {
             if (e.target === e.currentTarget) $('#ssb-comp-blocks-backdrop').removeClass('open');
@@ -8178,45 +8584,12 @@ ${articlesHtml}
             state.exportCtx.selectedIds = nextSet;
             syncExportSelectionCounters();
         });
-        $('#ssb-restore-close').on('click', () => $('#ssb-restore-backdrop').removeClass('open'));
+        $('#ssb-restore-close').on('click', () => {
+            clearBackupLink();
+            $('#ssb-restore-backdrop').removeClass('open');
+        });
         $('#ssb-restore-backdrop').on('click', (e) => {
-            if (e.target === e.currentTarget) $('#ssb-restore-backdrop').removeClass('open');
-        });
-        $('#ssb-bk-download').on('click', () => {
-            const jsonStr = buildFullBackupJsonString();
-            const filename = `番外录全量备份_${formatNow().replace(/[: ]/g, '-')}.json`;
-            triggerSmartDownloadOrShare(filename, jsonStr, 'application/json;charset=utf-8', '番外录全量备份');
-        });
-        $('#ssb-bk-copy-json').on('click', async () => {
-            const ok = await copyText(buildFullBackupJsonString());
-            notify(ok ? 'success' : 'error', ok ? '已复制酒馆版完整备份 JSON' : '复制失败');
-        });
-        $('#ssb-bk-export-mobile').on('click', () => {
-            const jsonStr = buildMobileFanwaiLuBackupJson();
-            const filename = `FanwaiLu_Sync_${formatNow().replace(/[: ]/g, '-')}.json`;
-            triggerSmartDownloadOrShare(filename, jsonStr, 'application/json;charset=utf-8', '安卓iOS番外录互通包');
-        });
-        $('#ssb-bk-copy-mobile').on('click', async () => {
-            const ok = await copyText(buildMobileFanwaiLuBackupJson());
-            notify(ok ? 'success' : 'error', ok ? '已复制安卓/iOS番外录互通 JSON' : '复制失败');
-        });
-        $('#ssb-bk-pick-file').on('click', () => $('#ssb-backup-file-input').click());
-        $('#ssb-backup-file-input').on('change', async function () {
-            const file = this.files?.[0];
-            if (file) {
-                const ok = await importJsonBackupText(await file.text());
-                if (ok) $('#ssb-restore-backdrop').removeClass('open');
-            }
-            $(this).val('');
-        });
-        $('#ssb-bk-paste-import').on('click', async () => {
-            const raw = $('#ssb-bk-paste-input').val().trim();
-            if (!raw) return notify('warning', '请先粘贴备份 JSON 文本');
-            const ok = await importJsonBackupText(raw);
-            if (ok) {
-                $('#ssb-bk-paste-input').val('');
-                $('#ssb-restore-backdrop').removeClass('open');
-            }
+            if (e.target === e.currentTarget) $('#ssb-restore-close').click();
         });
 
         // 通用模板 + 三段式指令组合台 + 指令导出/导入事件
@@ -8854,8 +9227,29 @@ return s+'</svg>'}
     // V3.4 UI 增强与偏好底座（正式版，已剥离离线原型 Mock）
     // =========================================================================
     const storeKey = 'SideStoryBox.V34.';
-    const readPref = (k, d) => { try { return JSON.parse(localStorage.getItem(storeKey + k)) ?? d; } catch { return d; } };
-    const writePref = (k, v) => { try { localStorage.setItem(storeKey + k, JSON.stringify(v)); } catch {} };
+    // Layout remains per browser. Titles, role portraits, history and drafts are
+    // private to the authenticated user. Read old keys only after ownership is confirmed.
+    function prefKey(k) {
+        if (k === 'view') return storeKey + k;
+        return library.account && !library.blocked ? storeKey + 'user:' + encodeURIComponent(library.account) + ':' + k : null;
+    }
+    function readPref(k, fallback) {
+        try {
+            const key = prefKey(k);
+            if (!key) return fallback;
+            let value = localStorage.getItem(key);
+            if (value == null && sync.legacyOwner && sync.legacyOwner === library.account) value = localStorage.getItem(storeKey + k);
+            return value == null ? fallback : JSON.parse(value) ?? fallback;
+        } catch {
+            return fallback;
+        }
+    }
+    function writePref(k, value) {
+        try {
+            const key = prefKey(k);
+            if (key) localStorage.setItem(key, JSON.stringify(value));
+        } catch { /* Layout preferences can still be used in this page. */ }
+    }
     const prefs = readPref('view', { compact: false, decor: true, cover: 'minimal', rail: 394, composer: 390 });
     let toastTimer, selectedMark, resumeTimer;
     let v34Initialized = false;
@@ -8943,8 +9337,7 @@ return s+'</svg>'}
                     const h = img.height * scale;
                     canvas.getContext('2d').drawImage(img, (216 - w) / 2, (288 - h) / 2, w, h);
                     img.close();
-                    s.v3Cover = canvas.toDataURL('image/jpeg', .85);
-                    await dbPutStory(s);
+                    if (!await saveField(s, 'cover', canvas.toDataURL('image/jpeg', .85))) return;
                     prefs.cover = 'custom';
                     writePref('view', prefs);
                     vclose();
@@ -8972,7 +9365,8 @@ return s+'</svg>'}
         if (act === 'tagging') { vclose(); if (s) openStoryTaggingModal([s.id]); return; }
         if (act === 'cover') return $('#v-image').click();
         if (act === 'raw' || act === 'clean') {
-            if (s) copyText(act === 'raw' ? s.content : getProcessedBody(s, true)).then((ok) => tell(ok ? '已复制' : '复制失败'));
+            const full = details.get(s?.id);
+            if (full) copyText(act === 'raw' ? full.content : getProcessedBody(full, true)).then((ok) => tell(ok ? '已复制' : '复制失败'));
             return vclose();
         }
         if (act === 'export') { vclose(); return s ? openExportSheet('single', s) : undefined; }
@@ -9083,26 +9477,22 @@ return s+'</svg>'}
 const previewDraftMemory = new Map();
 let previewEditorHandlers = null;
 
-function previewDraftKey(id) { return `SideStoryBox.V34.draft:${String(id)}`; }
+function previewDraftKey(id) { return prefKey('draft:' + String(id)); }
 function previewDraftStore(id, value) {
     const key = previewDraftKey(id);
+    if (!key) return;
     previewDraftMemory.set(key, value);
-    try { if (typeof localStorage !== 'undefined') localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* memory fallback */ }
+    writePref('draft:' + String(id), value);
 }
 function previewDraftRead(id) {
     const key = previewDraftKey(id);
-    try {
-        if (typeof localStorage !== 'undefined') {
-            const raw = localStorage.getItem(key);
-            if (raw) return JSON.parse(raw);
-        }
-    } catch (_) { /* fall back to memory */ }
-    return previewDraftMemory.get(key) || null;
+    return previewDraftMemory.get(key) || readPref('draft:' + String(id), null);
 }
 function previewDraftDrop(id) {
     const key = previewDraftKey(id);
     previewDraftMemory.delete(key);
-    try { if (typeof localStorage !== 'undefined') localStorage.removeItem(key); } catch (_) { /* memory fallback */ }
+    // Do not remove the v3 original, even after a successful v4 edit.
+    writePref('draft:' + String(id), null);
 }
 
 function previewExitEditor() {
@@ -9453,8 +9843,8 @@ function shelfActions(el){
 function order32(list){
  const logs=readPref('reads',{})
  if(prefs.order==='star')list.sort((a,b)=>Number(!!b.favorite)-Number(!!a.favorite))
- if(prefs.order==='words')list.sort((a,b)=>(b.content||'').length-(a.content||'').length)
- if(prefs.order==='recent')list.sort((a,b)=>(logs[b.id]||0)-(logs[a.id]||0))
+ if(prefs.order==='words')list.sort((a,b)=>b.charCount-a.charCount)
+ if(prefs.order==='recent')list.sort((a,b)=>Math.max(logs[b.id]||0,b.lastReadAt||0)-Math.max(logs[a.id]||0,a.lastReadAt||0))
  $('#look32').text(prefs.illustrated?'文艺书架':'简约书架').attr('title',prefs.illustrated?'切换为简约书架':'切换为文艺书架')
  $('#extra32').text(state.batchMode?'完成':'•••')
  $('#ssb-story-list').toggleClass('land32',!!prefs.illustrated)
@@ -9652,7 +10042,7 @@ function cover33(t){
 }
 
 function setup33(){
- $('#ssb-search-input').attr('placeholder','搜索藏书、角色或标签')
+ $('#ssb-search-input').attr('placeholder','搜索标题、角色、标签、正文或指令')
  $('.ssb-shelf-search-row').append('<button id="end33" aria-label="收起搜索">×</button>')
  $('.ssb-header-actions').prepend('<button class="ssb-btn" id="find33" title="搜索与筛选"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>')
  $('#find33,#end33').click(function(){
@@ -9691,7 +10081,7 @@ function card33(el,t){
  const ops=el.find('.ssb-card-quick-ops').detach().addClass('buttons33')
  const check=el.find('.ssb-batch-chk').detach()
  const star=$('<div class="ssb-card-quick-ops fav33">').append(ops.find('[data-qact=fav]'))
- const excerpt=extractCleanExcerpt(t.content,65)
+ const excerpt=t.excerpt.length>65?t.excerpt.slice(0,65)+'…':t.excerpt
  const tags=(Array.isArray(t.tags)?t.tags:[]).slice(0,2).map(k=>'<i>'+esc(formatTagDisplay(k))+'</i>').join('')
  el.empty()
  book34(el,t,grid,compact,tags,excerpt)
@@ -9711,7 +10101,7 @@ function layout33(mode){
 }
 function menu33(){
  const mode=getSettings().appearance.shelfViewMode==='hall'?'grid':prefs.compact?'compact':'list'
- vbox('藏书管理','<div class="v-label">书架布局</div><div class="v-row">'+[['list','典藏列表'],['grid','封面书架'],['compact','紧凑列表']].map(([m,l])=>'<button data-layout="'+m+'" class="ssb-btn '+(mode===m?'ssb-btn-primary':'')+'">'+l+'</button>').join('')+'</div><div class="v-label">管理</div><div class="v-row"><button class="ssb-btn" id="filter33">标签筛选</button><button class="ssb-btn" id="batch33">批量管理</button><button class="ssb-btn" id="import33">导入</button><button class="ssb-btn" id="export33">导出</button>'+vb('bak','数据备份')+'</div><div class="v-label">个性化</div><div class="v-row">'+vb('settings','封面与显示')+vb('titles','标题美化')+vb('theme','主题排版')+'<button class="ssb-btn" id="day33">切换日夜</button><button class="ssb-btn" id="log33">抓取记录</button></div>')
+ vbox('藏书管理','<div class="v-label">书架布局</div><div class="v-row">'+[['list','典藏列表'],['grid','封面书架'],['compact','紧凑列表']].map(([m,l])=>'<button data-layout="'+m+'" class="ssb-btn '+(mode===m?'ssb-btn-primary':'')+'">'+l+'</button>').join('')+'</div><div class="v-label">管理</div><div class="v-row"><button class="ssb-btn" id="filter33">标签筛选</button><button class="ssb-btn" id="batch33">批量管理</button><button class="ssb-btn" id="import33">导入</button><button class="ssb-btn" id="export33">导出</button>'+vb('bak','数据管理')+'</div><div class="v-label">个性化</div><div class="v-row">'+vb('settings','封面与显示')+vb('titles','标题美化')+vb('theme','主题排版')+'<button class="ssb-btn" id="day33">切换日夜</button><button class="ssb-btn" id="log33">抓取记录</button></div>')
  $('[data-layout]').click(function(){layout33(this.dataset.layout)})
  $('#filter33').click(()=>{vclose();$('#ssb-modal').addClass('search33');$('#ssb-filter-trigger').click()})
  for(const [id,key] of [['batch','toggle-batch'],['import','import-btn'],['export','export-all'],['day','daynight-btn']])$('#'+id+'33').click(()=>{vclose();$('#ssb-'+key).click()})
@@ -9720,7 +10110,7 @@ function menu33(){
 function home33(){
  const list=$('#ssb-story-list'),grid=getSettings().appearance.shelfViewMode==='hall'
  const fav=state.selectedFilters.includes('__FAV__')
- const logs=readPref('reads',{}),pool=state.stories.filter(t=>!fav||t.favorite).sort((a,b)=>(logs[b.id]||0)-(logs[a.id]||0))
+ const logs=readPref('reads',{}),pool=state.stories.filter(t=>!fav||t.favorite).sort((a,b)=>Math.max(logs[b.id]||0,b.lastReadAt||0)-Math.max(logs[a.id]||0,a.lastReadAt||0))
  const s=pool.find(t=>String(t.id)===String(prefs.pin))||pool[0]
  list.toggleClass('grid33',grid).toggleClass('compact33',!!prefs.compact&&!grid).toggleClass('batch33',state.batchMode)
  const bar=$('<div class="bar33"><button id="all33">全部藏书</button><button id="fav33">收藏</button><button id="grab33">补抓</button><select id="sort33" aria-label="排序"><option value="time">最近收录</option><option value="recent">最近阅读</option><option value="star">收藏优先</option><option value="words">字数最多</option></select><button id="more33" aria-label="更多与布局">•••</button></div>').prependTo(list)
@@ -9743,7 +10133,7 @@ function home33(){
  })
 }
 function settings33(){
- vbox('显示设置','<div class="v-label">书架外观</div><div class="v-row"><button class="ssb-btn" id="layout33">切换书架布局</button>'+vb('reset','重置分栏宽度')+'</div><div class="v-label">书封</div><select class="ssb-select" id="covers33">'+[['minimal','极简图案'],['solid','纯色书封'],['letter','文字书封'],['art','风景插画'],['avatar','角色字印'],['custom','自定义图片（在阅读工具中上传）'],['none','无封面']].map(([k,l])=>'<option value="'+k+'">'+l+'</option>').join('')+'</select>'+[['noBanner','显示续读横幅'],['noSpine','显示书脊'],['words','典藏列表显示字数'],['model','典藏列表显示模型'],['excerpt','典藏列表显示摘要'],['noTags','显示标签'],['progress','显示阅读进度线']].map(([k,l])=>'<label class="check32"><input type="checkbox" data-p33="'+k+'" '+((k.startsWith('no')?!prefs[k]:prefs[k])?'checked':'')+'>'+l+'</label>').join('')+'<div class="v-row">'+vb('titles','标题美化')+vb('theme','主题与排版')+vb('bak','数据备份')+vb('fav','只看收藏')+'</div>')
+ vbox('显示设置','<div class="v-label">书架外观</div><div class="v-row"><button class="ssb-btn" id="layout33">切换书架布局</button>'+vb('reset','重置分栏宽度')+'</div><div class="v-label">书封</div><select class="ssb-select" id="covers33">'+[['minimal','极简图案'],['solid','纯色书封'],['letter','文字书封'],['art','风景插画'],['avatar','角色字印'],['custom','自定义图片（在阅读工具中上传）'],['none','无封面']].map(([k,l])=>'<option value="'+k+'">'+l+'</option>').join('')+'</select>'+[['noBanner','显示续读横幅'],['noSpine','显示书脊'],['words','典藏列表显示字数'],['model','典藏列表显示模型'],['excerpt','典藏列表显示摘要'],['noTags','显示标签'],['progress','显示阅读进度线']].map(([k,l])=>'<label class="check32"><input type="checkbox" data-p33="'+k+'" '+((k.startsWith('no')?!prefs[k]:prefs[k])?'checked':'')+'>'+l+'</label>').join('')+'<div class="v-row">'+vb('titles','标题美化')+vb('theme','主题与排版')+vb('bak','数据管理')+vb('fav','只看收藏')+'</div>')
  $('#layout33').click(menu33);options34()
  const portraits=$('<div class="v-row"><select class="ssb-select" aria-label="选择角色"></select><button class="ssb-btn">上传头像</button><input hidden type="file" accept="image/png,image/jpeg,image/webp"></div>').insertAfter('#covers33')
  for(const who of new Set(state.stories.map(t=>t.character)))portraits.find('select').append(new Option(who,who))
@@ -9826,7 +10216,7 @@ function book34(el,t,grid,compact,tags,excerpt){
  const shade=prefs.ink34==='auto'?base:prefs.ink34==='custom'?hue:'color-mix(in srgb,'+base+' 78%,var(--tint))'
  el.css('--shade34',shade)
  const mode=prefs.cover||'minimal'
- const words=(t.content||'').length.toLocaleString('en-US')+' 字'
+ const words=t.charCount.toLocaleString('en-US')+' 字'
  const info=[t.character,day33(t),prefs.words?words:'',prefs.model?t.model:''].filter(Boolean)
  const cover=$('<div class="cover33" aria-hidden="true">')
  if(mode==='minimal'||mode==='solid'){
@@ -9836,7 +10226,7 @@ function book34(el,t,grid,compact,tags,excerpt){
  else if(mode!=='none')cover.html(cover33(t))
  const copy=$('<div class="copy33">')
  function text(cl,v){return $('<div>').addClass(cl).text(v)}
- const title=text('name33',t.title).attr('title',t.title)
+ const title=text('name33',(t.concurrent?'【并发副本】':'')+t.title).attr('title',t.title)
  const lines=Number(prefs.lines34??1)
  if(grid){
   const top=$('<div class="author34">')
@@ -9934,24 +10324,13 @@ function options34(){
         syncDecor35();
     }
 
-    // Compare and update only character inside one IndexedDB transaction, preserving other fields.
+    // Role changes and undo use conditional per-story updates.
     async function changeStoryRole35(id, from, to) {
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            const store = tx.objectStore(STORE_NAME);
-            const request = store.get(id);
-            let changed = false;
-            request.onsuccess = () => {
-                const record = request.result;
-                if (!record || normalizeStoryRecord(record).character !== from) return;
-                store.put({ ...record, character: to });
-                changed = true;
-            };
-            tx.oncomplete = () => resolve(changed);
-            tx.onabort = () => reject(tx.error || new Error('角色归属保存失败'));
-            tx.onerror = () => reject(tx.error || new Error('角色归属保存失败'));
-        });
+        if (!writable() || library.metadata(id)?.character !== from) return false;
+        const story = state.stories.find(item => item.id === id);
+        if (!story) return false;
+        if (!await saveField(story, 'character', to)) throw new Error('角色修改未保存');
+        return true;
     }
 
     function initBatch35() {
@@ -9996,7 +10375,7 @@ function options34(){
         }
 
         button.on('click', () => {
-            if (busy) return;
+            if (busy || !writable()) return;
             const picked = state.stories.filter((story) => state.batchSelectedIds.has(story.id))
                 .map((story) => ({ id: story.id, character: story.character }));
             if (!picked.length) return tell('请先勾选番外');
@@ -10056,11 +10435,8 @@ function options34(){
         syncCaptureUI();
         applyAppearance();
         initV34UI();
-        console.log('[SideStory Box v3.5.2] 番外录插件已加载（V3.5 响应式藏书阁 + 18款日夜主题 + 标题美化/精修阅读器）');
+        console.log('[SideStory Box v4.0.0] 番外录插件已加载（V3.5 响应式藏书阁 + 18款日夜主题 + 标题美化/精修阅读器）');
         await loadGlobalShelf();
         syncCaptureUI();
-        if ($('#ssb-modal-overlay').hasClass('open')) {
-            renderAll();
-        }
     });
 })();
