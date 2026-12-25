@@ -43,3 +43,29 @@ test('批量改动仅返回有变化的原对象，保留标签内部空格，�
     assert.deepEqual(changeTags(rows, { action: 'rename', from: '海', to: ' ' }), []);
     assert.deepEqual(rows, before);
 });
+
+test('批量修改后筛选使用新标签，合并和移除跨库更新并保留所有记录', () => {
+    const first = { id: 'p1', title: '第一条', content: '甲', tags: ['待整理', '雨，雪'] };
+    const second = { id: 'p2', title: '第二条', content: '乙', tags: ['雨，雪'] };
+    const template = { id: 't1', title: '模板', content: '丙', tags: ['待整理', '雨，雪'] };
+    const prompts = [first, second];
+    const allRows = [...prompts, template];
+    const selected = filterPrompts(prompts, { tags: ['待整理'] });
+    const applyChanges = (rows, change) => {
+        for (const { item, tags } of changeTags(rows, change)) item.tags = tags;
+    };
+
+    applyChanges(selected, { action: 'add', tags: ['新标签', '雨，雪'] });
+    assert.deepEqual(filterPrompts(prompts, { tags: ['新标签', '雨，雪'], match: 'all' }), [first]);
+    assert.deepEqual(tagStats(prompts, [template]).find(({ name }) => name === '新标签'), { name: '新标签', count: 1 });
+
+    applyChanges(allRows, { action: 'rename', from: '待整理', to: '雨，雪' });
+    assert.deepEqual(first.tags, ['雨，雪', '新标签']);
+    assert.deepEqual(template.tags, ['雨，雪']);
+    assert.deepEqual(filterPrompts(prompts, { tags: ['待整理'] }), []);
+
+    applyChanges(allRows, { action: 'remove', tags: ['雨，雪'] });
+    assert.deepEqual(filterPrompts(prompts, { untagged: true }), [second]);
+    assert.deepEqual(tagStats(prompts, [template]), [{ name: '新标签', count: 1 }]);
+    assert.deepEqual(allRows.map(({ id, content }) => [id, content]), [['p1', '甲'], ['p2', '乙'], ['t1', '丙']]);
+});

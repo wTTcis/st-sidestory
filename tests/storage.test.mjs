@@ -1,6 +1,8 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { StoryStore, TavernFiles } from '../storage.js';
+import { backupBlob, parseBackup } from '../backup.js';
+import { statusFor } from '../library-tools.js';
 import { computeContentHash, fingerprint, mobileRecord, normalizeStoryRecord } from '../stories.js';
 
 const headers = { 'X-CSRF-Token': 'synthetic', 'Content-Type': 'application/json' };
@@ -258,6 +260,33 @@ test('独立阅读状态跨端保留，旧文件和旧登记不变，快照校�
     assert.equal((await restored.merge(source([item]))).added, 0);
 });
 
+test('批量手动标记保留阅读位置，重开与完整备份恢复后仍按显式状态筛选', async () => {
+    const api = mockServer(), writer = api.client();
+    const rows = [record('end', '已翻到底', { scrollProgress: 1, lastReadAt: 17 }),
+        record('start', '未翻页', { scrollProgress: 0 }), record('middle', '翻了一半', { scrollProgress: .5 })];
+    await writer.merge(source(rows));
+    await Promise.all(['end', 'start'].map(id => writer.save(id, 'readStatus', mark())));
+    await writer.save('end', 'readStatus', mark('unread', 1700000000043));
+    const check = async client => {
+        const cards = await client.refresh();
+        for (const [i, status] of ['unread', 'read', 'reading'].entries()) {
+            assert.deepEqual(cards.filter(row => statusFor(row) === status).map(row => row.id), [rows[i].id]);
+            const detail = await client.detail(rows[i].id);
+            assert.equal(statusFor(detail), status);
+            assert.equal(detail.scrollProgress, rows[i].scrollProgress);
+            assert.equal(detail.lastReadAt, rows[i].lastReadAt);
+            if (i < 2) assert.equal(detail.readSource, 'manual');
+        }
+    };
+    const cold = api.client();
+    await check(cold);
+    const blob = await backupBlob({ app: 'SideStoryBox' }, await cold.snapshot());
+    const { records } = parseBackup(await blob.text());
+    const target = mockServer();
+    await target.client().merge(source(records));
+    await check(target.client());
+});
+
 test('相同篇目的状态合并补空保新，重复导入无写入，不吞掉其他元数据差异', async () => {
     const api = mockServer(), s = api.client(), original = record('x');
     await s.merge(source([original]));
@@ -343,6 +372,29 @@ test('迟到的同修订标记保留两份记录并提示，备份可用，手�
     await cold.refresh();
     assert.equal(cold.metadata('x').readConflict, undefined);
     assert.equal(cold.metadata('x').readStatus, 'read');
+});
+
+test('保存期间保留持久队列，只展示失败及重启恢复的操作，成功后清空', async () => {
+    const api = mockServer(), local = journal(), writer = api.client(local);
+    await writer.merge(source([record('x'), record('y')]));
+    const observed = [];
+    let client = writer;
+    api.intercept = ({ name, path }) => {
+        if (!readFile(name) || !path.endsWith('/upload')) return;
+        observed.push([client.pending.size, local.list('a').length, client.pendingItems().map(op => op.id)]);
+        if (observed.length === 1) return new Response('', { status: 503 });
+    };
+    await assert.rejects(writer.save('x', 'readStatus', mark()), /503/);
+    assert.deepEqual(writer.pendingItems().map(op => op.id), ['x']);
+    await writer.save('y', 'readStatus', mark());
+    client = api.client(local);
+    await client.refresh();
+    assert.deepEqual(client.pendingItems().map(op => op.id), ['x']);
+    await client.retry();
+    assert.deepEqual(observed, [[1, 1, []], [2, 2, ['x']], [1, 1, []]]);
+    assert.deepEqual(client.pendingItems(), []);
+    assert.equal(client.pending.size, 0);
+    assert.equal(local.list('a').length, 0);
 });
 
 test('上传失败或写后回读异常不覆盖已知状态，重开可幂等重试，损坏或串号阻止完整备份', async () => {
