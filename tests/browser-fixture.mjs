@@ -11,6 +11,8 @@ const startupTimeout = 12_000;
 const requestTimeout = 10_000;
 const assetRoutes = new Map([
     ['/index.js', [new URL('../index.js', import.meta.url), 'text/javascript']],
+    ...['library-tools', 'prompt-tags', 'prompt-controls', 'prompt-view', 'reading-export', 'backup-settings', 'backup-ui', 'backup', 'capture']
+        .map(name => ['/' + name + '.js', [new URL('../' + name + '.js', import.meta.url), 'text/javascript']]),
     ['/registry.js', [new URL('../registry.js', import.meta.url), 'text/javascript']],
     ['/storage.js', [new URL('../storage.js', import.meta.url), 'text/javascript']],
     ['/local-store.js', [new URL('../local-store.js', import.meta.url), 'text/javascript']],

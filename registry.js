@@ -7,23 +7,24 @@
 // Both markers for a prefix have the same meaning. An immutable page marker
 // also prevents a missing final page from being mistaken for a shorter log.
 // The marker's optional hint just saves round trips on the first cold scan.
-// Each writer appends to its own mirrored, bounded pages. Names are reserved
-// BEFORE uploading data so interrupted writes are discoverable from another APK.
+// Each writer appends to its own mirrored, bounded pages. Original ssb4- files
+// reserve a name before upload. Read marks publish after successful read-back.
 import { mapLimit, nonce } from './stories.js';
 
 const DIGITS = '0123456789abcdef';
 const SLOT = /^[a-f0-9]{16}$/;
 const PAGE_SIZE = 256;
-const INITIALIZED = 'ssb4-initialized.json';
-const markers = prefix => ['', '-b'].map(side => `ssb4-node-${prefix}${side}.json`);
-const pageMark = (slot, n) => `ssb4-map-${slot}-${n}-mark.json`;
-const pair = (slot, n) => ['a', 'b'].map(side => `ssb4-map-${slot}-${n}-${side}.json`);
 const children = prefix => [...DIGITS].map(digit => prefix + digit);
 
-export const isRegistryName = name => name === INITIALIZED || /^ssb4-(?:node-[a-f0-9]{1,16}(?:-b)?|map-[a-f0-9]{16}-\d+-(?:[ab]|mark))\.json$/.test(name);
+export const isRegistryName = name => /^(?:ssb4|ssbread)-(?:initialized|node-[a-f0-9]{1,16}(?:-b)?|map-[a-f0-9]{16}-\d+-(?:[ab]|mark))\.json$/.test(name);
 
 export class FileRegistry {
-    constructor(api, validFile) {
+    constructor(api, validFile, prefix = 'ssb4-') {
+        this.prefix = prefix;
+        this.initializedName = prefix + 'initialized.json';
+        this.markers = path => ['', '-b'].map(side => `${prefix}node-${path}${side}.json`);
+        this.pageMark = (slot, n) => `${prefix}map-${slot}-${n}-mark.json`;
+        this.pair = (slot, n) => ['a', 'b'].map(side => `${prefix}map-${slot}-${n}-${side}.json`);
         this.api = api;
         this.validFile = validFile;
         this.writers = new Set();
@@ -47,13 +48,13 @@ export class FileRegistry {
             if (!prefixes.length) break;
             for (const prefix of prefixes) visited.add(prefix);
             const candidates = prefixes.flatMap(children);
-            const test = candidates.flatMap(markers);
-            if (prefixes.includes('')) test.push(INITIALIZED);
+            const test = candidates.flatMap(this.markers);
+            if (prefixes.includes('')) test.push(this.initializedName);
             const exists = await this.api.verify(test);
-            if (prefixes.includes('')) this.initialized = exists.has(INITIALIZED);
+            if (prefixes.includes('')) this.initialized = exists.has(this.initializedName);
             const hints = [];
             for (const path of candidates) {
-                const present = markers(path).filter(name => exists.has(name));
+                const present = this.markers(path).filter(name => exists.has(name));
                 if (!present.length) continue;
                 if (present.length < 2) this.warning = '设备登记路径镜像不完整，可检查并修复目录';
                 if (path.length === 16) found.add(path);
@@ -76,7 +77,7 @@ export class FileRegistry {
             throw new Error('服务端曾保存番外，但未找到设备登记，请保留原文件并检查备份');
         }
         for (const writer of this.writers) {
-            if (!found.has(writer)) throw new Error('酒馆中的设备登记不完整，请检查 ssb4- 文件');
+            if (!found.has(writer)) throw new Error(`酒馆中的设备登记不完整，请检查 ${this.prefix} 文件`);
         }
         this.writers = found;
         return found;
@@ -85,8 +86,8 @@ export class FileRegistry {
     async pages(slot) {
         const pages = [];
         for (let n = 0; ; n += 32) {
-            const batch = Array.from({ length: 32 }, (_, i) => pair(slot, n + i));
-            const marks = batch.map((_, i) => pageMark(slot, n + i));
+            const batch = Array.from({ length: 32 }, (_, i) => this.pair(slot, n + i));
+            const marks = batch.map((_, i) => this.pageMark(slot, n + i));
             const exists = await this.api.verify([...batch.flat(), ...marks]);
             for (let i = 0; i < batch.length; i++) {
                 const present = batch[i].filter(name => exists.has(name));
@@ -142,15 +143,15 @@ export class FileRegistry {
         const names = [...new Set(groups.flatMap(page => page.files).filter(name => name.startsWith(prefix)))];
         // A reserved name whose upload never completed is not a committed file.
         const present = await this.api.verify(names);
-        if (prefix === 'ssb4-') this.absent = names.filter(name => !present.has(name));
+        if (prefix === this.prefix) this.absent = names.filter(name => !present.has(name));
         return [...present].sort();
     }
 
     async register(slot) {
         const path = Array.from({ length: slot.length }, (_, i) => slot.slice(0, i + 1));
-        const exists = await this.api.verify(path.flatMap(markers));
+        const exists = await this.api.verify(path.flatMap(this.markers));
         const publish = async prefix => {
-            for (const name of markers(prefix)) {
+            for (const name of this.markers(prefix)) {
                 if (exists.has(name)) continue;
                 try {
                     await this.api.write(name, { hint: slot });
@@ -180,12 +181,12 @@ export class FileRegistry {
                 else files = current.files;
             }
             const data = { owner, files: [...new Set([...files, ...names])] };
-            for (const name of pair(slot, n)) await this.api.write(name, data);
-            if (n >= pages.length) await this.api.write(pageMark(slot, n), { slot, n });
+            for (const name of this.pair(slot, n)) await this.api.write(name, data);
+            if (n >= pages.length) await this.api.write(this.pageMark(slot, n), { slot, n });
             if (!this.writers.has(slot)) await this.register(slot);
             if (!this.initialized) {
                 // Existence only, never a global, mutable list of writers.
-                await this.api.write(INITIALIZED, { initialized: true });
+                await this.api.write(this.initializedName, { initialized: true });
                 this.initialized = true;
             }
         };
@@ -205,10 +206,10 @@ export class FileRegistry {
             for (let i = 0; i < pages.length; i++) {
                 const names = pages[i];
                 const page = await this.readPage(slot, names, true);
-                if (!(await this.api.verify([pageMark(slot, i)])).size) await this.api.write(pageMark(slot, i), { slot, n: i });
+                if (!(await this.api.verify([this.pageMark(slot, i)])).size) await this.api.write(this.pageMark(slot, i), { slot, n: i });
                 // A lagging mirror may be repaired only if its peers already
                 // contain everything in it. Never replace a newer snapshot.
-                for (const name of pair(slot, i)) {
+                for (const name of this.pair(slot, i)) {
                     if ((await this.api.verify([name])).has(name)) {
                         try {
                             const current = await this.api.read(name);

@@ -81,12 +81,24 @@ export function normalizeStoryRecord(raw) {
     };
 }
 
+// Do not synthesize or rewrite legacy fields. Old records with only a progress
+// ratio get a display-only fallback in the reader.
+export function readStatusOf(story) {
+    if (!['read', 'unread', 'reading'].includes(story?.readStatus)
+        || !Number.isSafeInteger(story.readAt) || story.readAt < 0
+        || !['auto', 'manual'].includes(story.readSource)) return undefined;
+    return { status: story.readStatus, at: story.readAt, source: story.readSource };
+}
+
 // Explicit allowlist. A legacy row can contain rawContent, prompt, arbitrary mobile
 // fields and large markup. None belongs in the catalog.
 export function describeStory(s) {
     const { id, title, character, model, tags, favorite, timestamp, scrollProgress, hash } = s;
     return {
         id, title, character, model, tags, favorite, timestamp, scrollProgress, hash,
+        ...(readStatusOf(s) ? { readStatus: s.readStatus, readAt: s.readAt, readSource: s.readSource } : {}),
+        ...(typeof s.ssbSource?.key === 'string' && s.ssbSource.key.length <= 96
+            ? { sourceKey: s.ssbSource.key } : {}),
         createdAt: typeof s.createdAt === 'string' ? s.createdAt : formatTimestamp(timestamp),
         updatedAt: Number(s.updatedAt) || timestamp,
         lastReadAt: Number(s.lastReadAt) || 0,

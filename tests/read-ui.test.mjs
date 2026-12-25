@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+import { startBrowser } from './browser-fixture.mjs';
+import { ready, settle, importBackup, exampleStories, records } from './workflows.mjs';
+
+const read = (id, status) => "q('.item33[data-book="+id+"]')?.dataset.read==='"+status+"'";
+const atEnd = "const view=q('#ssb-main-scroll-view');view.scrollTop=view.scrollHeight";
+test('阅读标记与新建番外',async t=>{
+    const b=await startBrowser({hasList:true});
+    t.after(()=>b.close());
+    const p=await b.open('reader',390);
+    await importBackup(p,{stories:exampleStories});
+    await t.test('旧进度只推断阅读中，手动读完、撤销和筛选不移动百分比',async()=>{
+        assert.ok(await p.eval(read('book2','reading')));
+        await p.eval("click('[data-book=book2] .more-action');click('#ssb-toggle-read')");
+        await p.wait(read('book2','read'));
+        assert.equal(await p.eval("q('[data-book=book2] .shelf-progress').textContent"),'37%');
+        await p.eval("click('#more33');click('#vbox [data-read-filter=read]')");
+        assert.deepEqual(await p.eval("all('.item33').map(x=>x.dataset.book)"),['book2']);
+        await p.eval("click('.item33')");
+        await p.wait("q('#ssb-main-scroll-view')?.scrollTop>100");
+        await p.eval("click('#v-read-more');click('#ssb-toggle-read')");
+        await p.wait("!q('#vbox') && !q('.item33')");
+        await p.eval("click('#ssb-btn-back-shelf');click('#all33')");
+        await p.wait(read('book2','unread'));
+        const u=await b.open('reader',800);
+        await u.wait(ready);
+        await u.eval("click('#ssb-ext-open-stories')");
+        await u.wait(read('book2','unread'));
+        assert.equal(await u.eval("q('[data-book=book2] .shelf-progress').textContent"),'37%');
+    });
+    await t.test('自动标记只在开启后到末页停留才生效，手动未读优先',async()=>{
+        await p.eval("click('#more33');click('#vbox [data-v=settings]');click('#ssb-auto-read');v('close');click('[data-book=book1]')");
+        await p.wait("visible('#ssb-main-scroll-view')");await settle();
+        await p.eval(atEnd);
+        await p.wait(read('book1','read'));
+        await p.eval("click('#ssb-hud-next-story')");
+        await p.wait("q('#ssb-main-scroll-view')?.innerText.includes('正文第2篇')");
+        await settle();
+        await p.eval("q('#ssb-main-scroll-view').scrollTop=999999");
+        await delay(2300);
+        assert.ok(await p.eval(read('book2','unread')));
+        await p.eval("click('#ssb-btn-back-shelf')");
+    });
+    await t.test('批量标为已读和取消时不改写正文',async()=>{
+        await p.eval("click('#more33');click('#batch33');click('#ssb-batch-all');click('#ssb-batch-read');click('[data-read-action=read]')");
+        await p.wait("all('.item33[data-read=read]').length===3 && !q('#vbox')");
+        await p.eval("click('#ssb-batch-read');click('[data-read-action=unread]')");
+        await p.wait("all('.item33[data-read=unread]').length===3 && !q('#vbox')");
+        await p.eval("click('#more33')");
+        assert.equal(records(b.files('reader')).length,3);
+        assert.deepEqual(p.errors,[]);
+    });
+    await t.test('同角色新建和改名递增，退出未保存可恢复原草稿',async()=>{
+        await p.eval("click('#more33');click('#new33');val('#ssb-new-title','旧作 1');val('#ssb-new-content','  新正文  ');v('close');click('#more33');click('#new33')");
+        assert.equal(await p.eval("val('#ssb-new-content')"),'  新正文  ');
+        assert.ok(await p.eval("q('#ssb-new-note').textContent.includes('旧作 1（2）')"));
+        await p.eval("click('#ssb-new-save')");
+        await p.wait("all('.item33').length===4");
+        await p.eval("click('[data-book=book3] [data-qact=edit]')");
+        await p.wait("visible('#ssb-edit-title')");
+        await p.eval("val('#ssb-edit-title','旧作 1');click('#ssb-btn-save-edit')");
+        await p.wait("q('[data-book=book3] .name33')?.textContent==='旧作 1（3）'");
+        assert.ok(records(b.files('reader')).some(x=>x.story.content==='  新正文  '));
+        assert.deepEqual(p.errors,[]);
+    });
+    await t.test('编辑内按 Escape 只关标签层，保存过程中输入的新正文可再次提交', async()=>{
+        await p.eval("click('#ssb-btn-back-shelf');click('[data-book=book3] [data-qact=edit]')");
+        await p.wait("visible('#ssb-edit-content')");
+        await p.eval("click('#ssb-edit-open-tags');document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+        assert.ok(await p.eval("!visible('#ssb-tagging-backdrop')&&visible('#ssb-edit-content')"));
+        await p.eval("val('#ssb-edit-content','第一次提交');click('#ssb-btn-save-edit');val('#ssb-edit-content','还有后续修改')");
+        await p.wait("visible('#ssb-btn-save-edit')&&!q('#ssb-btn-save-edit').disabled");
+        assert.equal(await p.eval("val('#ssb-edit-content')"),'还有后续修改');
+        await p.eval("click('#ssb-btn-save-edit')");
+        await p.wait("q('#ssb-main-scroll-view')?.textContent.includes('还有后续修改')");
+        assert.ok(records(b.files('reader')).some(x=>x.story.content==='第一次提交'));
+        assert.ok(records(b.files('reader')).some(x=>x.story.content==='还有后续修改'));
+        assert.deepEqual(p.errors,[]);
+    });
+    await t.test('手动新建断网时仅保留一项待存，重开不重复提交，恢复网络可重试',async()=>{
+        const page=await b.open('manualOffline');
+        await page.wait(ready);
+        await page.eval("click('#ssb-ext-open-stories')");
+        await page.wait(ready+"&&visible('#more33')");
+        await page.eval(`window.realFetch=fetch;window.fetch=(url,opts)=>String(url).includes('/api/files/upload')
+            ? Promise.resolve(new Response('',{status:503})):realFetch(url,opts);
+            click('#more33');click('#new33');val('#ssb-new-title','断网草稿');val('#ssb-new-content','独立保存');click('#ssb-new-save')`);
+        await page.wait("!q('#vbox') && q('#ssb-pending-count').textContent.includes('1 项')");
+        await page.eval("click('#more33');click('#new33')");
+        assert.equal(await page.eval("val('#ssb-new-content')"),'');
+        await page.eval("val('#ssb-new-title','断网草稿')");
+        assert.ok(await page.eval("q('#ssb-new-note').textContent.includes('断网草稿（2）')"));
+        await page.reload();await page.wait(ready);
+        await page.eval("click('#ssb-ext-open-data')");
+        await page.wait("visible('#ssb-retry')&&!q('#ssb-retry').disabled");
+        await page.eval("click('#ssb-retry')");
+        await page.wait("!visible('#ssb-pending-zone')&&all('.item33').length===1");
+        assert.deepEqual(records(b.files('manualOffline')).map(r=>r.story.content),['独立保存']);
+        assert.deepEqual(page.errors,[]);
+        assert.deepEqual(p.errors,[]);
+    });
+});

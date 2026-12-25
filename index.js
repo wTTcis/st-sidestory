@@ -1,9 +1,19 @@
+import { buildReadingHtml } from './reading-export.js';
+import { backupSections, backupBlob, deviceData, mappedDevice, parseBackup, saveVerified, selectSettings } from './backup.js';
+import { chooseBackup } from './backup-ui.js';
+import { planSettings, remapTags } from './backup-settings.js';
+import { editPromptFilters, normalizeFilter, suggestTags } from './prompt-controls.js';
+import { tagsOf, filterPrompts, changeTags } from './prompt-tags.js';
 import { StoryStore, TavernFiles } from './storage.js';
+import { sourceOf, findCapture } from './capture.js';
+import { createPromptView } from './prompt-view.js';
+import { readingOrder, adjacentStories, uniqueTitle, statusFor, readLabels, createCompletionTracker } from './library-tools.js';
 import { LegacyShelf } from './local-store.js';
-import { computeContentHash, countWords, describeStory, fingerprint, formatTimestamp, mapLimit, mobileRecord, nonce, normalizeStoryRecord } from './stories.js';
+import { computeContentHash, countWords, describeStory, fingerprint, formatTimestamp, mapLimit, nonce, normalizeStoryRecord } from './stories.js';
 
 (() => {
     const MODULE_NAME = 'sidestory_box';
+    const VERSION = '4.5.0';
     // =========================================================================
     // 0. 18 款组件级材质主题（9 日间 + 9 夜间）、平滑映射与预设色板定义
     // =========================================================================
@@ -83,8 +93,8 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
     };
 
     const EXPORT_FORMATS = [
-        { id: 'doc', ext: 'doc', mime: 'application/msword;charset=utf-8', name: 'Word 文档 (.doc)', desc: '带中文书卷排版，WPS/Word 直接打开' },
-        { id: 'html', ext: 'html', mime: 'text/html;charset=utf-8', name: '精装网页 (.html)', desc: '保留当前主题配色与状态栏渲染，可打印 PDF' },
+        { id: 'html', ext: 'html', mime: 'text/html;charset=utf-8', name: '离线阅读 HTML', desc: '单文件 · 目录跳转、上一篇和下一篇' },
+        { id: 'doc', ext: 'doc', mime: 'application/msword;charset=utf-8', name: 'Word 文档 (.doc)', desc: '带中文书卷排版，适合 WPS / Word' },
         { id: 'md', ext: 'md', mime: 'text/markdown;charset=utf-8', name: 'Markdown (.md)', desc: '通用笔记文档，适合归档与二次编辑' },
         { id: 'txt', ext: 'txt', mime: 'text/plain;charset=utf-8', name: '纯文本 (.txt)', desc: '极简轻量，适配阅读器与 Kindle 转换' },
     ];
@@ -220,6 +230,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
 
     const DEFAULT_TEMPLATE_OPTIONS = {
         mode: 'replace',
+        confirmReplace: true,
         autoCapture: true,
         replaceVars: true,
     };
@@ -245,10 +256,13 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
         customBg: '#1b1817',
         customText: '#e8e2da',
         useSTNativeRender: true,
+        autoRead: false,
+        fullTextSearch: false,
         exportCleanFolded: false,
-        exportIncludePrompt: true,
+        exportIncludePrompt: false,
+        exportKeepPalette: false,
         exportKeepRegexRender: true,
-        exportFormat: 'doc',
+        exportFormat: 'html',
     };
 
     const stThemeSnapshot = {
@@ -268,10 +282,10 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
         selectedStoryId: null,
         hallReadingOpen: false,
         editingStory: false,
-        editingPromptId: null,
         editingTemplateId: null,
         editingRegexId: null,
         searchQuery: '',
+        readFilter: '',
         selectedFilters: [], // ['__CURRENT__', '__FAV__', 'role::xxx', 'type::日常甜饼', ...]
         filterLogic: 'OR', // 'OR' | 'AND'
         filterDropdownOpen: false,
@@ -279,9 +293,8 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
         batchSelectedIds: new Set(),
         taggingTargetIds: [],
         viewingRegexGroupId: '__ALL__',
-        readerRegexOverride: '__ACTIVE__', // '__ACTIVE__' | '__OFF__' | groupId
+        readerOverrides: new Map(), // Per-entry preview only, never affects other entries or the rule editor.
         applyRegexInReader: true,
-        lastCapturedHash: '',
         dbReady: false,
         exportCtx: null,
         // 翻页与滚动状态
@@ -524,15 +537,23 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
         const message = error?.message || '未能完成数据操作';
         if (error?.remote || error?.cause?.remote) sync.error = message;
         if (library.blocked) {
+            // ST may have changed the session cookie in another tab. Never
+            // leave a prompt editor, pending import, or prior account visible.
+            state.stories = [];
+            state.captureEnabled = false;
+            clearTimeout(captureTimer);
+            clearPromptLinks();
             closeFloatingReader();
+            closeModal();
+            closeChoices();
             sync.legacy?.close();
             sync.legacy = null;
             sync.legacyKeys.clear();
-            clearBackupLink();
-            state.stories = [];
             state.dbReady = false;
             invalidateDetails();
-            $('#ssb-story-list, #ssb-story-reader, #ssb-float-body, #ssb-bk-paste-input').empty().val('');
+            $('#ssb-story-list, #ssb-story-reader, #ssb-float-body, #ssb-prompt-cards, #ssb-template-grid-wrap, #ssb-regex-cards').empty();
+            $('#ssb-modal textarea, #ssb-prompt-query, #ssb-rx-query').val('');
+            $('#ssb-ext-capture-toggle').prop({ checked: false, disabled: true });
             sync.error = message;
         }
         sync.message = message;
@@ -626,6 +647,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
     }
 
     function showReadError(container, error, retry) {
+        if (library.blocked) return storageError(error);
         container.empty();
         const box = $('<div class="ssb-empty">').text('读取失败，' + error.message).appendTo(container);
         $('<button type="button" class="ssb-btn">重试</button>').appendTo(box).on('click', retry);
@@ -650,12 +672,15 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
             const card = state.stories.find(s => s.id === story.id);
             if (meta && card && !sync.legacy) {
                 const progress = card.scrollProgress;
+                if (kind === 'readStatus') delete card.readConflict;
                 Object.assign(card, meta);
                 if (kind !== 'progress' && scrollSaveTimers.has(story.id)) card.scrollProgress = progress;
                 const detail = details.get(story.id);
                 if (detail) {
                     const field = kind === 'cover' ? 'v3Cover' : kind === 'progress' ? 'scrollProgress' : kind;
-                    detail[field] = value;
+                    if (kind === 'readStatus') {
+                        Object.assign(detail, { readStatus: meta.readStatus, readAt: meta.readAt, readSource: meta.readSource });
+                    } else detail[field] = value;
                     if (kind === 'character' && loadedVersions.has(detail)) {
                         loadedVersions.get(detail).character = library.revision(story.id).character;
                     }
@@ -684,7 +709,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
     function searchBodies() {
         cancelSearch();
         const query = state.searchQuery.trim().toLowerCase();
-        if (!query) return;
+        if (!query || !getSettings().appearance.fullTextSearch) return;
         const generation = search.generation;
         search.busy = true;
         search.timer = setTimeout(async () => {
@@ -704,7 +729,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
             }
             if (generation !== search.generation) return;
             search.busy = false;
-            if (!state.editingStory && state.activeTab === 'stories' && !state.hallReadingOpen) renderStoriesPanel();
+            if (state.activeTab === 'stories') renderStoriesPanel({ shelfOnly: true });
         }, 550);
     }
 
@@ -807,6 +832,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
     }
 
     function saveGlobalSettings() {
+        if (library.blocked) return;
         const ctx = getCtx();
         if (typeof ctx.saveSettingsDebounced === 'function') {
             ctx.saveSettingsDebounced();
@@ -1171,16 +1197,20 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
     }
 
     /** 获取当前生效的独立正则规则（支持正则分组开关 & 阅读器临时分组独享覆盖） */
-    function getEffectiveRegexRules() {
+    function readerOverride(id) {
+        return state.readerOverrides.get(id) || '__ACTIVE__';
+    }
+
+    function getEffectiveRegexRules(override = '__ACTIVE__') {
         const cfg = getSettings();
-        if (state.readerRegexOverride === '__OFF__') return [];
+        if (override === '__OFF__') return [];
         const enabledGroups = new Set(
             cfg.regexGroups.filter((g) => g.enabled !== false).map((g) => g.id)
         );
         return cfg.regexRules.filter((r) => {
             if (!r.enabled || !r.pattern) return false;
-            if (state.readerRegexOverride && state.readerRegexOverride !== '__ACTIVE__') {
-                return r.groupId === state.readerRegexOverride;
+            if (override && override !== '__ACTIVE__') {
+                return r.groupId === override;
             }
             return enabledGroups.has(r.groupId);
         });
@@ -1568,11 +1598,11 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
         return wrapper.innerHTML;
     }
 
-    function renderStoryContent(rawText, useRegex, storyCharName = '', forStaticExport = false) {
+    function renderStoryContent(rawText, useRegex, storyCharName = '', forStaticExport = false, override = '__ACTIVE__') {
         const source = String(rawText ?? '').replace(/\r\n/g, '\n');
         if (!source.trim()) return '<p class="ssb-para">（空白内容）</p>';
 
-        if (!useRegex || state.readerRegexOverride === '__OFF__') {
+        if (!useRegex || override === '__OFF__') {
             return source
                 .split(/\n+/)
                 .map((p) => cleanParagraphLeadingSpaces(p))
@@ -1583,7 +1613,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
 
         const cfg = getSettings();
         const useSTNative = cfg.appearance.useSTNativeRender !== false;
-        const activeRules = getEffectiveRegexRules();
+        const activeRules = getEffectiveRegexRules(override);
         const foldTokens = [];
         const htmlIslands = [];
 
@@ -1809,9 +1839,9 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
         });
     }
 
-    function stripFoldedForExport(rawText) {
+    function stripFoldedForExport(rawText, override) {
         let out = String(rawText ?? '').replace(/\r\n/g, '\n');
-        const rules = getEffectiveRegexRules();
+        const rules = getEffectiveRegexRules(override);
         for (const rule of rules) {
             try {
                 if (rule.mode === 'render') {
@@ -1857,6 +1887,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
                 converted.push({
                     id: `rx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                     groupId: item.groupId || targetGroupId,
+                    tags: tagsOf(item.tags),
                     name: String(item.scriptName || item.name || '导入酒馆正则').trim(),
                     pattern,
                     flags,
@@ -1873,6 +1904,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
                 converted.push({
                     id: `rx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                     groupId: item.groupId || targetGroupId,
+                    tags: tagsOf(item.tags),
                     name: String(item.name || '导入正则规则').trim(),
                     pattern,
                     flags,
@@ -1966,6 +1998,8 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
             finalCursorPos = cursorOffsetInText !== -1 ? cursorOffsetInText : finalValue.length;
         }
 
+        if (opts.mode !== 'append' && opts.confirmReplace !== false && String($ta.val()).trim() &&
+            $ta.val() !== finalValue && !confirm('酒馆输入框已有内容。确认覆盖？也可以在指令台的「选项」里改用追加。')) return;
         $ta.val(finalValue).trigger('input').trigger('change');
         const next = ctx.chat?.length ?? 0;
         // 仅保留正在生成或刚生成、尚未完成入库的上一条。
@@ -2028,7 +2062,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
     }
 
     function getProcessedBody(story, cleanFolded) {
-        return cleanFolded ? stripFoldedForExport(story.content) : String(story.content ?? '');
+        return cleanFolded ? stripFoldedForExport(story.content, readerOverride(story.id)) : String(story.content ?? '');
     }
 
     function splitParagraphs(text) {
@@ -2126,107 +2160,19 @@ ${sectionsHtml}
 
     function buildStandaloneHtmlDocument(stories, docTitle, options) {
         const app = getSettings().appearance;
-        const isFollow = app.theme === 'follow-st';
-        const resolvedId = LEGACY_THEME_MAP[app.theme] || app.theme;
-        const themeMeta = THEMES.find((t) => t.id === resolvedId) || THEMES[0];
-
-        const baseBg = app.customThemeBg || (isFollow ? stThemeSnapshot.sheetBg : themeMeta.bg);
-        const bg = app.useCustomColors ? app.customBg : baseBg;
-        const fg = app.useCustomColors ? app.customText : isFollow ? stThemeSnapshot.text : themeMeta.fg;
-        const isDark = isFollow ? stThemeSnapshot.isDark : themeMeta.mode === 'dark' && !app.useCustomColors;
-        const pageBg = app.customThemeBg || (isFollow ? stThemeSnapshot.bg : isDark ? '#181716' : '#f2ece4');
-        const foldBg = isDark ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.04)';
-        const borderCol = isFollow ? stThemeSnapshot.border : isDark ? '#383430' : '#d5cbb8';
-        const mutedCol = isFollow ? stThemeSnapshot.muted : isDark ? '#9e958b' : '#746958';
-        const accentCol = app.customAccent || (isFollow ? stThemeSnapshot.accent : themeMeta.accent);
-        const fontFam = FONT_FAMILIES[app.fontFamily] || FONT_FAMILIES.serif;
-        const indentCss = options.indent ? 'text-indent: 2em;' : 'text-indent: 0;';
-
-        const articlesHtml = stories
-            .map((story) => {
-                let innerContentHtml = '';
-                let wordCount = story.content.length;
-
-                if (options.keepRegexRender) {
-                    innerContentHtml = renderStoryContent(story.content, true, story.character, true);
-                    if (options.cleanFolded) {
-                        const tmp = document.createElement('template');
-                        tmp.innerHTML = innerContentHtml;
-                        tmp.content.querySelectorAll('.ssb-regex-fold').forEach((el) => el.remove());
-                        const w = document.createElement('div');
-                        w.appendChild(tmp.content);
-                        innerContentHtml = w.innerHTML;
-                    }
-                } else {
-                    const bodyText = getProcessedBody(story, options.cleanFolded);
-                    wordCount = bodyText.length;
-                    innerContentHtml =
-                        splitParagraphs(bodyText)
-                            .map((p) => `<p class="ssb-para">${escapeHtml(p)}</p>`)
-                            .join('\n') || '<p class="ssb-para">（空白正文）</p>';
-                }
-
-                const promptHtml =
-                    options.includePrompt && story.promptText
-                        ? `<details class="prompt"><summary>查看番外指令${story.promptTitle ? ` · ${escapeHtml(story.promptTitle)}` : ''}</summary><pre>${escapeHtml(story.promptText)}</pre></details>`
-                        : '';
-
-                const colophonHtml = story.model
-                    ? `<footer class="colophon"><span>✦ 执笔模型：${escapeHtml(story.model)}</span><span>${escapeHtml(story.createdAt || '')}</span></footer>`
-                    : '';
-
-                return `
-                    <article class="sheet">
-                        <header>
-                            <h2>${escapeHtml(story.title)}</h2>
-                            <div class="sub">${escapeHtml(buildStoryMetaLine(story, wordCount))}</div>
-                        </header>
-                        ${promptHtml}
-                        <div class="content">${innerContentHtml}</div>
-                        ${colophonHtml}
-                    </article>
-                `;
-            })
-            .join('\n');
-
-        return `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>${escapeHtml(docTitle)}</title>
-<style>
-* { box-sizing: border-box; }
-body { margin: 0; padding: 24px 14px 48px; background: ${pageBg}; color: ${fg}; font-family: ${fontFam}; }
-.wrap { max-width: ${app.sheetMaxWidth}px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
-.cover { text-align: center; padding: 10px 0 4px; color: ${mutedCol}; font-size: 13px; }
-.cover h1 { margin: 0 0 6px; font-size: 24px; color: ${fg}; letter-spacing: 2px; }
-.sheet { background: ${bg}; border: 1px solid ${borderCol}; border-radius: 10px; padding: 30px 34px; }
-.sheet header { text-align: center; padding-bottom: 14px; margin-bottom: 18px; border-bottom: 3px double ${borderCol}; }
-.sheet h2 { margin: 0 0 6px; font-size: ${app.fontSize + 5}px; letter-spacing: 1.5px; }
-.sub { font-size: 12px; color: ${mutedCol}; }
-.prompt, .ssb-regex-fold {
-    margin: 14px 0; padding: 8px 12px; border: 1px solid ${borderCol}; border-radius: 8px;
-    background: ${foldBg}; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
-    font-size: 12.5px; color: ${mutedCol};
-}
-.prompt summary, .ssb-regex-fold summary { cursor: pointer; display: flex; justify-content: space-between; list-style: none; font-weight: 600; }
-.prompt pre, .ssb-regex-fold pre { margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; color: ${fg}; line-height: 1.6; font-family: inherit; }
-.content { font-size: ${app.fontSize}px; line-height: ${app.lineHeight}; letter-spacing: 0.35px; }
-.content p.ssb-para, .content > p { margin: 0 0 ${app.paragraphGap || 14}px; ${indentCss} text-align: justify; }
-.content div p, .content blockquote p, .ssb-html-island { text-indent: 0 !important; }
-.colophon { margin-top: 24px; padding-top: 12px; border-top: 1px dashed ${borderCol}; display: flex; justify-content: space-between; font-size: 12px; color: ${accentCol}; }
-@media (max-width: 640px) { body { padding: 10px 8px 32px; } .sheet { padding: 18px 16px; } }
-@media print { body { background: #ffffff; color: #111111; padding: 0; } .sheet { border: none; page-break-after: always; padding: 12px 0; background: #ffffff; } }
-</style>
-</head>
-<body>
-<div class="wrap">
-${stories.length > 1 ? `<div class="cover"><h1>${escapeHtml(docTitle)}</h1><div>共 ${stories.length} 卷 · 导出于 ${escapeHtml(formatNow())}</div></div>` : ''}
-${articlesHtml}
-</div>
-</body>
-</html>`;
+        const follow = app.theme === 'follow-st';
+        const theme = THEMES.find(t => t.id === (LEGACY_THEME_MAP[app.theme] || app.theme)) || THEMES[0];
+        const palette = app.exportKeepPalette ? {
+            bg: app.useCustomColors ? app.customBg : app.customThemeBg || (follow ? stThemeSnapshot.sheetBg : theme.bg),
+            text: app.useCustomColors ? app.customText : (follow ? stThemeSnapshot.text : theme.fg),
+            accent: app.customAccent || (follow ? stThemeSnapshot.accent : theme.accent),
+        } : null;
+        return buildReadingHtml(stories, docTitle, options, {
+            appearance: app, palette,
+            meta: story => buildStoryMetaLine(story, countWords(story.content)),
+            plainBody: story => getProcessedBody(story, options.cleanFolded),
+            renderBody: story => renderStoryContent(story.content, true, story.character, true, readerOverride(story.id)),
+        });
     }
 
     function buildMarkdownDocument(stories, docTitle, options) {
@@ -2303,10 +2249,7 @@ ${articlesHtml}
             stories = [ctx.story];
             baseTitle = ctx.story.title || '番外';
         } else {
-            const pool =
-                ctx.scope === 'batch' && Array.isArray(ctx.stories)
-                    ? [...ctx.stories]
-                    : [...getFilteredStories()].reverse();
+            const pool = ctx.pool;
             if (ctx.selectedIds instanceof Set) {
                 stories = pool.filter((s) => ctx.selectedIds.has(s.id));
             } else {
@@ -2315,7 +2258,7 @@ ${articlesHtml}
             baseTitle =
                 ctx.scope === 'batch'
                     ? `选定番外合集_${stories.length}篇`
-                    : state.selectedFilters.length
+                    : state.selectedFilters.length || state.readFilter || state.searchQuery
                     ? `筛选番外合集_${stories.length}篇`
                     : `全局番外合集_${stories.length}篇`;
         }
@@ -2347,7 +2290,6 @@ ${articlesHtml}
             title: baseTitle,
             count: stories.length,
             content,
-            plainText: buildPlainTextDocument(stories, baseTitle, options),
         };
     }
 
@@ -2370,20 +2312,20 @@ ${articlesHtml}
                     id: t.id,
                     type: 'common',
                     title: t.title,
-                    content: t.content,
+                    content: t.content, tags: tagsOf(t.tags),
                     createdAt: Date.now() - i * 100,
                 })),
                 ...prompts.map((p, i) => ({
                     id: p.id,
                     type: 'special',
                     title: p.title,
-                    content: p.content,
+                    content: p.content, tags: tagsOf(p.tags),
                     createdAt: Date.now() - i * 100,
                 })),
             ];
             const payload = {
                 type: 'SideStoryBox_Prompts',
-                version: '4.0.0',
+                version: VERSION,
                 exportedAt: formatNow(),
                 templates,
                 prompts,
@@ -2450,73 +2392,17 @@ ${articlesHtml}
     }
 
     function importPromptsJsonText(rawText) {
-        const data = JSON.parse(rawText);
+        const data = JSON.parse(rawText.replace(/^\uFEFF/, ''));
         const cfg = getSettings();
-        let addedTpl = 0;
-        let addedPr = 0;
-
-        const hasTplContent = (c) => cfg.templates.some((t) => t.content.trim() === String(c).trim());
-        const hasPrContent = (c) => cfg.prompts.some((p) => p.content.trim() === String(c).trim());
-
-        if (Array.isArray(data.templates)) {
-            for (const item of data.templates) {
-                if (!item || !item.content) continue;
-                // 兼容 FanwaiLu 的 templates(type: 'common' | 'special')
-                if (item.type === 'special') {
-                    if (!hasPrContent(item.content)) {
-                        cfg.prompts.push({
-                            ...item,
-                            id: item.id && !cfg.prompts.some(p => p.id === item.id) ? item.id : `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-                            title: item.title || titlesOf(item.content)[0] || '导入专项指令',
-                            content: item.content,
-                        });
-                        addedPr++;
-                    }
-                } else if (!hasTplContent(item.content)) {
-                    cfg.templates.push({
-                        ...item,
-                        id: item.id && !cfg.templates.some(t => t.id === item.id) ? item.id : `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-                        title: item.title || '导入通用模板',
-                        content: item.content,
-                    });
-                    addedTpl++;
-                }
-            }
+        const plan = planSettings(cfg, data, ['prompts', 'templates', 'blocks'], parseImportedRegexRules, titlesOf);
+        const { prompts: addedPr, templates: addedTpl, blocks: addedBlocks } = plan.counts;
+        if (addedPr || addedTpl || addedBlocks) {
+            cfg.prompts = plan.settings.prompts;
+            cfg.templates = plan.settings.templates;
+            cfg.composer = plan.settings.composer;
+            saveGlobalSettings();
         }
-
-        if (Array.isArray(data.prompts)) {
-            for (const p of data.prompts) {
-                if (p && p.content && !hasPrContent(p.content)) {
-                    cfg.prompts.push({
-                        ...p,
-                        id: p.id && !cfg.prompts.some(item => item.id === p.id) ? p.id : `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-                        title: p.title || titlesOf(p.content)[0] || '导入专项指令',
-                        content: p.content,
-                    });
-                    addedPr++;
-                }
-            }
-        }
-
-        if (data.composerBlocks) {
-            if (Array.isArray(data.composerBlocks.prefixBlocks)) {
-                for (const b of data.composerBlocks.prefixBlocks) {
-                    if (b?.content && !cfg.composer.prefixBlocks.some((x) => x.content === b.content)) {
-                        cfg.composer.prefixBlocks.push(b);
-                    }
-                }
-            }
-            if (Array.isArray(data.composerBlocks.suffixBlocks)) {
-                for (const b of data.composerBlocks.suffixBlocks) {
-                    if (b?.content && !cfg.composer.suffixBlocks.some((x) => x.content === b.content)) {
-                        cfg.composer.suffixBlocks.push(b);
-                    }
-                }
-            }
-        }
-
-        saveGlobalSettings();
-        return { addedTpl, addedPr };
+        return { addedTpl, addedPr, addedBlocks };
     }
 
     /**
@@ -2584,14 +2470,14 @@ ${articlesHtml}
                 id: t.id,
                 type: 'common',
                 title: t.title,
-                content: t.content,
+                content: t.content, tags: tagsOf(t.tags),
                 createdAt: Date.now() - idx * 100,
             })),
             ...cfg.prompts.map((p, idx) => ({
                 id: p.id,
                 type: 'special',
                 title: p.title,
-                content: p.content,
+                content: p.content, tags: tagsOf(p.tags),
                 createdAt: Date.now() - idx * 100,
             })),
         ];
@@ -2599,7 +2485,7 @@ ${articlesHtml}
         const regexRules = cfg.regexRules.map((r, idx) => ({
             id: r.id,
             name: r.name,
-            findRegex: r.pattern,
+            findRegex: r.pattern, tags: tagsOf(r.tags),
             flags: r.flags || 'gi',
             replaceString:
                 r.mode === 'render'
@@ -2628,10 +2514,9 @@ ${articlesHtml}
             settings: null,
             // 附带酒馆侧扩展配置以便双向往返不丢分组和标签定义
             sideStoryBoxExt: {
-                version: '4.0.0',
-                tagCategories: cfg.tagCategories,
-                regexGroups: cfg.regexGroups,
-                composer: cfg.composer,
+                version: VERSION,
+                ...selectSettings(cfg, allSections.filter(name => name !== 'device')),
+                mobileMirror: { templates: fingerprint(templates), regexRules: fingerprint(regexRules) },
             },
         };
 
@@ -2657,18 +2542,19 @@ ${articlesHtml}
         $('#ssb-server-count').text(count);
         $('#ssb-legacy-count').text(oldCount);
         $('#ssb-sync-account').text(library.account || '尚未确认账户');
-        $('#ssb-sync-status').text([status, branchHint, sync.legacyError, library.localError, library.files.registry?.warning].filter(Boolean).join(' · '));
+        $('#ssb-sync-status').text([status, branchHint, sync.legacyError, library.localError, library.files.registry?.warning, library.files.readRegistry?.warning].filter(Boolean).join(' · '));
         $('#ssb-sync-message').text(sync.message);
         $('#ssb-sync-panel').toggleClass('ssb-sync-warning', !!(sync.error || sync.legacyError || incomplete || pending || library.localError));
         $('#ssb-pending-zone').toggle(pending > 0);
         $('#ssb-pending-count').text(pending + ' 项待存');
-        $('#ssb-restore-backdrop button').not('#ssb-restore-close').prop('disabled', sync.busy);
+        $('#ssb-restore-backdrop button').not('#ssb-restore-close,#ssb-bk-choices button').prop('disabled', sync.busy);
+        $('#ssb-bk-choices, #ssb-restore-backdrop input').prop('disabled', sync.busy);
         $('#ssb-old-preview').text(sync.legacy ? '返回服务端' : '查看旧藏');
         const available = !!sync.legacyCount && !legacyLocked();
         $('#ssb-old-preview').prop('disabled', sync.busy || (!sync.legacy && !available));
         $('#ssb-old-export, #ssb-old-copy').prop('disabled', sync.busy || !available);
         $('#ssb-migrate').prop('disabled', sync.busy || !available || !loaded);
-        $('#ssb-bk-download, #ssb-bk-copy-json, #ssb-bk-export-mobile, #ssb-bk-copy-mobile')
+        $('#ssb-bk-download, #ssb-bk-save-as, #ssb-bk-copy-json, #ssb-bk-export-mobile, #ssb-bk-copy-mobile')
             .prop('disabled', sync.busy || !loaded || !!incomplete || pending > 0);
         $('#ssb-modal').toggleClass('ssb-old-shelf', !!sync.legacy);
         const hint = sync.legacy ? '本机旧藏 · 只读，点此返回或迁移' : pending ? `${pending} 项尚未保存 · 前往重试` :
@@ -2677,12 +2563,13 @@ ${articlesHtml}
             sync.legacyError ? '旧藏读取失败 · 数据管理' : '';
         $('#ssb-storage-hint').text(hint).toggle(Boolean(hint));
         $('#ssb-ext-data-status').text(`服务端 ${count} · 本机旧藏 ${oldCount}${pending ? ' · 待存 ' + pending : ''}`);
+        if (library.blocked) $('#ssb-ext-data-status').text('登录账户已变化，请刷新酒馆页面');
         if ($('#ssb-restore-backdrop').hasClass('open')) renderPending();
     }
 
     function renderPending() {
         const list = $('#ssb-pending-list').empty();
-        const types = { body: '正文', progress: '阅读进度', tags: '标签', favorite: '收藏', bookmarks: '书签', cover: '封面', character: '角色', deleted: '移除或撤销' };
+        const types = { body: '正文', readStatus: '阅读标记', progress: '阅读进度', tags: '标签', favorite: '收藏', bookmarks: '书签', cover: '封面', character: '角色', deleted: '移除或撤销' };
         for (const op of library.pending.values()) {
             const title = (op.kind === 'body' ? op.value.title : library.metadata(op.id)?.title) || op.id;
             const line = $('<div class="ssb-tool-row">').appendTo(list);
@@ -2731,10 +2618,14 @@ ${articlesHtml}
     }
 
     function resetShelfView() {
+        promptView.leave();
+        readerIds = null;
+        state.readerOverrides.clear();
         state.selectedStoryId = null;
         state.hallReadingOpen = state.batchMode = state.editingStory = false;
         state.batchSelectedIds.clear();
         state.selectedFilters = [];
+        state.readFilter = '';
         state.searchQuery = '';
         $('#ssb-search-input').val('');
         $('#ssb-panel-stories').removeClass('mobile-reading hall-reading');
@@ -2809,6 +2700,7 @@ ${articlesHtml}
     }
 
     function openDataManagement() {
+        if (library.blocked) return;
         $('#ssb-restore-backdrop').addClass('open').find('.ssb-subsheet-card').scrollTop(0);
         updateStorageStatus();
         if (!sync.busy && !sync.loading) loadGlobalShelf().then(() => {
@@ -2817,7 +2709,7 @@ ${articlesHtml}
     }
 
     function bindDataActions() {
-        $('#ssb-open-backup, #ssb-import-btn, #ssb-storage-hint').on('click', openDataManagement);
+        $('#ssb-storage-hint').on('click', openDataManagement);
         $('#ssb-refresh').on('click', () => dataAction(async () => {
             await loadGlobalShelf(true);
             if (!sync.error && !sync.legacy && !state.editingStory && state.activeTab === 'stories') renderStoriesPanel();
@@ -2854,6 +2746,11 @@ ${articlesHtml}
         })) {
             $('#' + id).on('click', () => dataAction(() => exportBackup(options)));
         }
+        $('#ssb-bk-select').on('click', () => dataAction(async () => {
+            await library.refresh(true);
+            chooseExport();
+        }));
+        $('#ssb-bk-save-as').toggle(canPickFile).on('click', () => chooseDestination());
         $('#ssb-bk-pick-file').on('click', () => $('#ssb-backup-file-input').click());
         $('#ssb-backup-file-input').on('change', function () {
             const file = this.files?.[0];
@@ -2863,16 +2760,62 @@ ${articlesHtml}
         $('#ssb-bk-paste-import').on('click', () => dataAction(() => importJsonBackupText($('#ssb-bk-paste-input').val().trim())));
     }
 
-    function backupSettings() {
-        const cfg = getSettings();
-        const device = { view: prefs, reads: readPref('reads', {}), log33: readPref('log33', []) };
+    const allSections = Object.keys(backupSections);
+    const transferable = ['stories', 'categories', 'prompts', 'templates', 'blocks', 'regex'];
+    const canPickFile = window.isSecureContext && typeof window.showSaveFilePicker === 'function';
+
+    function collectDevice() {
+        const extras = {};
+        const prefix = prefKey('');
+        if (prefix) {
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                const claimed = sync.legacyOwner && sync.legacyOwner === library.account;
+                const k = key?.startsWith(prefix) ? key.slice(prefix.length) :
+                    claimed && key?.startsWith(storeKey) ? key.slice(storeKey.length) : '';
+                if (!/^(portrait-|draft[:-]|recent35-)/.test(k)) continue;
+                const value = JSON.parse(localStorage.getItem(prefix + k) ?? localStorage.getItem(key));
+                if (value != null) extras[k] = value;
+            }
+            for (const [key, value] of previewDraftMemory) {
+                if (key.startsWith(prefix)) extras[key.slice(prefix.length)] = value;
+            }
+        }
+        return deviceData({ view: { ...prefs, pin: pinnedStory() }, reads: readPref('reads', {}), log33: readPref('log33', []), extras });
+    }
+
+    function nativeConfig(data) {
+        const cfg = { ...data, ...data.sideStoryBoxExt };
+        // A mobile client may edit the top-level arrays and preserve our old
+        // compatibility block verbatim. Only prefer an unchanged mirror.
+        if (data.app === 'FanwaiLu') {
+            const mirror = data.sideStoryBoxExt?.mobileMirror;
+            if (data.templates && mirror?.templates !== fingerprint(data.templates)) {
+                cfg.templates = data.templates;
+                cfg.prompts = data.prompts;
+            }
+            if (data.regexRules && mirror?.regexRules !== fingerprint(data.regexRules)) cfg.regexRules = data.regexRules;
+        }
+        const templates = cfg.templates || [];
         return {
-            app: 'SideStoryBox', version: '4.0.0', exportedAt: formatNow(),
-            tagCategories: cfg.tagCategories, captureDefaultTags: cfg.captureDefaultTags,
-            templates: cfg.templates, templateOptions: cfg.templateOptions, prompts: cfg.prompts,
-            composer: cfg.composer, regexGroups: cfg.regexGroups, regexRules: cfg.regexRules,
-            appearance: cfg.appearance, device,
+            ...cfg, sideStoryBoxExt: undefined,
+            templates: templates.filter(row => row.type !== 'special'),
+            prompts: [...(cfg.prompts || []), ...templates.filter(row => row.type === 'special')],
+            regexRules: cfg.regexRules || cfg.regex_scripts,
         };
+    }
+
+    function backupHeader(source, sections, cfg, rows) {
+        const selected = selectSettings(cfg, sections, sections.includes('device') ? collectDevice() : undefined);
+        // A story never loses tag names if classification data was excluded.
+        // Include only the definitions referenced by the selected stories.
+        if (!sections.includes('categories') && rows?.length) {
+            const tags = new Set(rows.flatMap(s => s.tags));
+            selected.tagCategories = cfg.tagCategories.map(cat => ({
+                ...cat, options: cat.options.filter(t => tags.has(cat.id + '::' + t)),
+            })).filter(cat => cat.options.length);
+        }
+        return { app: 'SideStoryBox', version: VERSION, exportedAt: formatNow(), source, sections, ...selected };
     }
 
     function reportProgress(message) {
@@ -2880,56 +2823,92 @@ ${articlesHtml}
         $('#ssb-sync-message').text(message);
     }
 
-    // Generate the file incrementally. Only mobile conversion / explicit clipboard
-    // export require the whole library as one JS object / string.
-    async function exportBackup({ old = false, mobile = false, copy = false } = {}) {
-        const source = old ? await openLegacySnapshot() : await library.snapshot();
+    function closeChoices() {
+        $('#ssb-bk-choices').empty().prop('hidden', true);
+    }
+
+    function openChoices(settings, records, selected, actions) {
+        const root = document.getElementById('ssb-bk-choices');
+        chooseBackup(root, settings, records, selected, actions, closeChoices);
+        root.scrollIntoView({ block: 'nearest' });
+    }
+
+    async function chooseDestination(options = {}) {
+        if (sync.busy) return;
+        try {
+            const handle = await window.showSaveFilePicker({
+                suggestedName: '番外录备份_' + formatNow().replace(/[: ]/g, '-') + '.json',
+                types: [{ description: '番外录 JSON 备份', accept: { 'application/json': ['.json'] } }],
+            });
+            await dataAction(() => exportBackup({ ...options, handle }));
+        } catch (error) {
+            if (error.name === 'AbortError') return reportProgress('已取消另存');
+            storageError(new Error('当前环境无法选择位置，请使用下载或复制。' + error.message));
+        }
+    }
+
+    function chooseExport() {
+        const settings = { ...getSettings(), device: true };
+        const save = (sections, cfg, rows) => dataAction(() => exportBackup({ sections, cfg, rows }));
+        const actions = { '下载所选': save };
+        if (canPickFile) actions['所选另存为'] = (sections, cfg, rows) => chooseDestination({ sections, cfg, rows });
+        openChoices(settings, library.catalog(), transferable, actions);
+    }
+
+    async function exportBackup({ old = false, mobile = false, copy = false, handle,
+        sections = allSections, cfg = getSettings(), rows } = {}) {
+        const source = old ? await openLegacySnapshot() : !sections.includes('stories') ? { length: 0 } :
+            await library.snapshot({ ids: rows && new Set(rows.map(s => s.id)) });
         if (!source) return;
         try {
-            const base = old ? { app: 'SideStoryBox', version: '4.0.0', exportedAt: formatNow() } : backupSettings();
-            const header = { ...base, source: old ? 'legacy' : 'server', storyCount: source.length };
-            const parts = [JSON.stringify(header).slice(0, -1), ',"stories":['];
-            const records = [];
-            const checks = [];
-            for (let start = 0; start < source.length; start += 16) {
-                const keys = Array.from({ length: Math.min(16, source.length - start) }, (_, i) => i + start);
-                const batch = await mapLimit(keys, i => source.get(i));
-                if (mobile) records.push(...batch);
-                else {
-                    const text = batch.map(entry => {
-                        checks.push(fingerprint(entry));
-                        return JSON.stringify(entry);
-                    }).join(',');
-                    parts.push(new Blob([start ? ',' : '', text]));
-                }
-                reportProgress(`准备备份 ${start + batch.length} / ${source.length}`);
+            if (!old) await library.identify();
+            let blob;
+            if (mobile) {
+                const entries = await mapLimit(Array.from({ length: source.length }, (_, i) => i), i => source.get(i));
+                await source.verify?.();
+                blob = new Blob([buildMobileFanwaiLuBackupJson(entries)], { type: 'application/json' });
+            } else {
+                const base = backupHeader(old ? 'legacy' : 'server', old ? ['stories'] : sections, cfg, rows);
+                blob = await backupBlob(base, source, reportProgress);
             }
-            await source.verify?.();
-            parts.push('],"storyChecks":', JSON.stringify(checks), '}');
-            const blob = new Blob(mobile ? [buildMobileFanwaiLuBackupJson(records)] : parts, { type: 'application/json' });
-            const label = mobile ? 'FanwaiLu_Sync' : old ? '番外录本机旧藏' : '番外录全量备份';
-            const filename = `${label}_${source.length}篇_${formatNow().replace(/[: ]/g, '-')}.json`;
+            const label = mobile ? 'FanwaiLu_Sync' : old ? '番外录本机旧藏' : rows ? '番外录选项备份' : '番外录全量备份';
+            const filename = label + '_' + source.length + '篇_' + formatNow().replace(/[: ]/g, '-') + '.json';
             if (copy) {
                 if (!await copyText(await blob.text())) throw new Error('未能复制，请尝试下载到本机');
-                reportProgress(`已复制 ${source.length} 篇的 JSON 备份`);
+                reportProgress('已复制 ' + source.length + ' 篇的 JSON 备份');
+            } else if (handle) {
+                await saveVerified(handle, blob);
+                reportProgress('已保存并核对 ' + handle.name + '，共 ' + source.length + ' 篇');
             } else {
                 offerBackup(filename, blob);
-                reportProgress(`已发起下载，共 ${source.length} 篇。请确认文件确实保存到本机`);
+                reportProgress('已发起下载，共 ' + source.length + ' 篇。请确认文件确实保存到本机');
             }
+            closeChoices();
         } finally {
             source.close?.();
         }
     }
 
-    let backupUrl;
-    function clearBackupLink() {
+    let backupUrl, previousUrl;
+    function setPreviousBackup(blob) {
+        if (previousUrl) URL.revokeObjectURL(previousUrl);
+        previousUrl = blob ? URL.createObjectURL(blob) : null;
+        const link = $('#ssb-previous-backup').removeAttr('href download').hide();
+        if (blob) link.attr({ href: previousUrl, download: '番外录恢复前配置.json' }).show();
+    }
+
+    function clearBackupLink(all = true) {
+        if (all) {
+            setPreviousBackup(null);
+            closeChoices();
+        }
         if (backupUrl) URL.revokeObjectURL(backupUrl);
         backupUrl = null;
         $('#ssb-save-again').removeAttr('href download').hide();
     }
 
     function offerBackup(filename, blob) {
-        clearBackupLink();
+        clearBackupLink(false);
         backupUrl = URL.createObjectURL(blob);
         const link = $('#ssb-save-again').attr({ href: backupUrl, download: filename }).show()[0];
         link.click();
@@ -2938,95 +2917,154 @@ ${articlesHtml}
     function mergeResult(result) {
         const { before, after, added, restored, skippedDeleted, conflicts, verified } = result;
         return `服务端 ${before} → ${after} 篇。新增 ${added}，已核对原文 ${verified} 篇`
+            + (result.renamed ? '，重名另取标题 ' + result.renamed + ' 篇' : '')
+            + (result.keptReadStatus ? '，保留当前阅读标记 ' + result.keptReadStatus + ' 篇' : '')
             + (result.recovered ? `，修复正文 ${result.recovered} 篇` : '')
             + (conflicts ? `，其中 ${conflicts} 篇同编号但内容或元数据有差异，已另存` : '')
             + (restored ? `，恢复已删除 ${restored} 篇` : '')
             + (skippedDeleted ? `，保留 ${skippedDeleted} 篇的删除状态` : '');
     }
 
-    function parseBackup(text) {
-        let data;
-        try {
-            data = JSON.parse(text.replace(/^\uFEFF/, ''));
-        } catch {
-            throw new Error('备份 JSON 无法解析，请检查文件是否完整');
+    function deviceWrites(incoming) {
+        const { view, reads, log33, extras } = deviceData(incoming);
+        const puts = new Map();
+        if (!prefKey('reads')) throw new Error('请先确认当前账户');
+        if ('pin' in view) {
+            puts.set('pin', view.pin);
+            delete view.pin;
         }
-        if (!Array.isArray(data?.stories) && !Array.isArray(data?.entries)) {
-            throw new Error('未找到酒馆 stories 或移动版 entries');
+        if (Object.keys(view).length) puts.set('view', { ...prefs, ...view });
+        if (reads) puts.set('reads', { ...reads, ...readPref('reads', {}) });
+        if (log33) puts.set('log33', [...new Set([...readPref('log33', []), ...log33])].slice(0, 30));
+        let kept = 0;
+        for (const [key, value] of Object.entries(extras || {})) {
+            if (readPref(key, null) != null || previewDraftMemory.has(prefKey(key))) { kept++; continue; }
+            puts.set(key, value);
         }
-        if (['stories', 'entries', 'shelves'].some(key => data[key] != null && !Array.isArray(data[key]))) {
-            throw new Error('备份中的藏书或书架格式错误');
-        }
-        const stories = data.stories || [];
-        if ((data.storyCount != null && data.storyCount !== stories.length)
-            || (data.storyChecks && (!Array.isArray(data.storyChecks) || data.storyChecks.length !== stories.length))) {
-            throw new Error('备份篇数校验失败，文件可能不完整');
-        }
-        for (let i = 0; i < stories.length; i++) {
-            if (data.storyChecks && data.storyChecks[i] !== fingerprint(stories[i])) throw new Error(`备份第 ${i + 1} 篇校验失败`);
-            normalizeStoryRecord(stories[i]);
-        }
-        const shelves = new Map((data.shelves || []).map(shelf => [shelf.id, shelf]));
-        const entries = (data.entries || []).filter(entry => entry?.id !== 'entry_sample_guide');
-        const records = stories.concat(entries.map(entry => mobileRecord(entry, shelves.get(entry?.shelfId))));
-        return { data, records };
+        return { kept, puts };
     }
 
-    async function importJsonBackupText(text) {
-        const { data, records } = parseBackup(text);
-        const restoreDeleted = $('#ssb-restore-deleted').prop('checked');
-        const restoreOptions = $('#ssb-restore-options').prop('checked');
-        const includeSettings = $('#ssb-restore-settings').prop('checked');
-        await library.refresh(true);
-        if (!confirm(`备份共 ${records.length} 篇，账户「${library.account}」当前有 ${library.count} 篇。确认合并并核对正文？`
-            + (restoreDeleted ? ' 将重新显示备份中匹配的已删除篇目。' : '')
-            + (includeSettings ? ' 将合并指令、标签及正则。' : '')
-            + (restoreOptions ? ' 将替换阅读偏好及组合台草稿。' : ''))) return;
-        const result = await library.merge({ length: records.length, get: i => records[i] }, reportProgress, { restoreDeleted });
+    function applyRestore(plan, writes) {
         const cfg = getSettings();
-        const extBlock = data.sideStoryBoxExt || data;
-        if (includeSettings) {
-            for (const cat of extBlock.tagCategories || []) {
-                if (!cat?.id || !cat.name || !Array.isArray(cat.options)) continue;
-                const existing = cfg.tagCategories.find(c => c.id === cat.id);
-                if (existing) existing.options = [...new Set([...existing.options, ...cat.options])];
-                else cfg.tagCategories.push(cat);
+        const undo = new Map(), originals = {};
+        const previousView = { ...prefs };
+        try {
+            for (const [name, value] of writes) {
+                const key = prefKey(name);
+                if (!key) throw new Error('酒馆账户已变化');
+                undo.set(key, localStorage.getItem(key));
+                localStorage.setItem(key, JSON.stringify(name === 'view' ? preserveLegacyPin(value) : value));
             }
-            for (const group of extBlock.regexGroups || []) {
-                if (group?.id && group.name && !cfg.regexGroups.some(g => g.id === group.id)) cfg.regexGroups.push(group);
+            if (writes.has('view')) Object.assign(prefs, writes.get('view'));
+            for (const k of ['templates', 'prompts', 'composer', 'tagCategories', 'captureDefaultTags',
+                'regexGroups', 'regexRules', 'appearance', 'templateOptions']) {
+                if (JSON.stringify(cfg[k]) === JSON.stringify(plan.settings[k])) continue;
+                originals[k] = cfg[k];
+                cfg[k] = plan.settings[k];
             }
-            importPromptsJsonText(JSON.stringify({
-                templates: data.templates, prompts: data.prompts, composerBlocks: extBlock.composer,
-            }));
-            for (const raw of data.regexRules || []) {
-                const [rule] = parseImportedRegexRules(JSON.stringify([raw]), cfg.regexGroups[0].id);
-                if (!rule || cfg.regexRules.some(r => r.name === rule.name && r.pattern === rule.pattern &&
-                    r.groupId === rule.groupId && r.replaceString === rule.replaceString && r.mode === rule.mode)) continue;
-                if (raw.id && !cfg.regexRules.some(r => r.id === raw.id)) rule.id = raw.id;
-                cfg.regexRules.push(rule);
+            if (Object.keys(originals).length) saveGlobalSettings();
+        } catch (error) {
+            Object.assign(cfg, originals);
+            for (const k of Object.keys(prefs)) delete prefs[k];
+            Object.assign(prefs, previousView);
+            for (const [key, old] of [...undo].reverse()) {
+                if (old == null) localStorage.removeItem(key);
+                else localStorage.setItem(key, old);
             }
+            throw new Error('配置恢复失败，已撤回本次本机更改。' + error.message);
         }
-        if (restoreOptions) {
-            if (data.appearance) cfg.appearance = { ...cfg.appearance, ...data.appearance };
-            if (data.templateOptions) cfg.templateOptions = { ...cfg.templateOptions, ...data.templateOptions };
-            if (Array.isArray(data.captureDefaultTags)) cfg.captureDefaultTags = data.captureDefaultTags;
-            for (const key of ['enablePrefix', 'enableSuffix', 'draftPrefix', 'draftCore', 'draftSuffix']) {
-                if (extBlock.composer?.[key] != null) cfg.composer[key] = extBlock.composer[key];
-            }
-            if (data.device?.view) {
-                for (const [key, value] of Object.entries(data.device.view)) {
-                    if (!['__proto__', 'constructor', 'prototype'].includes(key)) prefs[key] = value;
-                }
-                writePref('view', prefs);
-                applyPrefs();
-            }
-            if (data.device?.reads) writePref('reads', data.device.reads);
-            if (Array.isArray(data.device?.log33)) writePref('log33', data.device.log33);
+        if (writes.has('view')) applyPrefs();
+    }
+
+    function defaultImportSections() {
+        return [
+            ...($('#ssb-restore-settings').prop('checked') ? transferable : ['stories']),
+            ...($('#ssb-restore-options').prop('checked') ? ['options', 'draft', 'device'] : []),
+        ];
+    }
+
+    function importJsonBackupText(text) {
+        const { data, records } = parseBackup(text);
+        const settings = nativeConfig(data);
+        const sections = defaultImportSections();
+        const note = data.formatVersion === 1 ? '配置、篇数与逐篇校验已通过' :
+            data.storyChecks ? '旧版逐篇校验已通过' : '旧格式可读取，无完整校验信息';
+        if ($('#ssb-preflight').prop('checked')) {
+            reportProgress(note + ' · ' + records.length + ' 篇，尚未写入。可调整范围或取消。');
+            openChoices(settings, records, sections, {
+                '预览并合并': (selected, cfg, rows) => dataAction(() => restoreSelection(selected, cfg, rows, note)),
+            });
+            return;
         }
-        if (includeSettings || restoreOptions) saveGlobalSettings();
+        return restoreSelection(sections, settings, records, note);
+    }
+
+    async function restoreSelection(sections, data, rows, note) {
+        const restoreDeleted = $('#ssb-restore-deleted').prop('checked');
+        await library.refresh(true);
+        if (library.pending.size) throw new Error('请先重试或处理本机待存操作，再恢复备份');
+        const skip = $('#ssb-restore-skip').prop('checked');
+        const known = rows.filter(s => library.entries.has(s.id));
+        const records = skip ? rows.filter(s => !library.entries.has(s.id)) : rows;
+        if (records.length && !sections.includes('categories') && data.tagCategories) {
+            const tags = new Set(records.flatMap(r => r.tags));
+            const tagCategories = data.tagCategories.map(c => ({
+                ...c, options: (c.options || []).filter(t => tags.has(c.id + '::' + t)),
+            })).filter(c => c.options.length);
+            data = { ...data, tagCategories, captureDefaultTags: [] };
+            sections = [...sections, 'categories'];
+        }
+        const cfg = getSettings();
+        const plan = planSettings(cfg, data, sections, parseImportedRegexRules, titlesOf);
+        const before = JSON.stringify(cfg);
+        const incoming = sections.includes('device') ? data.device : null;
+        const deviceBefore = incoming ? JSON.stringify(collectDevice()) : null;
+        let restoredDevice = false, skippedDevice = 0, keptDevice = 0;
+        const warning = [note, '账户「' + library.account + '」现有 ' + library.count + ' 篇，本次核对 ' + records.length + ' 篇。',
+            known.length ? '已有编号 ' + known.length + ' 篇。' + (skip ? '已排除这些编号。' : '重复跳过，差异另存，不覆盖原文。') : '',
+            restoreDeleted ? '允许恢复匹配的删除记录。' : '保留现有删除状态。',
+            plan.summary, plan.counts.regex ? '仅导入可信来源的正则。' : '',
+            incoming ? '恢复本机偏好与历史，保留已有头像和草稿。无法确认对应篇目或指令的本机记录将跳过。' : '',
+            '确认合并？'].filter(Boolean).join('\n');
+        if (!confirm(warning)) return reportProgress('已取消，未开始合并');
+        if (incoming || plan.counts.options || plan.counts.draft) {
+            const previous = await backupBlob(backupHeader('beforeRestore', allSections.filter(k => k !== 'stories'), cfg), { length: 0 });
+            setPreviousBackup(previous);
+        }
+        let result;
+        try {
+            if (records.length) {
+                result = await library.merge({
+                    length: records.length,
+                    get: i => ({ ...records[i], tags: remapTags(records[i].tags, plan.categoryIds) }),
+                }, reportProgress, { restoreDeleted, disambiguateTitles: true });
+            }
+            await library.identify();
+            if (JSON.stringify(getSettings()) !== before || (incoming && JSON.stringify(collectDevice()) !== deviceBefore)) {
+                throw new Error('导入期间设置或草稿发生变化，保留当前配置，请重新导入');
+            }
+            const { device, skipped } = mappedDevice(incoming, result?.idMap, plan.promptIds);
+            const { kept, puts } = deviceWrites(device);
+            skippedDevice = skipped;
+            keptDevice = kept;
+            restoredDevice = !!puts.size;
+            applyRestore(plan, puts);
+        } catch (error) {
+            if (records.length && !library.blocked) {
+                reportProgress('合并中断，正在重新核对服务端');
+                try { await library.refresh(true); showServerCatalog(); } catch { /* keep the original failure */ }
+                throw new Error(error.message + '。部分篇目可能已保存，可用同一备份续传。', { cause: error });
+            }
+            throw error;
+        }
         showServerCatalog();
-        reportProgress('导入完成。' + mergeResult(result));
+        reportProgress('导入完成。' + (result ? mergeResult(result) + '。' : '') + plan.summary +
+            (skip && known.length ? '，按编号跳过 ' + known.length + ' 篇' : '') +
+            (restoredDevice ? '，本机偏好已恢复' : '') +
+            (keptDevice ? '，保留本机已有记录 ' + keptDevice + ' 项' : '') +
+            (skippedDevice ? '，跳过无法关联的本机记录 ' + skippedDevice + ' 项，请保留原始备份' : ''));
         $('#ssb-bk-paste-input').val('');
+        closeChoices();
     }
 
     // =========================================================================
@@ -3294,13 +3332,6 @@ ${articlesHtml}
         $('#ssb-opt-export-clean').prop('checked', Boolean(app.exportCleanFolded));
         $('#ssb-opt-st-native-render').prop('checked', app.useSTNativeRender !== false);
 
-        $('.ssb-view-pill').removeClass('active');
-        const shelfVMode = app.shelfViewMode || 'hall';
-        $(`.ssb-view-pill[data-vmode="${shelfVMode}"]`).addClass('active');
-        $('#ssb-toggle-shelf-view .ssb-view-seg-btn').each(function () {
-            const isAct = $(this).data('vmode') === shelfVMode;
-            $(this).toggleClass('active', isAct).attr('aria-pressed', isAct ? 'true' : 'false');
-        });
     }
 
     function toggleDayNight() {
@@ -3351,7 +3382,14 @@ ${articlesHtml}
     // =========================================================================
     // 9. 自动/手动抓取最新 AI 回复（含执笔模型抓取与默认标签绑定）
     // =========================================================================
+    const capturing = new Set();
+    function nextStoryTitle(title, character, exceptId) {
+        const pending = [...library.pending.values()].filter(op => op.kind === 'body').map(op => op.value);
+        return uniqueTitle(library.catalog().concat(pending), title, character, exceptId);
+    }
+
     async function captureLatestAssistantMessage(isManual = false) {
+        if (library.blocked) return;
         const ctx = getCtx();
         const chat = ctx.chat;
         if (!Array.isArray(chat) || chat.length === 0) {
@@ -3376,12 +3414,9 @@ ${articlesHtml}
         const msg = chat[targetIdx];
         const capturedChat = chatKey(ctx);
         const content = msg.mes.trim();
-        const dedupSig = `${ctx.chatId || ''}::${targetIdx}::${content.length}::${content.slice(0, 60)}::${content.slice(-40)}`;
-
-        if (!isManual && dedupSig === state.lastCapturedHash) {
-            return;
-        }
-        state.lastCapturedHash = dedupSig;
+        const source = sourceOf(ctx, targetIdx, msg);
+        const token = source.key + ':' + fingerprint(content);
+        if (capturing.has(token)) return;
 
         const cfg = getSettings();
         const preceding = chat[targetIdx - 1];
@@ -3394,30 +3429,30 @@ ${articlesHtml}
 
         const charName = ctx.name2 || '未命名角色';
         const modelName = detectMessageModel(msg);
-        const sameCharCount = state.stories.filter((s) => s.character === charName).length;
-
         const newStory = normalizeStoryRecord({
             id: 'ss_' + nonce(),
-            title:
-                promptTitle && promptTitle !== '上一楼发送指令'
-                    ? `${promptTitle} · 卷${sameCharCount + 1}`
-                    : `${charName}番外 · 卷${sameCharCount + 1}`,
+            title: activePrompt?.title || charName + '番外',
             character: charName,
-            tags: Array.isArray(cfg.captureDefaultTags) ? [...cfg.captureDefaultTags] : [],
+            tags: [...cfg.captureDefaultTags],
             model: modelName,
-            scrollProgress: 0,
-            chatId: ctx.chatId || '',
-            promptTitle,
-            promptText,
-            content,
-            favorite: false,
+            chatId: ctx.chatId ?? ctx.getCurrentChatId?.() ?? '',
+            ssbSource: source,
+            ...(activePrompt?.id ? { promptId: activePrompt.id } : {}),
+            promptTitle, promptText, content,
             createdAt: formatNow(),
             timestamp: Date.now(),
-            hash: computeContentHash(content),
         });
 
+        capturing.add(token);
         try {
             if (sync.loading) await sync.loading;
+            const duplicate = await findCapture(library, source, content);
+            if (duplicate) {
+                if (isManual) notify('info', duplicate.pending ? '本条回复已在待存列表中，请在数据管理中重试' :
+                    '这条回复已收录为「' + duplicate.title + '」，未重复保存');
+                return;
+            }
+            newStory.title = nextStoryTitle(newStory.title, charName);
             const meta = await library.save(newStory.id, 'body', newStory, { body: '', character: '', deleted: '' });
             if (!sync.legacy) {
                 state.stories.unshift(meta);
@@ -3430,12 +3465,9 @@ ${articlesHtml}
             promptLinks = promptLinks.filter(link => link.chat !== capturedChat || link.next >= targetIdx);
             if (!promptLinks.length) clearPromptLinks();
             if (sync.legacy) return tell('已收录到服务端。当前正在查看只读旧藏');
-            const keepReader = workspace.active && (state.editingStory || $('#ssb-modal').hasClass('ssb-mobile-reading'));
-            if (!keepReader && !state.editingStory) state.selectedStoryId = newStory.id;
             captureNotice(newStory, isManual);
-            if (!keepReader && !state.editingStory && state.activeTab === 'stories' &&
-                (workspace.active || $('#ssb-modal-overlay').hasClass('open'))) {
-                renderAll();
+            if (!state.editingStory && state.activeTab === 'stories' && $('#ssb-modal-overlay').hasClass('open')) {
+                renderStoriesPanel({ shelfOnly: true });
             }
             if (state.floatReader.open && !state.floatReader.storyId) {
                 state.floatReader.storyId = newStory.id;
@@ -3443,15 +3475,15 @@ ${articlesHtml}
             }
         } catch (err) {
             console.error('[番外录] 保存番外失败:', err);
-            if (!library.pending.size && state.lastCapturedHash === dedupSig) state.lastCapturedHash = '';
             storageError(err);
+        } finally {
+            capturing.delete(token);
         }
     }
 
     function setCaptureEnabled(flag) {
         state.captureEnabled = Boolean(flag);
         if (!state.captureEnabled) clearTimeout(captureTimer);
-        state.lastCapturedHash = '';
         syncCaptureUI();
         banner(state.captureEnabled ? '自动抓取已开启 · 新回复将自动收录' : '自动抓取已关闭 · 可使用补抓');
     }
@@ -3507,6 +3539,7 @@ ${articlesHtml}
         const filters = state.selectedFilters;
 
         return order32(state.stories.filter((s) => {
+            if (state.readFilter && statusFor(s) !== state.readFilter) return false;
             if (filters.length > 0) {
                 if (state.filterLogic === 'AND') {
                     const allHit = filters.every((fk) => storyMatchesSingleFilter(s, fk, curChar));
@@ -3519,6 +3552,22 @@ ${articlesHtml}
             if (!q) return true;
             return matchesMetadata(s, q) || search.hits.has(s.id);
         }));
+    }
+
+    // Freeze the chosen scope during reading (changes in recency, read status,
+    // favorites or newly captured entries must not jump to an unrelated item).
+    let readerIds = null;
+    function startSequence(list) {
+        readerIds = readingOrder(list).map(s => s.id);
+    }
+
+    function readerList(id) {
+        if (!readerIds || !readerIds.includes(id)) {
+            const scope = getFilteredStories();
+            startSequence(scope.some(row => row.id === id) ? scope : state.stories);
+        }
+        const current = new Map(state.stories.map(s => [s.id, s]));
+        return readerIds.map(key => current.get(key)).filter(Boolean);
     }
 
     function toggleFilterSelection(filterKey) {
@@ -3534,6 +3583,111 @@ ${articlesHtml}
     // =========================================================================
     // 11. 阅读进度记忆与自动回滚 + 自动平滑滚屏 + 左右平滑翻页引擎
     // =========================================================================
+    const marking = new Set();
+    const completion = createCompletionTracker(story => setReadMark(story, 'read', 'auto'));
+
+    function readLabel(card, story) {
+        if (!card) return;
+        const status = statusFor(story);
+        card.dataset.read = status;
+        const progress = card.querySelector('.shelf-progress');
+        const label = readLabels[status] + (story.readConflict ? ' · 待核对' : '');
+        if (progress) {
+            progress.dataset.status = label;
+            progress.setAttribute('aria-label', label + '，进度 ' + progress.textContent);
+        }
+    }
+
+    function canAutoRead(story, floating, generation) {
+        if (document.hidden || sync.legacy || sync.busy || library.blocked || state.editingStory ||
+            marking.has(story.id) || story.readConflict || !getSettings().appearance.autoRead) return false;
+        if (floating) return generation === sync.floating && state.floatReader.open &&
+            !state.floatReader.minimized && state.floatReader.storyId === story.id;
+        return generation === sync.render && state.activeTab === 'stories' &&
+            state.selectedStoryId === story.id && $('#ssb-story-reader').is(':visible') && !$('#vbox').length;
+    }
+
+    async function setReadMark(story, status, source = 'manual') {
+        if (!writable() || marking.has(story.id)) return false;
+        const card = state.stories.find(s => s.id === story.id);
+        if (!card || (source === 'auto' && (card.readSource === 'manual' || card.readConflict))) return false;
+        if (!card.readConflict && card.readStatus === status && card.readSource === source) return true;
+        marking.add(story.id);
+        completion.cancel();
+        try {
+            const ok = await saveField(card, 'readStatus', { status, source, at: Date.now() });
+            if (ok) {
+                readLabel(document.querySelector('#ssb-story-list [data-book="' + CSS.escape(card.id) + '"]'), card);
+                if (source === 'auto') tell('已读完 · 已自动标为已读');
+            }
+            return ok;
+        } finally { marking.delete(story.id); }
+    }
+
+    function readButton(story) {
+        const next = statusFor(story) === 'read' ? 'unread' : 'read';
+        return $('<button type="button" class="ssb-btn" id="ssb-toggle-read">')
+            .text(next === 'read' ? '标为已读' : '取消已读')
+            .on('click', async function () {
+                this.disabled = true;
+                if (!await setReadMark(story, next)) { this.disabled = false; return; }
+                vclose();
+                tell('已标为' + readLabels[next] + '，阅读进度保留');
+                if (state.activeTab === 'stories' && !state.editingStory) renderStoriesPanel({ shelfOnly: true });
+            });
+    }
+
+    function batchReadDialog() {
+        if (!writable()) return;
+        const rows = state.stories.filter(s => state.batchSelectedIds.has(s.id));
+        if (!rows.length) return tell('请先选择篇目');
+        const visible = new Set(getFilteredStories().map(s => s.id));
+        const hidden = rows.filter(s => !visible.has(s.id)).length;
+        const layer = vbox('阅读标记 · ' + rows.length + ' 篇',
+            '<p>保持每篇的原阅读进度。' + (hidden ? '含筛选外 ' + hidden + ' 篇。' : '') + '</p>' +
+            '<div class="v-row"><button class="ssb-btn" data-read-action="read">全部标为已读</button>' +
+            '<button class="ssb-btn" data-read-action="unread">全部标为未读</button></div>');
+        layer.find('[data-read-action]').on('click', async function () {
+            const status = this.dataset.readAction;
+            layer.find('button').prop('disabled', true);
+            $('#ssb-batch-read').prop('disabled', true);
+            let done = 0;
+            try {
+                for (const row of rows) {
+                    if (!await setReadMark(row, status)) break;
+                    done++;
+                    layer.find('p').text('正在更新 ' + done + ' / ' + rows.length);
+                }
+            } finally {
+                $('#ssb-batch-read').prop('disabled', false);
+                if (layer[0].isConnected) vclose();
+            }
+            if (done < rows.length) for (const row of rows.slice(0, done)) state.batchSelectedIds.delete(row.id);
+            tell('已标为' + readLabels[status] + ' ' + done + '/' + rows.length + ' 篇' +
+                (done < rows.length ? '，未完成的仍保留勾选' : ''));
+            if (!state.editingStory) renderStoriesPanel();
+        });
+    }
+
+    function readFilterButtons() {
+        const counts = { unread: 0, reading: 0, read: 0 };
+        for (const row of state.stories) counts[statusFor(row)]++;
+        const group = $('<div class="ssb-filter-chips ssb-read-filters" role="group" aria-label="按阅读状态筛选">');
+        for (const [key, label] of [['', '全部进度'], ...Object.entries(readLabels)]) {
+            const active = state.readFilter === key;
+            $('<button type="button" class="ssb-filter-chip">').attr({ 'aria-pressed': String(active), 'data-read-filter': key })
+                .text(label + (key ? ' ' + counts[key] : '')).toggleClass('selected', active).appendTo(group).on('click', e => {
+                    e.stopPropagation();
+                    state.readFilter = key;
+                    state.filterDropdownOpen = false;
+                    vclose();
+                    renderStoriesPanel();
+                    $('#ssb-story-list').scrollTop(0);
+                });
+        }
+        return group;
+    }
+
     const scrollSaveTimers = new Map();
     function updateShelfProgress(card, ratio) {
         const label = card?.querySelector('.shelf-progress');
@@ -3559,7 +3713,7 @@ ${articlesHtml}
         return Promise.all([...scrollSaveTimers.keys()].map(flushProgress));
     }
 
-    function persistStoryProgressDebounced(story, progress) {
+    function persistStoryProgressDebounced(story, progress, floating = false) {
         if (!story || !Number.isFinite(progress)) return;
         const clamped = Math.max(0, Math.min(1, Number(progress.toFixed(4))));
         if (story.scrollProgress === clamped) return;
@@ -3569,7 +3723,10 @@ ${articlesHtml}
         meta.scrollProgress = clamped;
         const card = document.querySelector('#ssb-story-list [data-book="' + CSS.escape(String(story.id)) + '"]');
         updateShelfProgress(card, clamped);
+        readLabel(card, meta);
         if (sync.legacy) return;
+        const generation = floating ? sync.floating : sync.render;
+        completion.update(story, clamped, () => canAutoRead(story, floating, generation));
         const prior = scrollSaveTimers.get(story.id);
         clearTimeout(prior?.timer);
         const since = prior?.since || Date.now();
@@ -3580,12 +3737,15 @@ ${articlesHtml}
 
     window.addEventListener('pagehide', flushAllProgress);
     document.addEventListener('visibilitychange', () => {
-        if (document.hidden) flushAllProgress();
+        if (document.hidden) { completion.cancel(); flushAllProgress(); }
         else if ($('#ssb-modal-overlay').hasClass('open') && !sync.busy && !state.editingStory && !sync.legacy &&
             state.activeTab === 'stories' && !state.hallReadingOpen && !$('#ssb-panel-stories').hasClass('mobile-reading')) {
             loadGlobalShelf().then(() => {
-                if (!state.editingStory && state.activeTab === 'stories' && !state.hallReadingOpen) renderStoriesPanel();
+                if (!library.blocked && !state.editingStory && state.activeTab === 'stories' && !state.hallReadingOpen) renderStoriesPanel();
             });
+        } else if (library.account && !library.blocked && !sync.loading &&
+            ($('#ssb-modal-overlay').hasClass('open') || state.floatReader.open)) {
+            library.identify().catch(error => { if (library.blocked) storageError(error); });
         }
     });
 
@@ -3667,20 +3827,20 @@ ${articlesHtml}
         if (!el || !story) return;
 
         // 绑定用户上滑或触屏时自动暂停滚屏，以及实时记录进度
-        $scrollView.on('wheel', (e) => {
+        $scrollView.on('wheel.ssbProgress', (e) => {
             if (state.autoScroll.active && e.originalEvent && e.originalEvent.deltaY < 0) {
                 stopAutoScroll();
             }
         });
-        $scrollView.on('touchstart', () => {
+        $scrollView.on('touchstart.ssbProgress', () => {
             if (state.autoScroll.active) stopAutoScroll();
         });
 
         let restoring = true;
-        $scrollView.on('scroll', () => {
+        $scrollView.on('scroll.ssbProgress', () => {
             const maxScroll = el.scrollHeight - el.clientHeight;
             const ratio = maxScroll > 4 ? Math.max(0, Math.min(1, el.scrollTop / maxScroll)) : 0;
-            if (!restoring && maxScroll > 4) persistStoryProgressDebounced(story, ratio);
+            if (!restoring && maxScroll > 4) persistStoryProgressDebounced(story, ratio, isFloat);
             const pct = Math.round(ratio * 100);
             const pctText = `${pct}%`;
             if (isFloat) {
@@ -3692,8 +3852,10 @@ ${articlesHtml}
             }
         });
 
-        // 延迟一帧等待 DOM 与 Shadow DOM 完成布局后恢复滚动位置
+        // A reused floating body can already belong to the next story by this frame.
+        const rendering = isFloat ? sync.floating : sync.render;
         requestAnimationFrame(() => {
+            if (!el.isConnected || rendering !== (isFloat ? sync.floating : sync.render)) return;
             const maxScroll = el.scrollHeight - el.clientHeight;
             requestAnimationFrame(() => { restoring = false; });
             if (!isFloat && typeof state.preserveScrollOnRerender === 'number') {
@@ -3815,7 +3977,7 @@ ${articlesHtml}
         const app = getSettings().appearance;
         const el = document.querySelector(`#ssb-story-reader [data-para-idx="${paraIdx}"]`);
         if (!el) return;
-        if (app.readingMode === 'paged') {
+        if (['paged', 'sim-paged'].includes(app.readingMode)) {
             const pState = state.pagedState;
             const colsEl = document.querySelector('#ssb-main-paged-stage .ssb-paged-columns');
             if (colsEl && pState.pageWidth > 0) {
@@ -3902,7 +4064,7 @@ ${articlesHtml}
                 renderTocBookmarksSheet(story);
             });
         } else {
-            const list = getFilteredStories();
+            const list = readerList(story?.id);
             for (const item of list) {
                 const isCur = story && item.id === story.id;
                 const bmLen = item.bookmarkCount || 0;
@@ -4003,7 +4165,7 @@ ${articlesHtml}
             }
 
             if (saveProgress) {
-                persistStoryProgressDebounced(story, ratio);
+                persistStoryProgressDebounced(story, ratio, isFloat);
             }
         };
 
@@ -4018,7 +4180,7 @@ ${articlesHtml}
                 return;
             }
             if (next >= pState.total) {
-                notify('info', '已达本卷末页，可在「目录·书签」切换下一卷');
+                notify('info', '已达本卷末页，可在「目录·书签」切换下一篇');
                 return;
             }
             pState.page = next;
@@ -4123,7 +4285,7 @@ ${articlesHtml}
         const curCharCount = curChar ? charCounts.get(curChar) || 0 : 0;
 
         // 更新触发按钮摘要文字
-        const selCount = state.selectedFilters.length;
+        const selCount = state.selectedFilters.length + (state.readFilter ? 1 : 0);
         $('#ssb-filter-trigger-label').html(
             selCount === 0
                 ? `${iconSvg('search', 'ssb-icon-xs')}<span>全部藏书筛选（共 ${state.stories.length} 卷）</span>`
@@ -4153,6 +4315,7 @@ ${articlesHtml}
         topBar.on('click', '#ssb-filter-clear-all', (e) => {
             e.stopPropagation();
             state.selectedFilters = [];
+            state.readFilter = '';
             renderStoriesPanel();
         });
         topBar.on('click', '#ssb-filter-manage-cats', (e) => {
@@ -4160,7 +4323,7 @@ ${articlesHtml}
             state.filterDropdownOpen = false;
             openCategoryManagerModal();
         });
-        $dd.append(topBar);
+        $dd.append(topBar, readFilterButtons());
 
         // 1. 快捷与角色分组
         const sortedChars = [...charCounts.keys()].sort((a, b) => a.localeCompare(b, 'zh-CN'));
@@ -4327,13 +4490,13 @@ ${articlesHtml}
         $('#ssb-modal').toggleClass('ssb-hall-reading', inHallReading);
     }
 
-    async function renderStoriesPanel() {
-        const generation = ++sync.render;
+    async function renderStoriesPanel({ shelfOnly = false } = {}) {
+        const generation = shelfOnly ? sync.render : ++sync.render;
         if (sync.legacy && state.editingStory) {
             state.editingStory = false;
             writable();
         }
-        previewExitEditor(); $('#ssb-story-reader').removeClass('ssb-preview-editor');
+        if (!shelfOnly) { previewExitEditor(); $('#ssb-story-reader').removeClass('ssb-preview-editor'); }
         const cfg = getSettings();
         const app = cfg.appearance;
         const isHallMode = (app.shelfViewMode || 'hall') === 'hall';
@@ -4342,11 +4505,8 @@ ${articlesHtml}
         $panel.toggleClass('hall-mode', isHallMode);
         $panel.toggleClass('hall-reading', isHallMode && state.hallReadingOpen);
         $panel.toggleClass('immersive-reader', !isHallMode && Boolean(app.immersiveSidebarHidden));
-        const curVMode = isHallMode ? 'hall' : 'split';
-        $('#ssb-toggle-shelf-view .ssb-view-seg-btn').each(function () {
-            const isAct = $(this).data('vmode') === curVMode;
-            $(this).toggleClass('active', isAct).attr('aria-pressed', isAct ? 'true' : 'false');
-        });
+        $('#ssb-full-text').attr('aria-pressed', String(!!app.fullTextSearch)).toggleClass('ssb-btn-soft', !!app.fullTextSearch);
+        $('#ssb-search-input').attr('placeholder', app.fullTextSearch ? '搜索正文与关联指令' : '标题、角色、摘要或标签');
         updateModalReadingClasses();
 
         renderMultiFilterUI();
@@ -4355,16 +4515,22 @@ ${articlesHtml}
         const $batchBar = $('#ssb-batch-bar');
         if (state.batchMode) {
             $batchBar.show();
-            $('#ssb-batch-count').text(`已选 ${state.batchSelectedIds.size} 卷`);
         } else {
             $batchBar.hide();
         }
-        $('#ssb-toggle-batch').toggleClass('ssb-btn-soft', state.batchMode);
 
         const filtered = getFilteredStories();
+        if (state.batchMode) {
+            const selected = state.batchSelectedIds;
+            const count = filtered.filter(s => selected.has(s.id)).length;
+            const hidden = selected.size - count;
+            $('#ssb-batch-count').text('已选 ' + selected.size + ' 篇' + (hidden ? '（含筛选外 ' + hidden + ' 篇）' : ''));
+            $('#ssb-batch-all').text(filtered.length && count === filtered.length ? '取消全选结果' : '全选结果');
+        }
+        moreObserver?.disconnect();
         const $list = $('#ssb-story-list').empty();
 
-        if (!filtered.length && !sync.legacy && (sync.error || !state.dbReady || library.problems.length || sync.legacyCount)) {
+        if (!state.stories.length && !sync.legacy && (sync.error || !state.dbReady || library.problems.length || sync.legacyCount)) {
             const message = sync.error ? '服务端目录读取失败，请到数据管理重试' :
                 !state.dbReady ? '正在读取服务端目录…' :
                 library.problems.length ? '服务端目录需要检查' : '本机有旧藏。请先备份，再手动合并至服务端';
@@ -4373,178 +4539,20 @@ ${articlesHtml}
             $list.html(`
                 <div class="ssb-empty">
                     <div>${iconSvg('book', 'ssb-icon-lg')}</div>
-                    <div>藏书阁暂无匹配番外</div>
-                    <div style="font-size:12px;opacity:0.75;">开启顶栏「抓取」后在酒馆生成番外，或点击「补抓末楼」立即收录。</div>
+                    <div>${state.stories.length ? '没有匹配的番外' : '藏书阁暂无番外'}</div>
+                    <div class="ssb-data-note">${state.stories.length ? '调整筛选条件，或启用全文搜索。' : '点击「补抓」收录末楼，或在更多菜单新建番外。'}</div>
                 </div>
             `);
         } else {
-            filtered.forEach((story) => {
-                const isSelected = story.id === state.selectedStoryId;
-                const isChecked = state.batchSelectedIds.has(story.id);
-                const pct = Math.round((story.scrollProgress || 0) * 100);
-                const tagsHtml = (Array.isArray(story.tags) ? story.tags : [])
-                    .slice(0, 3)
-                    .map((t) => `<span class="ssb-mini-tag">${escapeHtml(formatTagDisplay(t))}</span>`)
-                    .join('');
-
-                if (isHallMode) {
-                    // 书籍卡片（参照草图9容器层级：顶部角色+操作，中间标题+摘要，底部字数+模型，去除底边进度拖尾条）
-                    const $book = $(`
-                        <div class="ssb-book-card ${isSelected ? 'selected' : ''}">
-                            <div class="ssb-book-card-top">
-                                <div class="ssb-book-card-char-wrap">
-                                    ${state.batchMode ? `<input type="checkbox" class="ssb-batch-chk" ${isChecked ? 'checked' : ''} />` : ''}
-                                    <span class="ssb-book-char-band" title="${escapeHtml(story.character)}">${escapeHtml(story.character || '未知')}</span>
-                                </div>
-                                <div class="ssb-card-quick-ops">
-                                    <button type="button" class="ssb-quick-icon-btn" data-qact="edit" title="直接编辑本篇">${iconSvg('edit', 'ssb-icon-xs')}</button>
-                                    <button type="button" class="ssb-quick-icon-btn" data-qact="export" title="导出此篇番外">${iconSvg('download', 'ssb-icon-xs')}</button>
-                                    <button type="button" class="ssb-quick-icon-btn" data-qact="tag" title="设置分类标签">${iconSvg('tag', 'ssb-icon-xs')}</button>
-                                    <button type="button" class="ssb-quick-icon-btn ${story.favorite ? 'is-fav' : ''}" data-qact="fav" title="星标收藏">${iconSvg(story.favorite ? 'starFilled' : 'star', 'ssb-icon-xs')}</button>
-                                    <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除此篇">${iconSvg('trash', 'ssb-icon-xs')}</button>
-                                </div>
-                            </div>
-                            <div class="ssb-book-cover-body">
-                                <div class="ssb-book-cover-title">${story.concurrent ? '【并发副本】' : ''}${escapeHtml(story.title)}</div>
-                                <div class="ssb-book-cover-excerpt">${escapeHtml(story.excerpt.slice(0, 54))}</div>
-                            </div>
-                            <div class="ssb-book-card-bottom">
-                                <div class="ssb-book-card-foot">
-                                    <span class="ssb-book-foot-words">${story.charCount} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
-                                    <span class="ssb-book-foot-model" title="${escapeHtml(story.model || '')}">${story.model ? escapeHtml(story.model) : escapeHtml((story.createdAt || '').slice(5, 10))}</span>
-                                </div>
-                            </div>
-                        </div>
-                    `);
-
-                    $book.on('click', (e) => {
-                        if ($(e.target).closest('.ssb-card-quick-ops').length) return;
-                        if (state.batchMode) {
-                            if (state.batchSelectedIds.has(story.id)) state.batchSelectedIds.delete(story.id);
-                            else state.batchSelectedIds.add(story.id);
-                            renderStoriesPanel();
-                            return;
-                        }
-                        stopAutoScroll();
-                        state.selectedStoryId = story.id;
-                        state.editingStory = false;
-                        state.hallReadingOpen = true;
-                        $panel.addClass('mobile-reading hall-reading');
-                        updateModalReadingClasses();
-                        renderStoriesPanel();
-                    });
-
-                    $book.on('click', '[data-qact="edit"]', (e) => {
-                        e.stopPropagation();
-                        stopAutoScroll();
-                        state.selectedStoryId = story.id;
-                        state.editingStory = true;
-                        state.hallReadingOpen = true;
-                        $panel.addClass('mobile-reading hall-reading');
-                        updateModalReadingClasses();
-                        renderStoriesPanel();
-                    });
-                    $book.on('click', '[data-qact="export"]', (e) => {
-                        e.stopPropagation();
-                        openExportSheet('single', story);
-                    });
-                    $book.on('click', '[data-qact="fav"]', async (e) => {
-                        e.stopPropagation();
-                        if (await saveField(story, 'favorite', !story.favorite)) renderStoriesPanel();
-                    });
-                    $book.on('click', '[data-qact="tag"]', (e) => {
-                        e.stopPropagation();
-                        openStoryTaggingModal([story.id]);
-                    });
-                    $book.on('click', '[data-qact="del"]', (e) => {
-                        e.stopPropagation();
-                        deleteStoryDirectly(story);
-                    });
-
-                    $list.append($book);
-                } else {
-                    // 详细列表卡片（参照草图7容器层级：左上标题+摘要，右上操作，左下角色，右下字数+模型，无底边拖尾）
-                    const $item = $(`
-                        <div class="ssb-list-item ${isSelected ? 'selected' : ''}">
-                            <div class="ssb-item-head">
-                                <div class="ssb-item-title-wrap">
-                                    ${state.batchMode ? `<input type="checkbox" class="ssb-batch-chk" ${isChecked ? 'checked' : ''} />` : ''}
-                                    <div class="ssb-item-title">${story.concurrent ? '【并发副本】' : ''}${escapeHtml(story.title)}</div>
-                                </div>
-                                <div class="ssb-card-quick-ops">
-                                    <button type="button" class="ssb-quick-icon-btn" data-qact="edit" title="直接编辑本篇">${iconSvg('edit', 'ssb-icon-xs')}</button>
-                                    <button type="button" class="ssb-quick-icon-btn" data-qact="export" title="导出此篇番外">${iconSvg('download', 'ssb-icon-xs')}</button>
-                                    <button type="button" class="ssb-quick-icon-btn" data-qact="tag" title="分类标签">${iconSvg('tag', 'ssb-icon-xs')}</button>
-                                    <button type="button" class="ssb-quick-icon-btn ${story.favorite ? 'is-fav' : ''}" data-qact="fav" title="收藏">${iconSvg(story.favorite ? 'starFilled' : 'star', 'ssb-icon-xs')}</button>
-                                    <button type="button" class="ssb-quick-icon-btn is-del" data-qact="del" title="直接删除">${iconSvg('trash', 'ssb-icon-xs')}</button>
-                                </div>
-                            </div>
-                            <div class="ssb-item-excerpt">${escapeHtml(story.excerpt)}</div>
-                            <div class="ssb-item-meta">
-                                <span class="ssb-char-pill" title="${escapeHtml(story.character || '')}">${escapeHtml(story.character || '未知')}</span>
-                                <span class="ssb-item-meta-right">
-                                    <span>${story.charCount} 字${pct > 0 ? ` · ${pct}%` : ''}</span>
-                                    ${story.model ? `<span class="ssb-item-model" title="${escapeHtml(story.model)}">${escapeHtml(story.model)}</span>` : `<span>${escapeHtml((story.createdAt || '').slice(5))}</span>`}
-                                </span>
-                            </div>
-                        </div>
-                    `);
-
-                    $item.on('click', (e) => {
-                        if ($(e.target).closest('.ssb-card-quick-ops').length) return;
-                        if (state.batchMode) {
-                            if (state.batchSelectedIds.has(story.id)) state.batchSelectedIds.delete(story.id);
-                            else state.batchSelectedIds.add(story.id);
-                            renderStoriesPanel();
-                            return;
-                        }
-                        stopAutoScroll();
-                        state.selectedStoryId = story.id;
-                        state.editingStory = false;
-                        $panel.addClass('mobile-reading');
-                        updateModalReadingClasses();
-                        renderStoriesPanel();
-                    });
-
-                    $item.on('click', '[data-qact="edit"]', (e) => {
-                        e.stopPropagation();
-                        stopAutoScroll();
-                        state.selectedStoryId = story.id;
-                        state.editingStory = true;
-                        state.hallReadingOpen = true;
-                        $panel.addClass('mobile-reading hall-reading');
-                        updateModalReadingClasses();
-                        renderStoriesPanel();
-                    });
-                    $item.on('click', '[data-qact="export"]', (e) => {
-                        e.stopPropagation();
-                        openExportSheet('single', story);
-                    });
-                    $item.on('click', '[data-qact="fav"]', async (e) => {
-                        e.stopPropagation();
-                        if (await saveField(story, 'favorite', !story.favorite)) renderStoriesPanel();
-                    });
-                    $item.on('click', '[data-qact="tag"]', (e) => {
-                        e.stopPropagation();
-                        openStoryTaggingModal([story.id]);
-                    });
-                    $item.on('click', '[data-qact="del"]', (e) => {
-                        e.stopPropagation();
-                        deleteStoryDirectly(story);
-                    });
-
-                    $list.append($item);
-                }
-            });
+            fillShelf($list[0], filtered, isHallMode);
         }
-
-        // Only the desktop split layout has a visible preview before a book is opened.
-        previewCovers(filtered);
+        home33();
         updateStorageStatus();
         if (search.busy || search.failed) {
             $('<div class="ssb-search-progress" role="status">').text(search.busy ? '正在检索正文与关联指令…' : '正文检索未完成，请稍后重试').insertAfter('#ssb-story-list .bar33');
         }
-        $('#ssb-batch-all, #ssb-export-all').prop('disabled', search.busy || search.failed);
+        $('#ssb-batch-all').prop('disabled', search.busy || search.failed);
+        if (shelfOnly) return;
         if (!state.hallReadingOpen && !$panel.hasClass('mobile-reading') && (isHallMode || window.innerWidth < 900)) {
             $('#ssb-story-reader').empty();
             return;
@@ -4575,7 +4583,7 @@ ${articlesHtml}
         if (state.editingStory) {
             // Pin to the version actually read, even if a background refresh
             // updated the catalog while this editor was open.
-            const editVersion = loadedVersions.get(current) || library.revision(current.id);
+            let editVersion = loadedVersions.get(current) || library.revision(current.id);
             const curTagText = Array.isArray(current.tags) && current.tags.length ? `${current.tags.length} 个标签` : '点击设置';
             $reader.html(`
                 <div class="ssb-reader-bar ssb-edit-top-bar">
@@ -4650,31 +4658,10 @@ ${articlesHtml}
                 const ok = await copyText($('#ssb-edit-content').val() || '');
                 notify(ok ? 'success' : 'error', ok ? '已复制番外正文' : '复制失败');
             });
-            $('#ssb-edit-fold-clean').on('click', () => {
-                openRegexCleanSheet((selectedRules) => {
-                    const raw = $('#ssb-edit-content').val() || '';
-                    let working = raw;
-                    for (const rule of selectedRules) {
-                        try {
-                            const rx = buildSafeRegex(rule.pattern, rule.flags || 'gi');
-                            if (rule.replaceString && rule.replaceString.length > 0 && rule.mode !== 'hide') {
-                                working = runSingleRegexRule(working, rule.pattern, rule.flags || 'gi', rule.replaceString, rule.trimStrings || []);
-                            } else {
-                                working = working.replace(rx, '');
-                            }
-                        } catch (err) {
-                            console.warn(`[番外录] 去水正则 "${rule.name}" 跳过:`, err);
-                        }
-                    }
-                    working = working.replace(/\n{3,}/g, '\n\n').trim();
-                    if (working === raw.trim()) {
-                        return notify('info', '所选规则未在当前正文中命中可精简内容');
-                    }
-                    $('#ssb-edit-content').val(working);
-                    notify('success', `已按所选 ${selectedRules.length} 条规则完成去水精简（点击「保存修改」生效）`);
-                });
-            });
+            const formState = () => JSON.stringify($reader.find('.ssb-edit-form-wrap input, .ssb-edit-form-wrap textarea')
+                .toArray().map(field => field.value));
             $('#ssb-btn-save-edit').on('click', async () => {
+                const initial = formState();
                 const promptText = $('#ssb-edit-prompt').val().trim();
                 const content = $('#ssb-edit-content').val();
                 const changes = {
@@ -4685,26 +4672,37 @@ ${articlesHtml}
                     content, hash: computeContentHash(content),
                 };
                 if (!writable() || $('#ssb-btn-save-edit').prop('disabled')) return;
+                if (!content.trim() && current.content.trim() && !confirm('将清空本篇正文，仍要保存？')) return;
+                if (changes.title !== current.title || changes.character !== current.character) {
+                    changes.title = nextStoryTitle(changes.title, changes.character, current.id);
+                }
                 $('#ssb-btn-save-edit').prop('disabled', true);
                 const updated = { ...current, ...changes, updatedAt: Date.now() };
                 if ('rawContent' in updated) updated.rawContent = content;
                 if ('prompt' in updated) updated.prompt = promptText;
+                if (!promptText && current.promptText) delete updated.promptId;
                 try {
                     const card = await library.save(current.id, 'body', updated, editVersion);
                     Object.assign(meta, card);
                     Object.assign(current, updated);
-                    loadedVersions.set(current, library.revision(current.id));
+                    if (!Object.hasOwn(updated, 'promptId')) delete current.promptId;
+                    editVersion = library.revision(current.id);
+                    loadedVersions.set(current, editVersion);
                     if (state.searchQuery) searchBodies();
                     updateStorageStatus();
                 } catch (err) {
                     storageError(err);
-                    $('#ssb-btn-save-edit').prop('disabled', false);
+                    if (generation === sync.render) $('#ssb-btn-save-edit').prop('disabled', false);
                     return;
                 }
-                if (generation !== sync.render) return;
+                if (generation !== sync.render || !state.editingStory) return;
+                if (initial !== formState()) {
+                    $('#ssb-btn-save-edit').prop('disabled', false);
+                    return tell('已保存上一次提交，后续修改仍在编辑中，请再次保存');
+                }
                 previewDraftDrop(current.id);
                 state.editingStory = false;
-                notify('success', '番外修改已保存');
+                notify('success', '已保存「' + escapeHtml(changes.title) + '」');
                 renderStoriesPanel();
             });
             previewStoryEditor(current);
@@ -4713,11 +4711,11 @@ ${articlesHtml}
 
         // 构建阅读器内快捷正则分组下拉菜单
         const rxSelectOptions = [
-            `<option value="__ACTIVE__" ${state.readerRegexOverride === '__ACTIVE__' ? 'selected' : ''}>正则：按已启分组</option>`,
-            `<option value="__OFF__" ${state.readerRegexOverride === '__OFF__' ? 'selected' : ''}>原文（关闭正则）</option>`,
+            `<option value="__ACTIVE__" ${readerOverride(current.id) === '__ACTIVE__' ? 'selected' : ''}>正则：按已启分组</option>`,
+            `<option value="__OFF__" ${readerOverride(current.id) === '__OFF__' ? 'selected' : ''}>原文（关闭正则）</option>`,
             ...cfg.regexGroups.map(
                 (g) =>
-                    `<option value="${escapeHtml(g.id)}" ${state.readerRegexOverride === g.id ? 'selected' : ''}>仅：${escapeHtml(g.name)}</option>`
+                    `<option value="${escapeHtml(g.id)}" ${readerOverride(current.id) === g.id ? 'selected' : ''}>仅：${escapeHtml(g.name)}</option>`
             ),
         ].join('');
 
@@ -4755,15 +4753,13 @@ ${articlesHtml}
         const isPaged = app.readingMode === 'paged' || isSimPaged;
         const readModeLabel = isSimPaged ? '仿真翻页' : isPaged ? '左右翻页' : '上下滚动';
         const heading32 = title32(current);
-        const renderedRawHtml = renderStoryContent(heading32.body, state.readerRegexOverride !== '__OFF__', current.character);
+        const renderedRawHtml = renderStoryContent(heading32.body, true, current.character, false, readerOverride(current.id));
         const renderedBodyHtml = decorateReaderParagraphsWithBookmarks(renderedRawHtml, ensureStoryBookmarks(current));
         const bmCount = ensureStoryBookmarks(current).length;
         const pctNow = Math.round((current.scrollProgress || 0) * 100);
         const hudHideClass = state.hudVisible ? '' : 'ssb-hud-hidden';
 
-        const curIdxInFiltered = filtered.findIndex((s) => s.id === current.id);
-        const prevStory = curIdxInFiltered > 0 ? filtered[curIdxInFiltered - 1] : null;
-        const nextStory = curIdxInFiltered !== -1 && curIdxInFiltered < filtered.length - 1 ? filtered[curIdxInFiltered + 1] : null;
+        const { previous: prevStory, next: nextStory } = adjacentStories(readerList(current.id), current.id);
 
         const mainArticleInner = `
             <header class="ssb-book-header">
@@ -4781,9 +4777,9 @@ ${articlesHtml}
             <div class="ssb-book-content mes_text ${indentClass}">${renderedBodyHtml}</div>
             ${colophonHtml}
             <div class="ssb-chapter-end-nav">
-                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-prev-story-btn" ${prevStory ? '' : 'disabled'}>${iconSvg('chevronLeft', 'ssb-icon-xs')}<span>上一卷</span></button>
+                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-prev-story-btn" ${prevStory ? '' : 'disabled'}>${iconSvg('chevronLeft', 'ssb-icon-xs')}<span>上一篇</span></button>
                 <span style="font-size:11px;opacity:0.6;">· 卷终 ·</span>
-                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-next-story-btn" ${nextStory ? '' : 'disabled'}><span>下一卷</span>${iconSvg('chevronRight', 'ssb-icon-xs')}</button>
+                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-next-story-btn" ${nextStory ? '' : 'disabled'}><span>下一篇</span>${iconSvg('chevronRight', 'ssb-icon-xs')}</button>
             </div>
         `;
 
@@ -4830,10 +4826,10 @@ ${articlesHtml}
                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-btn-backtop">回顶</button>
                 </div>
                 <div class="ssb-hud-nav-grid ssb-hud-nav-4">
-                    <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-prev-story" ${prevStory ? '' : 'disabled'}>${iconSvg('chevronLeft')}<span>上一卷</span></button>
+                    <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-prev-story" ${prevStory ? '' : 'disabled'}>${iconSvg('chevronLeft')}<span>上一篇</span></button>
                     <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-toc-btn">${iconSvg('list')}<span>目录</span></button>
                     <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-theme-btn">${iconSvg('sliders')}<span>排版/翻页</span></button>
-                    <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-next-story" ${nextStory ? '' : 'disabled'}>${iconSvg('chevronRight')}<span>下一卷</span></button>
+                    <button type="button" class="ssb-hud-nav-btn" id="ssb-hud-next-story" ${nextStory ? '' : 'disabled'}>${iconSvg('chevronRight')}<span>下一篇</span></button>
                 </div>
             </div>
         `);
@@ -4910,6 +4906,7 @@ ${articlesHtml}
             }
             stopAutoScroll();
             state.hallReadingOpen = false;
+            readerIds = null;
             state.hudVisible = true;
             $panel.removeClass('hall-reading mobile-reading');
             flushAllProgress();
@@ -4974,7 +4971,7 @@ ${articlesHtml}
         });
         $('#ssb-hud-toc-btn').on('click', (e) => {
             e.stopPropagation();
-            openTocBookmarksSheet(current, 'bookmarks');
+            openTocBookmarksSheet(current, 'chapters');
         });
         $('#ssb-hud-theme-btn').on('click', (e) => {
             e.stopPropagation();
@@ -5068,11 +5065,13 @@ ${articlesHtml}
     }
 
     async function openFloatingReader(storyId) {
+        if (library.blocked) return notify('warning', '登录账户已变化，请刷新酒馆页面');
         try {
             if (!state.stories.length) {
                 await loadGlobalShelf();
             }
             const targetId = storyId || state.selectedStoryId || state.stories[0]?.id || null;
+            if (!storyId) startSequence(getFilteredStories());
             if (!targetId) {
                 notify('warning', '书架暂无可阅读的番外，请先收录一篇番外');
                 return;
@@ -5134,7 +5133,15 @@ ${articlesHtml}
         $('#ssb-float-mini-pill').css('display', '').addClass('open');
     }
 
+    function detachFloatView() {
+        $('#ssb-float-body').off('.ssbProgress');
+        const page = state.floatPagedState;
+        page.resizeObs?.disconnect();
+        page.resizeObs = page.goDelta = page.jumpToRatio = null;
+    }
+
     function closeFloatingReader() {
+        detachFloatView();
         sync.floating++;
         flushAllProgress();
         stopAutoScroll();
@@ -5149,6 +5156,7 @@ ${articlesHtml}
         if (!state.floatReader.open || state.floatReader.minimized) return;
         const app = getSettings().appearance;
         let story = state.stories.find((s) => s.id === state.floatReader.storyId) || state.stories[0] || null;
+        detachFloatView();
         const $body = $('#ssb-float-body').empty();
 
         if (!story) {
@@ -5177,7 +5185,7 @@ ${articlesHtml}
                 : `${iconSvg('scroll', 'ssb-icon-xs')}<span>滚动</span>`
         );
         const indentClass = app.paragraphIndent ? '' : 'no-indent';
-        const htmlContent = renderStoryContent(story.content, state.readerRegexOverride !== '__OFF__', story.character);
+        const htmlContent = renderStoryContent(story.content, true, story.character, false, readerOverride(story.id));
         const colophon =
             app.showModelColophon !== false && story.model
                 ? `<div class="ssb-model-colophon"><span>✦ ${escapeHtml(story.model)}</span><span>${(story.content || '').length}字</span></div>`
@@ -5192,6 +5200,7 @@ ${articlesHtml}
             ${colophon}
         `;
 
+        $body[0].scrollTop = 0;
         $body.toggleClass('is-paged-mode', isPaged);
         if (isPaged) {
             $body.html(`
@@ -5438,7 +5447,10 @@ ${articlesHtml}
             targets.length === 1 ? `分类标签 · 《${targets[0].title.slice(0, 18)}》` : `批量设置分类标签（共 ${targets.length} 卷）`
         );
 
-        const commonTags = new Set(targets[0].tags || []);
+        const counts = new Map();
+        for (const target of targets) {
+            for (const tag of new Set(target.tags)) counts.set(tag, (counts.get(tag) || 0) + 1);
+        }
         const $body = $('#ssb-tagging-body').empty();
 
         // 角色多关联支持 + 各维度分类标签多选
@@ -5446,8 +5458,10 @@ ${articlesHtml}
             const chipsHtml = (cat.options || [])
                 .map((opt) => {
                     const key = `${cat.id}::${opt}`;
-                    const on = commonTags.has(key) ? 'selected' : '';
-                    return `<span class="ssb-filter-chip ${on}" data-tkey="${escapeHtml(key)}">${escapeHtml(opt)}</span>`;
+                    const n = counts.get(key) || 0;
+                    const on = n === targets.length ? 'selected' : '';
+                    const partial = n > 0 && !on ? ' · ' + n + '/' + targets.length : '';
+                    return `<button type="button" class="ssb-filter-chip ${on}" aria-pressed="${partial ? 'mixed' : !!on}" data-tkey="${escapeHtml(key)}">${escapeHtml(opt)}${partial}</button>`;
                 })
                 .join('');
 
@@ -5467,10 +5481,15 @@ ${articlesHtml}
             const key = $(this).attr('data-tkey');
             if (!key) return;
             const willAdd = !$(this).hasClass('selected');
+            $body.find('button').prop('disabled', true);
+            let done = 0;
             for (const st of targets) {
+                if (st.tags.includes(key) === willAdd) { done++; continue; }
                 const tags = willAdd ? [...new Set([...st.tags, key])] : st.tags.filter(k => k !== key);
                 if (!await saveField(st, 'tags', tags)) break;
+                done++;
             }
+            if (done < targets.length) notify('warning', '标签已更新 ' + done + '/' + targets.length + ' 篇，剩余未完成');
             renderStoryTaggingModal();
             if (state.editingStory) { $('#ssb-edit-open-tags').text((targets[0]?.tags?.length || 0) + ' 个标签'); } else renderStoriesPanel();
         });
@@ -5502,9 +5521,10 @@ ${articlesHtml}
         if (!ctx || ctx.scope === 'single') return;
         const total = Array.isArray(ctx.pool) ? ctx.pool.length : 0;
         const chosen = ctx.selectedIds instanceof Set ? ctx.selectedIds.size : total;
-        $('#ssb-export-sheet-title').text(`导出合集（已选 ${chosen} / ${total} 卷）`);
-        $('#ssb-exp-selected-summary').text(`已选 ${chosen} / ${total} 卷`);
-        $('#ssb-exp-btn-download').html(`${iconSvg('download')}<span>下载文档（${chosen} 卷）</span>`);
+        $('#ssb-export-sheet-title').text('导出阅读文件');
+        $('#ssb-export-backdrop .ssb-export-actions button').prop('disabled', !chosen);
+        $('#ssb-exp-selected-summary').text(`已选 ${chosen} / ${total} 篇`);
+        $('#ssb-exp-btn-download').html(`${iconSvg('download')}<span>下载文件（${chosen} 篇）</span>`);
     }
 
     function openExportSheet(scope, story = null, batchStories = null) {
@@ -5521,9 +5541,12 @@ ${articlesHtml}
                 ? [story]
                 : scope === 'batch' && Array.isArray(batchStories)
                 ? [...batchStories]
-                : [...getFilteredStories()].reverse();
+                : readingOrder(getFilteredStories());
         const selectedIds = new Set(pool.map((s) => s.id));
-        state.exportCtx = { scope, story, stories: batchStories, pool, selectedIds };
+        state.exportCtx = { scope, story, pool, selectedIds };
+        $('#ssb-export-backdrop .ssb-export-actions button').prop('disabled', false);
+        $('#ssb-exp-status').text('');
+        $('#ssb-exp-story-list').empty();
         const app = getSettings().appearance;
 
         const $pickerSec = $('#ssb-exp-story-picker-sec');
@@ -5532,7 +5555,7 @@ ${articlesHtml}
             $('#ssb-export-sheet-title').text(`导出文档 · ${story.title}`);
             $('#ssb-exp-btn-download').html(`${iconSvg('download')}<span>下载文档到本地</span>`);
         } else {
-            $pickerSec.show();
+            $pickerSec.show().find('details').prop('open', pool.length <= 6);
             const $list = $('#ssb-exp-story-list').empty();
             pool.forEach((item) => {
                 $list.append(`
@@ -5554,21 +5577,79 @@ ${articlesHtml}
             syncExportSelectionCounters();
         }
 
+        $('#ssb-export-backdrop input,#ssb-export-backdrop button').prop('disabled', false);
         $('.ssb-format-opt').removeClass('active');
-        $(`.ssb-format-opt[data-fmt="${app.exportFormat || 'doc'}"]`).addClass('active');
+        $(`.ssb-format-opt[data-fmt="${app.exportFormat || 'html'}"]`).addClass('active');
         $('#ssb-exp-opt-prompt').prop('checked', Boolean(app.exportIncludePrompt));
         $('#ssb-exp-opt-clean').prop('checked', Boolean(app.exportCleanFolded));
         $('#ssb-exp-opt-keep-render').prop('checked', Boolean(app.exportKeepRegexRender));
+        $('#ssb-exp-opt-palette').prop('checked', Boolean(app.exportKeepPalette));
+        updateExportChoices();
 
         $('#ssb-exp-btn-share').toggle(typeof navigator.share === 'function');
         $('#ssb-export-backdrop').addClass('open');
     }
 
     function closeExportSheet() {
+        state.exportCtx = null;
         $('#ssb-export-backdrop').removeClass('open');
+        $('#ssb-exp-story-list').empty();
+    }
+
+    function updateExportChoices() {
+        const html = (getSettings().appearance.exportFormat || 'html') === 'html';
+        $('#ssb-exp-opt-keep-render,#ssb-exp-opt-palette').closest('label').toggle(html);
+        $('#ssb-export-backdrop .ssb-format-opt').each(function () {
+            this.setAttribute('aria-pressed', String(this.classList.contains('active')));
+        });
+        $('#ssb-exp-info').text(html
+            ? '按收录时间从早到晚。用浏览器打开即可离线阅读。保留卡片文字和内嵌位图，滤除脚本与外部资源。'
+            : '按收录时间从早到晚。需要可跳转目录请选择离线阅读 HTML。');
+    }
+
+    async function deliverReadingFile(action) {
+        const ctx = state.exportCtx;
+        if (!ctx?.selectedIds.size || ctx.busy) return;
+        ctx.busy = true;
+        const controls = $('#ssb-export-backdrop').find('input,button').not('#ssb-export-close');
+        controls.prop('disabled', true);
+        $('#ssb-exp-status').text('正在读取 ' + ctx.selectedIds.size + ' 篇…');
+        try {
+            const format = getSettings().appearance.exportFormat || 'html';
+            const fmt = action === 'copy' && (format === 'doc' || format === 'html') ? 'txt' : format;
+            const payload = await buildExportPayload(fmt);
+            if (state.exportCtx !== ctx) return;
+            if (!payload) return $('#ssb-exp-status').text('未能生成文件，请检查连接并重试');
+            const { filename, content, mime, title } = payload;
+            if (action === 'share') {
+                const res = await shareFileNative(filename, content, mime, title);
+                if (!res.ok) {
+                    if (res.reason !== 'cancelled') $('#ssb-exp-status').text('当前环境无法分享，请使用下载或复制全文');
+                    return;
+                }
+            } else if (action === 'copy') {
+                if (!await copyText(content)) throw new Error('复制失败');
+                tell('已复制全文');
+            } else {
+                if (action === 'dataurl') downloadViaDataUrl(filename, content, mime);
+                else {
+                    try { downloadViaBlob(filename, content, mime); }
+                    catch { downloadViaDataUrl(filename, content, mime); }
+                }
+                tell('已发起下载 · ' + filename);
+            }
+            if (state.exportCtx === ctx) closeExportSheet();
+        } catch (error) {
+            $('#ssb-exp-status').text('导出失败 · ' + error.message);
+        } finally {
+            ctx.busy = false;
+            if (!state.exportCtx || state.exportCtx === ctx) controls.prop('disabled', false);
+        }
     }
 
     function openTemplateModal(tpl = null) {
+        setTagInput('#ssb-tpl-tags', tpl?.tags);
+        suggestTags(document.getElementById('ssb-tpl-tags'), getSettings());
         if (tpl) {
             state.editingTemplateId = tpl.id;
             $('#ssb-tpl-modal-title').text('编辑番外通用模板');
@@ -5583,7 +5664,18 @@ ${articlesHtml}
         $('#ssb-tpl-backdrop').addClass('open');
     }
 
-    function renderTemplateDeck() {
+    function renderLimit(rows, prefix, limit, anchor) {
+        if (rows.length <= limit || !anchor?.key) return limit;
+        for (const target of [anchor.key, anchor.after, anchor.before]) {
+            if (!target) continue;
+            const i = rows.findIndex(item => prefix + item.id === target);
+            if (i >= 0) return Math.max(limit, i + 20);
+        }
+        return limit;
+    }
+
+    let templateLimit = 48;
+    function renderTemplateDeck(anchor) {
         const cfg = getSettings();
         const opts = cfg.templateOptions;
 
@@ -5592,14 +5684,16 @@ ${articlesHtml}
         $('#ssb-tpl-opt-autocap').prop('checked', Boolean(opts.autoCapture)).closest('.ssb-inline-check').toggleClass('is-checked', Boolean(opts.autoCapture));
         $('#ssb-tpl-opt-vars').prop('checked', Boolean(opts.replaceVars)).closest('.ssb-inline-check').toggleClass('is-checked', Boolean(opts.replaceVars));
 
+        $('#ssb-tpl-opt-confirm').prop('checked', opts.confirmReplace !== false);
         const $container = $('#ssb-template-grid-wrap').empty();
+        const matching = filterPrompts(cfg.templates, promptFilter);
+        $('#ssb-toggle-tpl-deck').text('模板 ' + matching.length);
         if (!cfg.templates.length) {
             const $empty = $(`
                 <div class="ssb-export-tip" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
                     <span>还没有通用模板。放置常用番外框架后，点一下即可自动输入到酒馆聊天框。</span>
                     <div style="display:flex;gap:6px;">
                         <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-tpl-load-samples">载入示例模板</button>
-                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-tpl-empty-add">+ 新建模板</button>
                     </div>
                 </div>
             `);
@@ -5612,37 +5706,37 @@ ${articlesHtml}
                 renderPromptsPanel();
                 notify('success', '已载入 3 条示例通用模板');
             });
-            $empty.on('click', '#ssb-tpl-empty-add', () => openTemplateModal(null));
             $container.append($empty);
             return;
         }
 
         const $grid = $('<div class="ssb-template-grid"></div>');
-        cfg.templates.forEach((tpl) => {
+        if (!matching.length) $grid.append('<div class="ssb-empty">没有匹配的模板</div>');
+        templateLimit = renderLimit(matching, 't:', templateLimit, anchor);
+        matching.slice(0, templateLimit).forEach((tpl) => {
             const $card = $(`
                 <div class="ssb-tpl-chip-card" title="点击立即自动输入到酒馆聊天框">
                     <div class="ssb-tpl-head">
-                        <span class="ssb-tpl-name">${formatVarsPillHtml(tpl.title)}</span>
+                        <button type="button" class="ssb-tpl-name" data-op="fill" title="填入酒馆输入框">${formatVarsPillHtml(tpl.title)}</button>
                         <span class="ssb-tpl-ops">
                             <button type="button" class="ssb-tpl-op-btn" data-op="tocomp" title="送入下方三段式指令拼装台">拼</button>
                             <button type="button" class="ssb-tpl-op-btn" data-op="edit" title="编辑模板">编</button>
                             <button type="button" class="ssb-tpl-op-btn" data-op="del" title="删除模板">删</button>
                         </span>
                     </div>
-                    <div class="ssb-tpl-preview">${formatVarsPillHtml(tpl.content)}</div>
+                    ${promptTagsHtml(tpl)}
+                    <div class="ssb-tpl-preview">${formatVarsPillHtml(tpl.content.slice(0, 250))}</div>
                 </div>
             `);
 
             $card.on('click', (e) => {
-                if ($(e.target).closest('.ssb-tpl-ops').length) return;
+                if ($(e.target).closest('button').length) return;
                 applyTemplateToChatInput(tpl);
             });
+            $card.on('click', '[data-op="fill"]', () => applyTemplateToChatInput(tpl));
             $card.on('click', '[data-op="tocomp"]', (e) => {
                 e.stopPropagation();
-                cfg.composer.draftCore = tpl.content;
-                saveGlobalSettings();
-                renderComposerSection();
-                notify('info', `已将「${tpl.title}」载入三段式拼装台中段`);
+                sendToComposer(tpl);
             });
             $card.on('click', '[data-op="edit"]', (e) => {
                 e.stopPropagation();
@@ -5656,8 +5750,13 @@ ${articlesHtml}
                 saveGlobalSettings();
                 renderPromptsPanel();
             });
-            $grid.append($card);
+            $grid.append($card.attr('data-ssb-entry', 't:' + tpl.id));
         });
+        if (templateLimit < matching.length) {
+            $('<button type="button" class="ssb-btn" id="ssb-templates-more">').appendTo($grid)
+                .text('继续显示 · 剩余 ' + (matching.length - templateLimit) + ' 个模板')
+                .on('click', () => { templateLimit += 48; renderPromptsPanel(); });
+        }
         $container.append($grid);
     }
 
@@ -5684,13 +5783,13 @@ ${articlesHtml}
         $('#ssb-comp-suffix-text').val(comp.draftSuffix || '');
         syncComposerCoreVarPreview();
 
-        // 前段约束：收口为点击式标签按钮（点击打开抽屉选择/编辑/新增/删除）
+        // 前段约束：收口为点击式积木按钮（点击打开抽屉选择/编辑/新增/删除）
         const activePrefix = comp.prefixBlocks.find((b) => comp.draftPrefix.trim() === b.content.trim());
         const $pChips = $('#ssb-comp-prefix-chips').empty();
         const $pBtn = $(`
             <button type="button" class="ssb-btn ssb-btn-sm ssb-compact-picker-btn" id="ssb-open-prefix-sheet">
                 ${iconSvg('tag', 'ssb-icon-xs')}
-                <span class="ssb-compact-picker-text">${activePrefix ? `标签：${escapeHtml(activePrefix.title)}` : `选择或编辑前段标签（${comp.prefixBlocks.length}）`}</span>
+                <span class="ssb-compact-picker-text">${activePrefix ? `积木：${escapeHtml(activePrefix.title)}` : `选择或编辑前段积木（${comp.prefixBlocks.length}）`}</span>
                 <span class="ssb-compact-picker-arrow">▾</span>
             </button>
         `);
@@ -5703,13 +5802,13 @@ ${articlesHtml}
         cfg.templates.forEach((t) => $corePick.append(`<option value="tpl::${escapeHtml(t.id)}">[模板] ${escapeHtml(t.title)}</option>`));
         cfg.prompts.forEach((p) => $corePick.append(`<option value="pr::${escapeHtml(p.id)}">[专项] ${escapeHtml(p.title)}</option>`));
 
-        // 后段约束：收口为点击式标签按钮
+        // 后段约束：收口为点击式积木按钮
         const activeSuffix = comp.suffixBlocks.find((b) => comp.draftSuffix.trim() === b.content.trim());
         const $sChips = $('#ssb-comp-suffix-chips').empty();
         const $sBtn = $(`
             <button type="button" class="ssb-btn ssb-btn-sm ssb-compact-picker-btn" id="ssb-open-suffix-sheet">
                 ${iconSvg('tag', 'ssb-icon-xs')}
-                <span class="ssb-compact-picker-text">${activeSuffix ? `标签：${escapeHtml(activeSuffix.title)}` : `选择或编辑后段标签（${comp.suffixBlocks.length}）`}</span>
+                <span class="ssb-compact-picker-text">${activeSuffix ? `积木：${escapeHtml(activeSuffix.title)}` : `选择或编辑后段积木（${comp.suffixBlocks.length}）`}</span>
                 <span class="ssb-compact-picker-arrow">▾</span>
             </button>
         `);
@@ -5727,12 +5826,12 @@ ${articlesHtml}
         const draftKey = isPrefix ? 'draftPrefix' : 'draftSuffix';
         const enableKey = isPrefix ? 'enablePrefix' : 'enableSuffix';
 
-        $('#ssb-comp-blocks-title').text(isPrefix ? '前段约束标签管理' : '后段约束标签管理');
+        $('#ssb-comp-blocks-title').text(isPrefix ? '前段约束积木管理' : '后段约束积木管理');
         const renderList = () => {
             const $body = $('#ssb-comp-blocks-body').empty();
             const list = comp[blocksKey] || [];
             if (!list.length) {
-                $body.append('<div class="ssb-empty" style="padding:18px 8px;">暂无约束标签，可点击上方「+ 新增标签」创建</div>');
+                $body.append('<div class="ssb-empty" style="padding:18px 8px;">暂无约束积木，可点击上方「+ 新增积木」创建</div>');
                 return;
             }
             list.forEach((b) => {
@@ -5744,13 +5843,13 @@ ${articlesHtml}
                             <div style="display:inline-flex;gap:4px;flex-shrink:0;">
                                 <button type="button" class="ssb-btn ssb-btn-sm ${isCur ? 'ssb-btn-primary' : 'ssb-btn-soft'}" data-bact="use">${isCur ? '使用中' : '选用'}</button>
                                 <button type="button" class="ssb-btn ssb-btn-sm" data-bact="edit" title="编辑名称与内容">${iconSvg('edit', 'ssb-icon-xs')}</button>
-                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-bact="del" title="删除标签">${iconSvg('trash', 'ssb-icon-xs')}</button>
+                                <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-bact="del" title="删除积木">${iconSvg('trash', 'ssb-icon-xs')}</button>
                             </div>
                         </div>
                         <div class="ssb-comp-block-preview">${escapeHtml((b.content || '').slice(0, 90))}${(b.content || '').length > 90 ? '…' : ''}</div>
                         <div class="ssb-comp-block-editor" style="display:none;">
-                            <input class="ssb-input ssb-blk-edit-title" value="${escapeHtml(b.title)}" placeholder="标签名称" />
-                            <textarea class="ssb-textarea ssb-blk-edit-content" rows="3" placeholder="标签内容">${escapeHtml(b.content || '')}</textarea>
+                            <input class="ssb-input ssb-blk-edit-title" value="${escapeHtml(b.title)}" placeholder="积木名称" />
+                            <textarea class="ssb-textarea ssb-blk-edit-content" rows="3" placeholder="积木内容">${escapeHtml(b.content || '')}</textarea>
                             <div class="ssb-tool-row">
                                 <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary ssb-blk-save-btn">保存</button>
                                 <button type="button" class="ssb-btn ssb-btn-sm ssb-blk-cancel-btn">取消</button>
@@ -5774,14 +5873,14 @@ ${articlesHtml}
                 $item.on('click', '.ssb-blk-save-btn', () => {
                     const nt = $item.find('.ssb-blk-edit-title').val().trim();
                     const nc = $item.find('.ssb-blk-edit-content').val();
-                    if (!nt || !nc.trim()) return notify('warning', '标签名称与内容不能为空');
+                    if (!nt || !nc.trim()) return notify('warning', '积木名称与内容不能为空');
                     b.title = nt;
                     b.content = nc;
                     if (isCur) comp[draftKey] = nc;
                     saveGlobalSettings();
                     renderComposerSection();
                     renderList();
-                    notify('success', '约束标签已更新');
+                    notify('success', '约束积木已更新');
                 });
                 $item.on('click', '[data-bact="del"]', () => {
                     comp[blocksKey] = comp[blocksKey].filter((x) => x.id !== b.id);
@@ -5794,9 +5893,9 @@ ${articlesHtml}
         };
 
         $('#ssb-comp-blocks-add').off('click').on('click', () => {
-            const title = prompt(`新增${isPrefix ? '前段' : '后段'}约束标签 — 名称：`, isPrefix ? '新前段约束' : '新后段约束');
+            const title = prompt(`新增${isPrefix ? '前段' : '后段'}约束积木 — 名称：`, isPrefix ? '新前段约束' : '新后段约束');
             if (!title || !title.trim()) return;
-            const content = prompt('请输入该约束标签的正文内容：', comp[draftKey] || '');
+            const content = prompt('请输入该约束积木的正文内容：', comp[draftKey] || '');
             if (content === null || !content.trim()) return;
             comp[blocksKey].push({
                 id: `${isPrefix ? 'pfx' : 'sfx'}_${Date.now().toString(36)}`,
@@ -5806,115 +5905,189 @@ ${articlesHtml}
             saveGlobalSettings();
             renderComposerSection();
             renderList();
-            notify('success', '已新增约束标签');
+            notify('success', '已新增约束积木');
         });
 
         renderList();
         $('#ssb-comp-blocks-backdrop').addClass('open');
     }
 
-    function renderPromptsPanel() {
-        const link = pendingPromptLink();
-        renderTemplateDeck();
-        renderComposerSection();
+    let promptFilter = normalizeFilter();
+    let promptResults = [], promptLimit = 80;
+    const promptView = createPromptView({
+        account: () => library.blocked ? '' : library.account,
+        load: () => readPref('promptView', null),
+        save: view => writePref('promptView', view),
+        filters: () => ({ ...promptFilter }),
+        setFilters: f => { promptFilter = normalizeFilter(f); },
+    });
 
-        const cfg = getSettings();
-        const $cards = $('#ssb-prompt-cards').empty();
-
-        if (state.editingPromptId) {
-            $('#ssb-prompt-save-btn').text('保存指令修改');
-            $('#ssb-prompt-cancel-btn').show();
-        } else {
-            $('#ssb-prompt-save-btn').text('添加到指令库');
-            $('#ssb-prompt-cancel-btn').hide();
+    function ensurePromptIds(rows, prefix) {
+        const used = new Set();
+        for (const row of rows) {
+            let id = String(row.id ?? '');
+            if (!id || used.has(id)) {
+                const base = prefix + fingerprint([row.title, row.content]);
+                let n = 0;
+                id = base;
+                while (used.has(id)) id = base + '_' + (++n);
+            }
+            if (row.id !== id) row.id = id;
+            used.add(id);
         }
+    }
 
-        if (!cfg.prompts.length) {
-            previewPrompts();
-            $cards.html(`<div class="ssb-empty">专项指令库为空<br/>可在阅读番外时点击「入库指令」一键沉淀历史好指令，或在左侧粘贴新建。</div>`);
+    function applyPromptFilter(next) {
+        promptFilter = normalizeFilter(next);
+        pChecked.clear();
+        renderPromptsPanel(true);
+    }
+
+    function promptTagsHtml(item) {
+        const names = tagsOf(item.tags);
+        if (!names.length) return '';
+        const pills = names.slice(0, 2).map(name => '<button class="ssb-btn ssb-btn-sm" type="button" data-ptag="' +
+            escapeHtml(name) + '">' + escapeHtml(name) + '</button>').join('');
+        const extra = names.length > 2 ? '<button type="button" class="ssb-btn ssb-btn-sm" data-all-tags="' +
+            escapeHtml(names.join('、')) + '">+' + (names.length - 2) + '</button>' : '';
+        return '<div class="ssb-tag-suggestions">' + pills + extra + '</div>';
+    }
+
+    function sendToComposer(item) {
+        if (!item) return;
+        const comp = getSettings().composer;
+        if (comp.draftCore.trim() && comp.draftCore !== item.content && !confirm('将「' + item.title + '」替换组合台中段现有内容？')) {
+            $('#ssb-comp-core-picker').val('');
+            refreshCustomPickers();
             return;
         }
+        comp.draftCore = item.content;
+        saveGlobalSettings();
+        renderComposerSection();
+        $('#ssb-panel-prompts').removeClass('v-foldcomp');
+        $('#v-compdrop').text('收起');
+        $('#ssb-comp-core-text')[0]?.scrollIntoView({ block: 'nearest' });
+        tell('已载入组合台中段');
+    }
 
-        cfg.prompts.forEach((p) => {
+    function renderPromptsPanel(reset = false) {
+        const anchor = promptView.beforeRender(reset === true);
+        const cfg = getSettings();
+        ensurePromptIds(cfg.prompts, 'legacy_p_');
+        ensurePromptIds(cfg.templates, 'legacy_t_');
+        promptResults = filterPrompts(cfg.prompts, promptFilter);
+        const index = new Map(cfg.prompts.map((p, i) => [p, i]));
+        const link = pendingPromptLink();
+        const $cards = $('#ssb-prompt-cards').empty();
+        if (reset === true) { promptLimit = 80; templateLimit = 48; }
+        promptLimit = renderLimit(promptResults, 'p:', promptLimit, anchor);
+        if ($('#ssb-prompt-query').val() !== promptFilter.query) $('#ssb-prompt-query').val(promptFilter.query);
+        const active = promptFilter.untagged ? '无标签' : promptFilter.tags.length ? '标签 ' + promptFilter.tags.length : '标签';
+        $('#ssb-prompt-filter').text(active).toggleClass('ssb-btn-soft', !!(promptFilter.tags.length || promptFilter.untagged));
+        if (!$('#v-compdrop').length) {
+            $('#ssb-comp-drag-handle').prepend('<button class="ssb-btn ssb-btn-sm" id="v-compdrop" data-v="foldcomp">展开</button>');
+            $('.ssb-comp-actions').prepend(vb('preview','预览','book'), vb('copycombo','复制','copy'));
+            $('#ssb-panel-prompts').addClass('v-foldcomp');
+        }
+        renderTemplateDeck(anchor?.deck);
+        if (!reset) renderComposerSection();
+        const bar = $('#v-pbar').empty();
+        const heading = $('<div class="v-row">').appendTo(bar);
+        $('<strong>').text('指令库').appendTo(heading);
+        $('<span class="ssb-pcount">').text(promptResults.length + ' / ' + cfg.prompts.length).appendTo(heading);
+        heading.append(vb('batch',pBatch ? '完成' : '批量'), vb('new','新建','plus','ssb-btn-primary'));
+        if (link) {
+            const line = $('<div id="ssb-pending-link" class="v-row"><span></span><button type="button" class="ssb-btn ssb-btn-sm">取消关联</button></div>').appendTo(bar);
+            line.find('span').text('待抓取 · ' + link.title);
+            line.find('button').on('click', () => { clearPromptLinks(); tell('已取消关联，聊天输入框内容已保留'); });
+        }
+        if (promptFilter.tags.length || promptFilter.untagged) {
+            const badges = $('<div class="ssb-tag-suggestions">').appendTo(bar);
+            for (const tag of promptFilter.untagged ? ['无标签'] : promptFilter.tags) {
+                $('<button type="button" class="ssb-btn ssb-btn-sm">').text(tag + ' ×').appendTo(badges).on('click', () =>
+                    applyPromptFilter({ ...promptFilter, untagged: false, tags: promptFilter.tags.filter(t => t !== tag) }));
+            }
+            if (promptFilter.tags.length > 1) $('<span>').text(promptFilter.match === 'all' ? '同时包含' : '任一标签').appendTo(badges);
+        }
+        if (pBatch) {
+            $('<div class="v-row">').append(vb('checkall','全选结果'), vb('mass','替换正文'), vb('masstag','标签操作'),
+                $('<span id="v-count">').text('已选 ' + pChecked.size)).appendTo(bar);
+        }
+        if (!promptResults.length) {
+            $cards.append($('<div class="ssb-empty">').text(cfg.prompts.length ? '没有匹配指令' : '暂无指令，可点击「新建」或从阅读器入库。'));
+            if (promptFilter.query || promptFilter.tags.length || promptFilter.untagged) {
+                $('<button type="button" class="ssb-btn">清除筛选</button>').appendTo($cards).on('click', () => applyPromptFilter());
+            }
+        }
+        const fragment = document.createDocumentFragment();
+        for (const p of promptResults.slice(0, promptLimit)) {
             const isActive = link?.id != null && link.id === p.id;
-            const $card = $(`
-                <div class="ssb-card ssb-prompt-lib-card ${isActive ? 'active-card' : ''}">
-                    <div class="ssb-card-head">
-                        <div class="ssb-card-title">
-                            <span>${formatVarsPillHtml(p.title)}</span>
-                            ${isActive ? '<button type="button" class="ssb-badge-inline" title="取消关联">当前关联 ×</button>' : ''}
-                        </div>
-                    </div>
-                    <div class="ssb-prompt-card-toolbar">
-                        <div class="ssb-prompt-card-ops-left">
-                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" data-act="fill">填入</button>
-                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" data-act="tocomp">送入组合台</button>
-                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="copy">复制</button>
-                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="exp-one" title="单独导出此条指令">导出</button>
-                        </div>
-                        <div class="ssb-prompt-card-ops-right">
-                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="edit">编辑</button>
-                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-act="delete">删除</button>
-                        </div>
-                    </div>
-                    <div class="ssb-card-code">${formatVarsPillHtml(p.content)}</div>
-                </div>
-            `);
-
-            $card.find('.ssb-badge-inline').on('click', (event) => {
-                event.stopPropagation();
-                $('#ssb-pending-link button').trigger('click');
-            });
-            $card.on('click', '[data-act="fill"]', () => applyTemplateToChatInput(p));
-            $card.on('click', '[data-act="tocomp"]', () => {
-                cfg.composer.draftCore = p.content;
-                saveGlobalSettings();
-                renderComposerSection();
-                notify('info', `已将「${p.title}」载入三段式拼装台中段`);
-            });
-            $card.on('click', '[data-act="copy"]', async () => {
-                const ok = await copyText(p.content);
-
-
-
-                notify(ok ? 'success' : 'error', ok ? '已复制指令' : '复制失败');
-            });
-            $card.on('click', '[data-act="exp-one"]', () => {
-                const json = JSON.stringify({ type: 'SideStoryBox_Prompts', prompts: [p] }, null, 2);
-                triggerSmartDownloadOrShare(`指令_${sanitizeFilename(p.title)}.json`, json, 'application/json;charset=utf-8', p.title);
-            });
-            $card.on('click', '[data-act="totpl"]', () => {
-                cfg.templates.unshift({
-                    id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-                    title: p.title,
-                    content: p.content,
-                });
-                saveGlobalSettings();
-                renderPromptsPanel();
-                notify('success', '已添加到上方「番外通用模板」');
-            });
-            $card.on('click', '[data-act="edit"]', () => {
-                state.editingPromptId = p.id;
-                $('#ssb-prompt-title-input').val(p.title);
-                $('#ssb-prompt-content-input').val(p.content);
+            const card = $('<div class="ssb-card ssb-prompt-lib-card">').attr({
+                'data-idx': index.get(p), 'data-ssb-entry': 'p:' + p.id,
+            }).toggleClass('active-card', isActive);
+            const head = $('<div class="ssb-card-head">').appendTo(card);
+            if (pBatch) {
+                $('<input type="checkbox" aria-label="选择此条">').prop('checked', pChecked.has(p.id)).on('change', function () {
+                    if (this.checked) pChecked.add(p.id); else pChecked.delete(p.id);
+                    $('#v-count').text('已选 ' + pChecked.size);
+                }).appendTo(head);
+            }
+            $('<button type="button" class="ssb-card-title ssb-ptitle" data-v="edit">').html(formatVarsPillHtml(p.title)).appendTo(head);
+            head.append(promptTagsHtml(p));
+            const expanded = anchor?.expanded?.includes('p:' + p.id);
+            const text = !expanded && p.content.length > 380 ? p.content.slice(0, 380) + '…' : p.content;
+            $('<div role="button" tabindex="0" class="ssb-card-code" data-v="details" title="展开或收起全文">')
+                .html(formatVarsPillHtml(text)).attr('aria-expanded', String(!!expanded)).appendTo(card);
+            const actions = $('<div class="ssb-prompt-card-toolbar">').appendTo(card);
+            actions.append('<button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" data-act="fill">填入</button>',
+                vb('edit','编辑'), '<button type="button" class="ssb-btn ssb-btn-sm" data-act="tocomp">组合</button>',
+                '<button type="button" class="ssb-btn ssb-btn-sm" data-act="copy">复制</button>', vb('pmore','更多'));
+            fragment.append(card[0]);
+        }
+        $cards.append(fragment);
+        if (promptResults.length > promptLimit) {
+            $('<button type="button" id="ssb-prompts-more" class="ssb-btn">').text('继续显示 · 剩余 ' +
+                (promptResults.length - promptLimit) + ' 条').appendTo($cards).on('click', () => {
+                promptLimit += 80;
                 renderPromptsPanel();
             });
-            $card.on('click', '[data-act="delete"]', () => {
-                if (!confirm(`确定删除指令「${p.title}」吗？`)) return;
-                cfg.prompts = cfg.prompts.filter((item) => item.id !== p.id);
-                promptLinks = promptLinks.filter(link => link.id !== p.id);
-                if (state.editingPromptId === p.id) {
-                    state.editingPromptId = null;
-                    $('#ssb-prompt-title-input').val('');
-                    $('#ssb-prompt-content-input').val('');
-                }
-                saveGlobalSettings();
-                renderPromptsPanel();
-            });
+        }
+        promptView.afterRender();
+    }
 
-            $cards.append($card);
+    function bindPromptControls() {
+        $('#ssb-prompt-query').on('input compositionend', function (event) {
+            if (event.originalEvent?.isComposing || this.value === promptFilter.query) return;
+            applyPromptFilter({ ...promptFilter, query: this.value });
         });
-        previewPrompts();
+        $('#ssb-prompt-filter').on('click', () => editPromptFilters({
+            config: getSettings(), filter: promptFilter, dialog: vbox, close: vclose, notify: tell,
+            save: saveGlobalSettings, apply: applyPromptFilter,
+        }));
+        $('#ssb-panel-prompts').on('click', '[data-ptag],[data-all-tags]', function (e) {
+            e.stopPropagation();
+            if (this.dataset.allTags) {
+                vbox('全部标签', '<div class="v-text">' + escapeHtml(this.dataset.allTags) + '</div>');
+            } else applyPromptFilter({ ...promptFilter, tags: [this.dataset.ptag], untagged: false });
+        });
+        $('#ssb-prompt-cards').on('keydown', '[data-v=details]', function (e) {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.click(); }
+        }).on('click', '[data-act]', async function () {
+            const p = getSettings().prompts[this.closest('[data-idx]').dataset.idx];
+            if (!p) return;
+            if (this.dataset.act === 'fill') applyTemplateToChatInput(p);
+            else if (this.dataset.act === 'tocomp') sendToComposer(p);
+            else if (this.dataset.act === 'copy') tell(await copyText(p.content) ? '已复制指令' : '复制失败');
+        });
+        $('#ssb-prompt-options-btn').on('click', function () {
+            const pane = document.getElementById('ssb-prompt-options');
+            pane.hidden = !pane.hidden;
+            this.setAttribute('aria-expanded', String(!pane.hidden));
+        });
+        $('#ssb-tpl-opt-confirm').on('change', function () {
+            getSettings().templateOptions.confirmReplace = this.checked;
+            saveGlobalSettings();
+        });
     }
 
     function openRegexCleanSheet(onApply) {
@@ -6078,17 +6251,23 @@ ${articlesHtml}
         $('#ssb-rx-replace-group').css('display', 'flex');
     }
 
+    const collapsedGroups = new Set();
+    let editingRuleDirty = false;
+
     function renderRegexPanel() {
         syncRegexModeFields();
         const cfg = getSettings();
         $('#ssb-opt-st-native-render').prop('checked', cfg.appearance.useSTNativeRender !== false);
 
         // 填充左侧表单所属分组选择器
+        const draftGroup = editingRuleDirty ? $('#ssb-rx-group-select').val() : null;
         const $grpSelect = $('#ssb-rx-group-select').empty();
         cfg.regexGroups.forEach((g) => {
             $grpSelect.append(`<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`);
         });
-        if (state.editingRegexId) {
+        if (draftGroup && cfg.regexGroups.some(group => group.id === draftGroup)) {
+            $grpSelect.val(draftGroup);
+        } else if (state.editingRegexId) {
             const editingRule = cfg.regexRules.find((r) => r.id === state.editingRegexId);
             if (editingRule && editingRule.groupId) {
                 $grpSelect.val(editingRule.groupId);
@@ -6117,6 +6296,7 @@ ${articlesHtml}
         $grpPickerBtn.on('click', openRegexGroupsSheet);
         $groupTabs.append($grpPickerBtn);
 
+        const expanded = new Set($('#ssb-regex-cards .v-expanded').toArray().map(el => el.dataset.rule));
         const $cards = $('#ssb-regex-cards').empty();
 
         if (state.editingRegexId) {
@@ -6127,20 +6307,25 @@ ${articlesHtml}
             $('#ssb-rx-cancel-btn').hide();
         }
 
-        const visibleRules =
-            state.viewingRegexGroupId === '__ALL__'
-                ? cfg.regexRules
-                : cfg.regexRules.filter((r) => r.groupId === state.viewingRegexGroupId);
-
-        if (!visibleRules.length) {
-            $cards.html(`<div class="ssb-empty">当前分组暂无独立正则规则<br/>可在左侧添加规则、导入酒馆正则 JSON，或点击上方「↺ 恢复默认规则」。</div>`);
+        const query = ($('#ssb-rx-query').val() || '').trim().normalize('NFKC').toLowerCase();
+        const groups = new Map(cfg.regexGroups.map(group => [group.id, group]));
+        const indexed = new Map();
+        const buckets = new Map();
+        cfg.regexRules.forEach((rule, i) => {
+            if (viewingGrp && viewingGrp.id !== rule.groupId) return;
+            if (query && ![rule.name, rule.pattern, groups.get(rule.groupId)?.name, ...tagsOf(rule.tags)]
+                .some(value => String(value || '').normalize('NFKC').toLowerCase().includes(query))) return;
+            if (!buckets.has(rule.groupId)) buckets.set(rule.groupId, []);
+            buckets.get(rule.groupId).push(rule);
+            indexed.set(rule, i);
+        });
+        if (!indexed.size) {
+            $cards.append($('<div class="ssb-empty">').text(query ? '没有匹配的正则规则' : '此分组暂无规则，可新建或导入。'));
             return;
         }
 
-        const groupMap = new Map(cfg.regexGroups.map((g) => [g.id, g]));
-
         const renderSingleRuleCard = (rule, grp) => {
-            const globalIdx = cfg.regexRules.indexOf(rule);
+            const globalIdx = indexed.get(rule);
             const isEffectivelyOn = rule.enabled && grp?.enabled !== false;
 
             const modeBadge =
@@ -6170,14 +6355,18 @@ ${articlesHtml}
                             <span class="ssb-badge-soft">/${escapeHtml(rule.flags || 'gi')}</span>
                         </div>
                         <div class="ssb-card-actions">
-                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="up" ${globalIdx <= 0 ? 'disabled' : ''}>↑</button>
-                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="down" ${globalIdx >= cfg.regexRules.length - 1 ? 'disabled' : ''}>↓</button>
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="edit">编辑</button>
-                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="clone">复制</button>
-                            <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-act="delete">删除</button>
+                            <button type="button" class="ssb-btn ssb-btn-sm" data-act="expand" aria-expanded="false">详情</button>
                         </div>
                     </div>
-                    <div class="v-tags">${(Array.isArray(rule.tags) ? rule.tags : []).map((t) => `<i>${escapeHtml(t)}</i>`).join("")}</div>
+                    <div class="ssb-rx-extra">
+                        <span>执行顺序 ${globalIdx + 1} / ${cfg.regexRules.length}</span>
+                        <button type="button" class="ssb-btn ssb-btn-sm" data-act="up" ${globalIdx <= 0 ? 'disabled' : ''}>提前</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" data-act="down" ${globalIdx >= cfg.regexRules.length - 1 ? 'disabled' : ''}>推后</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" data-act="clone">复制</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" data-act="delete">删除</button>
+                    </div>
+                    <div class="v-tags">${tagsOf(rule.tags).map((t) => `<i>${escapeHtml(t)}</i>`).join("")}</div>
                     <div class="ssb-rx-field-label">查找正则</div>
                     <div class="ssb-card-code">${escapeHtml(rule.pattern)}</div>
                     ${replacePreview}
@@ -6185,6 +6374,16 @@ ${articlesHtml}
                 </div>
             `);
 
+            $card.attr('data-rule', rule.id);
+            const expand = on => {
+                $card.toggleClass('v-expanded', on);
+                $card.find('[data-act=expand]').attr('aria-expanded', String(on)).text(on ? '收起' : '详情');
+            };
+            expand(expanded.has(String(rule.id)));
+            $card.on('click', '.ssb-card-head', function (event) {
+                if ($(event.target).closest('label,input,button:not([data-act=expand])').length) return;
+                expand(!$card.hasClass('v-expanded'));
+            });
             $card.on('change', '[data-act="toggle"]', function () {
                 rule.enabled = $(this).is(':checked');
                 saveGlobalSettings();
@@ -6204,9 +6403,12 @@ ${articlesHtml}
             });
             $card.on('click', '[data-act="clone"]', () => { cfg.regexRules.push({ ...rule, id: 'rx_' + Date.now(), name: rule.name + ' · 副本', enabled: false }); saveGlobalSettings(); renderRegexPanel(); tell('已复制为停用规则'); });
             $card.on('click', '[data-act="edit"]', () => {
+                if (editingRuleDirty && !confirm('当前规则的修改还没有保存。放弃这些修改并重新载入？')) return;
+                editingRuleDirty = false;
                 state.editingRegexId = rule.id;
+                $('#v-rxedit').text('收起编辑器').attr('aria-expanded', 'true');
                 $('#ssb-rx-name').val(rule.name);
-                $('#v-rxtags').val((rule.tags || []).join('，')); $('#ssb-panel-regex').addClass('v-rxedit'); setTimeout(() => document.querySelector('#ssb-rx-name')?.scrollIntoView({ block: 'center' }), 30);
+                setTagInput('#v-rxtags',rule.tags); $('#ssb-panel-regex').addClass('v-rxedit'); setTimeout(() => document.querySelector('#ssb-rx-name')?.scrollIntoView({ block: 'center' }), 30);
                 $('#ssb-rx-group-select').val(rule.groupId);
                 $('#ssb-rx-pattern').val(rule.pattern);
                 $('#ssb-rx-flags').val(rule.flags || 'gi');
@@ -6235,7 +6437,7 @@ ${articlesHtml}
                 : cfg.regexGroups.filter((g) => g.id === state.viewingRegexGroupId);
 
         groupsToShow.forEach((grp) => {
-            const grpRules = visibleRules.filter((r) => r.groupId === grp.id);
+            const grpRules = buckets.get(grp.id) || [];
             if (!grpRules.length && state.viewingRegexGroupId === '__ALL__' && groupsToShow.length > 1) return;
             const $grpBox = $(`
                 <details class="ssb-rx-group-card" open>
@@ -6255,6 +6457,11 @@ ${articlesHtml}
                     <div class="ssb-rx-group-body"></div>
                 </details>
             `);
+            $grpBox.prop('open', !!query || !collapsedGroups.has(grp.id)).on('toggle', function () {
+                if (!this.isConnected || query) return;
+                if (this.open) collapsedGroups.delete(grp.id);
+                else collapsedGroups.add(grp.id);
+            });
             $grpBox.find('[data-grp-toggle]').on('click', (e) => e.stopPropagation()).on('change', function () {
                 grp.enabled = $(this).is(':checked');
                 saveGlobalSettings();
@@ -6322,7 +6529,7 @@ ${articlesHtml}
                 });
                 $row.on('click', '[data-gact="solo"]', () => {
                     cfg.regexGroups.forEach((g) => (g.enabled = g.id === grp.id));
-                    state.readerRegexOverride = '__ACTIVE__';
+                    state.readerOverrides.clear();
                     saveGlobalSettings();
                     renderRegexPanel();
                     renderGroupsList();
@@ -6366,8 +6573,13 @@ ${articlesHtml}
     }
 
     function resetRegexForm() {
+        editingRuleDirty = false;
+        $('#ssb-panel-regex').removeClass('v-rxedit');
+        $('#v-rxedit').text('新建规则 / 测试').attr('aria-expanded', 'false');
+        $('#ssb-rx-test-output').empty();
+        $('#ssb-rx-test-preview').empty().hide();
         $('#ssb-rx-name').val('');
-        $('#v-rxtags').val('');
+        setTagInput('#v-rxtags',[]);
         $('#ssb-rx-pattern').val('');
         $('#ssb-rx-flags').val('gi');
         $('#ssb-rx-mode').val('fold');
@@ -6378,7 +6590,7 @@ ${articlesHtml}
     }
 
     function renderAll() {
-        $('#ssb-shelf-count').text(`${state.stories.length} 卷`);
+        if (library.blocked) return;
         syncCaptureUI();
         applyAppearance();
 
@@ -6386,7 +6598,6 @@ ${articlesHtml}
         $(`.ssb-tab[data-tab="${state.activeTab}"]`).addClass('active');
         $('.ssb-panel').removeClass('active');
         $(`#ssb-panel-${state.activeTab}`).addClass('active');
-        $('#ssb-shelf-view-pills').toggle(state.activeTab === 'stories');
         updateModalReadingClasses();
 
         if (state.activeTab === 'stories') {
@@ -6418,6 +6629,8 @@ ${articlesHtml}
     }
 
     function setWorkspace(active) {
+        if (library.blocked) return;
+        promptView.snapshot(true);
         if (active && state.desktopFullscreen) setDesktopReaderFullscreen(false);
         keepPosition();
         workspace.active = active;
@@ -6428,6 +6641,7 @@ ${articlesHtml}
         $('body').toggleClass('ssb-lock-scroll', !active);
         fitWorkspace();
         revive();
+        promptView.settle();
     }
 
     function setupWorkspace() {
@@ -6452,6 +6666,7 @@ ${articlesHtml}
             .hide().appendTo('body').on('click', () => setWorkspace(true));
         $('#ssb-work-close').on('click', closeModal);
         $('#ssb-work-min').on('click', () => {
+            promptView.snapshot(true);
             stopAutoScroll();
             $('#ssb-modal-overlay').removeClass('open');
             $('#ssb-work-restore').show();
@@ -6507,11 +6722,13 @@ ${articlesHtml}
     }
 
     async function openModal(tab) {
+        if (library.blocked) return notify('warning', '登录账户已变化，请刷新酒馆页面');
         if (state.floatReader.open) closeFloatingReader();
         if (workspace.active) {
             setWorkspace(false);
             if (!tab || tab === state.activeTab || state.editingStory) return;
         }
+        if (tab && tab !== state.activeTab) promptView.leave();
         if (tab) state.activeTab = tab;
         const refresh = !sync.legacy && !state.editingStory && !sync.busy && state.activeTab === 'stories'
             ? loadGlobalShelf() : null;
@@ -6674,7 +6891,7 @@ ${articlesHtml}
         $('#ssb-expand-editor-backdrop').addClass('open');
         setTimeout(() => {
             const ed = document.getElementById('ssb-exp-ed-textarea');
-            if (ed) {
+            if (ed && ed.offsetWidth && taEl === expandEditorTargetEl) {
                 ed.focus();
                 ed.setSelectionRange(ed.value.length, ed.value.length);
             }
@@ -6687,11 +6904,16 @@ ${articlesHtml}
             $(expandEditorTargetEl).val(nextVal).trigger('input').trigger('change');
             expandEditorTargetEl.dispatchEvent(new Event('input', { bubbles: true }));
         }
+        const target = expandEditorTargetEl;
         expandEditorTargetEl = null;
         $('#ssb-expand-editor-backdrop').removeClass('open');
+        if (target?.isConnected) target.focus({ preventScroll: true });
     }
 
     function closeModal() {
+        completion.cancel();
+        promptView.leave();
+        closeExportSheet();
         sync.render++;
         flushAllProgress();
         workspace.active = false;
@@ -6914,7 +7136,7 @@ ${articlesHtml}
             const $extDrawer = $(`
                 <div class="inline-drawer" id="ssb-ext-drawer">
                     <div class="inline-drawer-toggle inline-drawer-header">
-                        <b>番外录 (SideStory Box v4.0.0)</b>
+                        <b>番外录 (SideStory Box v${VERSION})</b>
                         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                     </div>
                     <div class="inline-drawer-content">
@@ -7145,8 +7367,8 @@ ${articlesHtml}
                 <div class="ssb-float-body" id="ssb-float-body"></div>
                 <div class="ssb-float-footer">
                     <div style="display:flex;gap:4px;">
-                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-prev-story">${iconSvg('chevronLeft', 'ssb-icon-xs')}<span>上篇</span></button>
-                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-next-story"><span>下篇</span>${iconSvg('chevronRight', 'ssb-icon-xs')}</button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-prev-story">${iconSvg('chevronLeft', 'ssb-icon-xs')}<span>上一篇</span></button>
+                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-float-next-story"><span>下一篇</span>${iconSvg('chevronRight', 'ssb-icon-xs')}</button>
                     </div>
                     <span id="ssb-float-progress-label">进度 0%</span>
                 </div>
@@ -7190,10 +7412,10 @@ ${articlesHtml}
 
         const exportFormatsHtml = EXPORT_FORMATS.map(
             (f) => `
-            <div class="ssb-format-opt" data-fmt="${f.id}">
+            <button type="button" class="ssb-format-opt" data-fmt="${f.id}">
                 <div class="ssb-format-name">${f.name}</div>
                 <div class="ssb-format-desc">${f.desc}</div>
-            </div>`
+            </button>`
         ).join('');
 
         // 4. 主模态窗口
@@ -7345,7 +7567,7 @@ ${articlesHtml}
                             <div class="ssb-pop-section" id="ssb-exp-story-picker-sec" style="display:none;">
                                 <details class="ssb-exp-picker-details" open>
                                     <summary class="ssb-exp-picker-summary">
-                                        <span>选择导出篇目</span>
+                                        <span>选择篇目 · 从早到晚</span>
                                         <span class="ssb-badge-soft" id="ssb-exp-selected-summary">已选 0 / 0 卷</span>
                                     </summary>
                                     <div class="ssb-tool-row" style="margin:8px 0 6px;">
@@ -7370,9 +7592,17 @@ ${articlesHtml}
                                     <input type="checkbox" class="ssb-switch-input" id="ssb-exp-opt-clean" />
                                 </label>
                                 <label class="ssb-custom-color-row">
-                                    <span>精装网页 (.html) 保留状态栏与正则美化</span>
+                                    <span>保留正则卡片内容</span>
                                     <input type="checkbox" class="ssb-switch-input" id="ssb-exp-opt-keep-render" checked />
                                 </label>
+                            </div>
+                            <div class="ssb-pop-section">
+                                <label class="ssb-custom-color-row">
+                                    <span>沿用当前阅读配色（关闭时跟随系统）</span>
+                                    <input type="checkbox" class="ssb-switch-input" id="ssb-exp-opt-palette" />
+                                </label>
+                                <div class="ssb-data-note" id="ssb-exp-info"></div>
+                                <div class="ssb-data-note" id="ssb-exp-status" role="status"></div>
                             </div>
                             <div class="ssb-export-actions">
                                 <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-exp-btn-download">${iconSvg('download')}<span>下载文档到本地</span></button>
@@ -7405,6 +7635,7 @@ ${articlesHtml}
                                 </div>
                                 <div id="ssb-sync-status" role="status"></div>
                                 <div id="ssb-sync-message" role="status" aria-live="polite"></div>
+                                <a id="ssb-previous-backup" style="display:none">下载恢复前的配置与草稿（关闭前保存）</a>
                                 <a id="ssb-save-again" style="display:none">未弹出下载？点此保存刚生成的文件</a>
                                 <div id="ssb-pending-zone" style="display:none">
                                     <div class="ssb-tool-row">
@@ -7426,10 +7657,12 @@ ${articlesHtml}
                                 </div>
                             </div>
                             <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>服务端完整备份 · 含正文、阅读进度、标签、指令与正则</span></div>
-                                <div class="ssb-data-note">酒馆清理「未引用文件」时请保留所有 <code>ssb4-</code> 文件。清理前请下载备份。</div>
+                                <div class="ssb-pop-label"><span>番外录备份 · 可在新设备导入</span></div>
+                                <div class="ssb-data-note">完整 JSON 含正文、指令、阅读记录和本机草稿，请妥善保管。清理酒馆文件时请保留 <code>ssb4-</code> 和 <code>ssbread-</code> 开头的文件。</div>
                                 <div class="ssb-tool-row">
                                     <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-bk-download">${iconSvg('download')}<span>下载完整 JSON</span></button>
+                                    <button type="button" class="ssb-btn" id="ssb-bk-save-as">完整另存为</button>
+                                    <button type="button" class="ssb-btn" id="ssb-bk-select">选择内容导出</button>
                                     <button type="button" class="ssb-btn ssb-flex-1" id="ssb-bk-copy-json">${iconSvg('copy')}<span>复制全量 JSON</span></button>
                                 </div>
                             </div>
@@ -7448,13 +7681,16 @@ ${articlesHtml}
                             <div class="ssb-pop-section">
                                 <div class="ssb-pop-label"><span>导入恢复 · 支持旧版及 FanwaiLu</span></div>
                                 <label class="ssb-data-option"><input type="checkbox" id="ssb-restore-settings" checked />合并指令、模板、标签和正则</label>
-                                <label class="ssb-data-option"><input type="checkbox" id="ssb-restore-options" />恢复偏好并替换组合台草稿</label>
+                                <label class="ssb-data-option"><input type="checkbox" id="ssb-restore-options" />恢复偏好、本机历史并替换组合台草稿</label>
                                 <label class="ssb-data-option"><input type="checkbox" id="ssb-restore-deleted" />恢复备份中匹配的已删除篇目</label>
+                                <label class="ssb-data-option"><input type="checkbox" id="ssb-restore-skip" />跳过酒馆已有编号（包括已删除记录）</label>
+                                <label class="ssb-data-option"><input type="checkbox" id="ssb-preflight" />仅校验并选择要导入的内容</label>
                                 <button type="button" class="ssb-btn" id="ssb-bk-pick-file">${iconSvg('folder')}<span>选择备份文件 (.json) 导入合并</span></button>
                                 <input type="file" id="ssb-backup-file-input" accept=".json,application/json,text/plain,*/*" style="display:none;" />
                                 <textarea class="ssb-textarea" id="ssb-bk-paste-input" rows="4" placeholder="或直接在此粘贴来自酒馆版 / 安卓版 / iOS版的备份 JSON 文本…"></textarea>
-                                <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-bk-paste-import">解析并合并恢复</button>
+                                <button type="button" class="ssb-btn ssb-btn-primary" id="ssb-bk-paste-import">预览并合并</button>
                             </div>
+                            <fieldset class="ssb-pop-section" id="ssb-bk-choices" hidden></fieldset>
                         </div>
                     </div>
 
@@ -7505,6 +7741,7 @@ ${articlesHtml}
                                     <span class="ssb-var-chip" data-var="{{user}}">+ {{user}} 用户名</span>
                                     <span class="ssb-var-chip" data-var="{{cursor}}">+ {{cursor}} 光标定位</span>
                                 </div>
+                                <input class="ssb-input" id="ssb-tpl-tags" placeholder="标签，用逗号分隔" aria-label="模板标签" />
                                 <textarea class="ssb-textarea" id="ssb-tpl-content-input" rows="7" placeholder="输入通用番外指令框架..."></textarea>
                             </div>
                             <div class="ssb-tool-row">
@@ -7609,13 +7846,13 @@ ${articlesHtml}
                         </div>
                     </div>
 
-                    <!-- 浮层 11：组合台前段/后段约束标签管理抽屉 -->
+                    <!-- 浮层 11：组合台前段/后段约束积木管理抽屉 -->
                     <div class="ssb-subsheet-backdrop" id="ssb-comp-blocks-backdrop">
                         <div class="ssb-subsheet-card">
                             <div class="ssb-subsheet-head">
-                                <span class="ssb-subsheet-title" id="ssb-comp-blocks-title">约束标签管理</span>
+                                <span class="ssb-subsheet-title" id="ssb-comp-blocks-title">约束积木管理</span>
                                 <div style="display:inline-flex;gap:6px;">
-                                    <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-comp-blocks-add">+ 新增标签</button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-soft" id="ssb-comp-blocks-add">+ 新增积木</button>
                                     <button type="button" class="ssb-close-btn" id="ssb-comp-blocks-close">${iconSvg('close')}</button>
                                 </div>
                             </div>
@@ -7683,17 +7920,8 @@ ${articlesHtml}
                                             <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-trigger" title="标签筛选与分类管理">${iconSvg('tag', 'ssb-icon-xs')}</button>
                                             <div class="ssb-multifilter-dropdown" id="ssb-multifilter-dropdown"></div>
                                         </div>
-                                        <input class="ssb-input" id="ssb-search-input" placeholder="搜索番外标题、角色或标签..." />
-                                        <div class="ssb-view-seg-switch" id="ssb-toggle-shelf-view" role="group" aria-label="切换书架或列表视图">
-                                            <button type="button" class="ssb-view-seg-btn active" data-vmode="hall" title="书籍卡片视图" aria-pressed="true">${iconSvg('grid', 'ssb-icon-xs')}</button>
-                                            <button type="button" class="ssb-view-seg-btn" data-vmode="split" title="详细列表视图" aria-pressed="false">${iconSvg('list', 'ssb-icon-xs')}</button>
-                                        </div>
-                                    </div>
-                                    <div class="ssb-shelf-quick-row ssb-shelf-quick-4">
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-manual-capture" title="立即抓取当前聊天的最新一条 AI 回复">${iconSvg('bolt', 'ssb-icon-xs')}<span>补抓</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-import-btn" title="导入备份 JSON 或安卓/iOS 互通包">${iconSvg('upload', 'ssb-icon-xs')}<span>导入</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-export-all" title="导出合集文档">${iconSvg('download', 'ssb-icon-xs')}<span>导出</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-batch" title="批量管理">${iconSvg('checkSquare', 'ssb-icon-xs')}<span>批量管理</span></button>
+                                        <input type="search" class="ssb-input" id="ssb-search-input" aria-label="搜索番外" />
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-full-text" title="也在正文和指令中查找，需要读取尚未匹配的篇目" aria-pressed="false">全文</button>
                                     </div>
                                     <div class="ssb-active-filters" id="ssb-active-filters" style="display:none;width:100%;"></div>
                                 </div>
@@ -7702,6 +7930,7 @@ ${articlesHtml}
                                     <span id="ssb-batch-count">已选 0 卷</span>
                                     <div style="display:flex;gap:5px;flex-wrap:wrap;">
                                         <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-batch-all">全选</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-batch-read">已读状态</button>
                                         <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-batch-tag">批量标签</button>
                                         <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-batch-export">批量导出</button>
                                         <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-batch-del">批量删除</button>
@@ -7720,14 +7949,13 @@ ${articlesHtml}
                         <!-- 模块二：通用模板 + 三段式指令组合器 + 专项指令库 -->
                         <div class="ssb-panel" id="ssb-panel-prompts">
                             <div class="ssb-prompts-column">
-                                <!-- 顶行精简 3 项操作条（参考图 3：导入导出 | 通用模板 | 新建） -->
                                 <div class="ssb-prompts-top-bar">
-                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-open-prompts-io">${iconSvg('arrowUpDown', 'ssb-icon-xs')}<span>导入导出</span></button>
-                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-tpl-deck">${iconSvg('bolt', 'ssb-icon-xs')}<span>通用模板</span></button>
-                                    <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-tpl-add-btn">+ 新建模板</button>
+                                    <input type="search" id="ssb-prompt-query" class="ssb-input" placeholder="搜索指令与模板" aria-label="搜索标题、正文和标签">
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-prompt-filter">标签</button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-toggle-tpl-deck" aria-expanded="false" aria-controls="ssb-tpl-deck-panel">模板</button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-prompt-options-btn" aria-expanded="false" aria-controls="ssb-prompt-options">选项</button>
                                 </div>
-
-                                <div class="ssb-template-deck ssb-deck-collapsible" id="ssb-tpl-deck-panel" style="display:none;">
+                                <div id="ssb-prompt-options" hidden>
                                     <div class="ssb-tpl-opts-row">
                                         <div class="ssb-mini-seg" title="填入酒馆聊天框的方式">
                                             <button type="button" class="ssb-tpl-mode-btn active" data-mode="replace">覆盖</button>
@@ -7741,7 +7969,12 @@ ${articlesHtml}
                                             <input type="checkbox" id="ssb-tpl-opt-vars" checked />
                                             <span>替换变量</span>
                                         </label>
+                                        <label class="ssb-inline-check"><input type="checkbox" id="ssb-tpl-opt-confirm" />覆盖前确认</label>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-open-prompts-io">导入导出指令集</button>
                                     </div>
+                                </div>
+                                <div class="ssb-template-deck ssb-deck-collapsible" id="ssb-tpl-deck-panel" style="display:none;">
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-tpl-add-btn">+ 新建模板</button>
                                     <div id="ssb-template-grid-wrap"></div>
                                 </div>
 
@@ -7763,7 +7996,7 @@ ${articlesHtml}
                                                         <input type="checkbox" class="ssb-switch-input" id="ssb-comp-chk-prefix" checked />
                                                         <span>前段约束</span>
                                                     </label>
-                                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-prefix">存为新标签</button>
+                                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-prefix">存为新积木</button>
                                                 </div>
                                                 <div class="ssb-slot-chips" id="ssb-comp-prefix-chips"></div>
                                                 <textarea class="ssb-textarea" id="ssb-comp-prefix-text" rows="3" placeholder="输入前段系统声明（如：不计入主线、禁状态栏、锁定视角）..."></textarea>
@@ -7784,7 +8017,7 @@ ${articlesHtml}
                                                         <input type="checkbox" class="ssb-switch-input" id="ssb-comp-chk-suffix" checked />
                                                         <span>后段约束</span>
                                                     </label>
-                                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-suffix">存为新标签</button>
+                                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-comp-save-suffix">存为新积木</button>
                                                 </div>
                                                 <div class="ssb-slot-chips" id="ssb-comp-suffix-chips"></div>
                                                 <textarea class="ssb-textarea" id="ssb-comp-suffix-text" rows="3" placeholder="输入后段要求（如：文风笔触、目标字数、结尾留白、禁OOC选项）..."></textarea>
@@ -7797,17 +8030,7 @@ ${articlesHtml}
                                     </div>
 
                                     <div class="ssb-split-layout">
-                                        <div class="ssb-left-form">
-                                            <div class="ssb-form-label" style="font-weight:700;color:var(--ssb-text);">专项提示词指令库（手动添加 / 阅读器一键入库）</div>
-                                            <label class="ssb-form-label">指令标题</label>
-                                            <input class="ssb-input" id="ssb-prompt-title-input" placeholder="例如：雨夜茶馆日常番外" />
-                                            <label class="ssb-form-label">提示词内容</label>
-                                            <textarea class="ssb-textarea" id="ssb-prompt-content-input" rows="5" placeholder="把你的番外生成提示词粘贴到这里..."></textarea>
-                                            <div class="ssb-tool-row">
-                                                <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-prompt-save-btn">添加到指令库</button>
-                                                <button type="button" class="ssb-btn" id="ssb-prompt-cancel-btn" style="display:none;">取消编辑</button>
-                                            </div>
-                                        </div>
+                                        <div id="v-pbar"></div>
                                         <div class="ssb-right-cards" id="ssb-prompt-cards"></div>
                                     </div>
                                 </div>
@@ -7829,12 +8052,15 @@ ${articlesHtml}
                                     </div>
 
                                     <div class="ssb-rx-top-actions">
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-restore-defaults" title="恢复内置默认正则">${iconSvg('rotateCcw', 'ssb-icon-xs')}<span>恢复默认</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-grp-add-btn">+ 新建分组</button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-rx-clear-all-btn" title="一键清空当前组或全部独立正则">${iconSvg('trash', 'ssb-icon-xs')}<span>一键清空</span></button>
-                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-rx-open-import">${iconSvg('arrowUpDown', 'ssb-icon-xs')}<span>导入/导出</span></button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="v-rxedit" aria-expanded="false">新建规则 / 测试</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-open-import">导入导出</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-options" aria-expanded="false">管理</button>
                                     </div>
-
+                                    <div class="ssb-tool-row" id="ssb-rx-admin" hidden>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-grp-add-btn">新建分组</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-rx-restore-defaults">补齐默认</button>
+                                        <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-danger" id="ssb-rx-clear-all-btn">清空规则</button>
+                                    </div>
                                     <div class="ssb-rx-new-card">
                                         <div class="ssb-form-label" style="font-weight:700;color:var(--ssb-text);">新建 / 编辑正则</div>
                                         <div class="ssb-tool-row">
@@ -7895,6 +8121,7 @@ ${articlesHtml}
                                 </div>
 
                                 <div class="ssb-right-cards">
+                                    <input type="search" class="ssb-input" id="ssb-rx-query" placeholder="搜索名称、标签、分组或表达式" aria-label="搜索正则规则">
                                     <div class="ssb-rx-group-tabs" id="ssb-rx-group-tabs"></div>
                                     <div id="ssb-regex-cards" style="display:flex;flex-direction:column;gap:10px;"></div>
                                 </div>
@@ -8013,14 +8240,8 @@ ${articlesHtml}
 
         // 键盘快捷键：Esc 优先退出子抽屉/组合台悬浮/桌面阅读全屏，其次关闭插件；左右方向键翻页
         $(document).on('keydown.ssbPager', (e) => {
-            if ($('#ssb-modal dialog[open]').length || (workspace.active && !e.target.closest?.('#ssb-modal'))) return;
+            if (e.originalEvent?.isComposing || $('#ssb-modal dialog[open]').length || (workspace.active && !e.target.closest?.('#ssb-modal'))) return;
             if (e.key === 'Escape' && $('#ssb-modal-overlay').hasClass('open')) {
-                const $openSub = $('.ssb-subsheet-backdrop.open, #ssb-picker-backdrop.open');
-                if ($openSub.length) {
-                    e.preventDefault();
-                    $openSub.removeClass('open');
-                    return;
-                }
                 if (state.composerFloating) {
                     e.preventDefault();
                     setComposerFloating(false);
@@ -8043,7 +8264,7 @@ ${articlesHtml}
 
             const modalOpen = $('#ssb-modal-overlay').hasClass('open') && state.activeTab === 'stories';
             const floatOpen = state.floatReader.open && !state.floatReader.minimized;
-            if (!modalOpen && !floatOpen) return;
+            if ((!modalOpen && !floatOpen) || topPanel()) return;
 
             if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
                 const p = modalOpen ? state.pagedState : state.floatPagedState;
@@ -8065,16 +8286,6 @@ ${articlesHtml}
             e.preventDefault();
             e.stopPropagation();
             setWorkspace(!workspace.active);
-        });
-        $('#ssb-toggle-shelf-view').on('click', '.ssb-view-seg-btn', function () {
-            const targetMode = $(this).data('vmode');
-            const app = getSettings().appearance;
-            const curMode = app.shelfViewMode || 'hall';
-            app.shelfViewMode = targetMode === curMode ? (curMode === 'hall' ? 'split' : 'hall') : targetMode;
-            if (app.shelfViewMode === 'hall') state.hallReadingOpen = false;
-            saveGlobalSettings();
-            applyAppearance();
-            renderStoriesPanel();
         });
         $('#ssb-toc-close').on('click', () => $('#ssb-toc-backdrop').removeClass('open'));
         $('#ssb-toc-backdrop').on('click', (e) => {
@@ -8184,14 +8395,16 @@ ${articlesHtml}
         });
         $('#ssb-toggle-tpl-deck').on('click', function () {
             const $deck = $('#ssb-tpl-deck-panel');
-            $deck.slideToggle(160);
-            $(this).toggleClass('ssb-btn-soft');
+            const open = !$deck.is(':visible');
+            promptView.snapshot();
+            $deck.css('display', open ? 'flex' : 'none');
+            $(this).toggleClass('ssb-btn-soft', open).attr('aria-expanded', String(open));
         });
         $('#ssb-float-prev-story, #ssb-float-next-story').on('click', function () {
             const isNext = this.id === 'ssb-float-next-story';
-            const list = getFilteredStories();
-            const idx = list.findIndex((s) => s.id === state.floatReader.storyId);
-            const target = isNext ? list[idx + 1] : list[idx - 1];
+            const id = state.floatReader.storyId;
+            const neighbors = adjacentStories(readerList(id), id);
+            const target = isNext ? neighbors.next : neighbors.previous;
             if (!target) return notify('info', isNext ? '已是最后一篇' : '已是第一篇');
             stopAutoScroll();
             state.floatReader.storyId = target.id;
@@ -8231,16 +8444,6 @@ ${articlesHtml}
         $('#ssb-modal-capture-switch').on('click', () => setCaptureEnabled(!state.captureEnabled));
 
         // 书架视图模式切换（书封书架网格 / 分栏目录）
-        $('.ssb-view-pill').on('click', function () {
-            const vmode = $(this).data('vmode');
-            const app = getSettings().appearance;
-            app.shelfViewMode = vmode;
-            if (vmode === 'hall') state.hallReadingOpen = false;
-            saveGlobalSettings();
-            applyAppearance();
-            renderStoriesPanel();
-        });
-
         // 外观调节事件
         $('#ssb-follow-st-card').on('click', () => {
             const cfg = getSettings();
@@ -8406,37 +8609,37 @@ ${articlesHtml}
             state.filterDropdownOpen = !state.filterDropdownOpen;
             $('#ssb-multifilter-dropdown').toggleClass('open', state.filterDropdownOpen);
         });
-        $('#ssb-search-input').on('input', function () {
-            state.searchQuery = $(this).val();
+        $('#ssb-search-input').on('input compositionend', function (event) {
+            if (event.originalEvent?.isComposing || state.searchQuery === this.value) return;
+            state.searchQuery = this.value;
             searchBodies();
-            renderStoriesPanel();
+            renderStoriesPanel({ shelfOnly: true });
         });
-        $('#ssb-manual-capture').on('click', () => captureLatestAssistantMessage(true));
-        $('#ssb-export-all').on('click', () => openExportSheet('collection'));
-
-        $('#ssb-toggle-batch').on('click', () => {
-            $('#cap-note').remove();
-            state.batchMode = !state.batchMode;
-            state.batchSelectedIds.clear();
-            renderStoriesPanel();
+        $('#ssb-full-text').on('click', () => {
+            const app = getSettings().appearance;
+            app.fullTextSearch = !app.fullTextSearch;
+            saveGlobalSettings();
+            searchBodies();
+            renderStoriesPanel({ shelfOnly: true });
         });
         $('#ssb-batch-all').on('click', () => {
             const curList = getFilteredStories();
-            if (state.batchSelectedIds.size === curList.length) {
-                state.batchSelectedIds.clear();
+            if (curList.every(s => state.batchSelectedIds.has(s.id))) {
+                curList.forEach(s => state.batchSelectedIds.delete(s.id));
             } else {
                 curList.forEach((s) => state.batchSelectedIds.add(s.id));
             }
             renderStoriesPanel();
         });
+        $('#ssb-batch-read').on('click', batchReadDialog);
         $('#ssb-batch-tag').on('click', () => {
             if (!state.batchSelectedIds.size) return notify('warning', '请先勾选番外');
             openStoryTaggingModal(Array.from(state.batchSelectedIds));
         });
         $('#ssb-batch-export').on('click', () => {
-            const chosen = getFilteredStories().filter((s) => state.batchSelectedIds.has(s.id));
+            const chosen = state.stories.filter((s) => state.batchSelectedIds.has(s.id));
             if (!chosen.length) return notify('warning', '请先勾选要导出的番外');
-            openExportSheet('batch', null, chosen.reverse());
+            openExportSheet('batch', null, readingOrder(chosen));
         });
         $('#ssb-batch-del').on('click', async () => {
             const count = state.batchSelectedIds.size;
@@ -8498,6 +8701,11 @@ ${articlesHtml}
             saveGlobalSettings();
             $('.ssb-format-opt').removeClass('active');
             $(this).addClass('active');
+            updateExportChoices();
+        });
+        $('#ssb-exp-opt-palette').on('change', function () {
+            getSettings().appearance.exportKeepPalette = this.checked;
+            saveGlobalSettings();
         });
         $('#ssb-exp-opt-prompt').on('change', function () {
             getSettings().appearance.exportIncludePrompt = $(this).is(':checked');
@@ -8513,44 +8721,9 @@ ${articlesHtml}
             getSettings().appearance.exportKeepRegexRender = $(this).is(':checked');
             saveGlobalSettings();
         });
-        $('#ssb-exp-btn-download').on('click', async () => {
-            const payload = await buildExportPayload(getSettings().appearance.exportFormat || 'doc');
-            if (!payload) return notify('warning', '没有可导出的内容');
-            try {
-                downloadViaBlob(payload.filename, payload.content, payload.mime);
-                notify('success', `已触发导出：${payload.filename}`);
-            } catch (_) {
-                downloadViaDataUrl(payload.filename, payload.content, payload.mime);
-            }
-            closeExportSheet();
-        });
-        $('#ssb-exp-btn-share').on('click', async () => {
-            const payload = await buildExportPayload(getSettings().appearance.exportFormat || 'doc');
-            if (!payload) return notify('warning', '没有可导出的内容');
-            const res = await shareFileNative(payload.filename, payload.content, payload.mime, payload.title);
-            if (res.ok) {
-                notify('success', '已调起系统分享');
-                closeExportSheet();
-            } else if (res.reason !== 'cancelled') {
-                notify('warning', '当前环境不支持系统分享，请改用兼容下载或复制全文');
-            }
-        });
-        $('#ssb-exp-btn-dataurl').on('click', async () => {
-            const payload = await buildExportPayload(getSettings().appearance.exportFormat || 'doc');
-            if (!payload) return notify('warning', '没有可导出的内容');
-            downloadViaDataUrl(payload.filename, payload.content, payload.mime);
-            notify('success', `已发起兼容下载：${payload.filename}`);
-            closeExportSheet();
-        });
-        $('#ssb-exp-btn-copy').on('click', async () => {
-            const fmt = getSettings().appearance.exportFormat || 'doc';
-            const payload = await buildExportPayload(fmt);
-            if (!payload) return notify('warning', '没有可复制的内容');
-            const textToCopy = fmt === 'doc' || fmt === 'html' ? payload.plainText : payload.content;
-            const ok = await copyText(textToCopy);
-            notify(ok ? 'success' : 'error', ok ? '已复制完整文档文本' : '复制失败');
-            if (ok) closeExportSheet();
-        });
+        for (const action of ['download', 'share', 'dataurl', 'copy']) {
+            $('#ssb-exp-btn-' + action).on('click', () => deliverReadingFile(action));
+        }
 
         // 备份恢复 & 安卓/iOS 番外录双向互通事件
         bindDataActions();
@@ -8604,12 +8777,14 @@ ${articlesHtml}
         $('#ssb-tpl-save-btn').on('click', () => {
             const title = $('#ssb-tpl-title-input').val().trim();
             const content = $('#ssb-tpl-content-input').val().trim();
+            const tags = editedTags('#ssb-tpl-tags');
             if (!content) return notify('warning', '请填写模板正文');
             const cfg = getSettings();
             if (state.editingTemplateId) {
                 const target = cfg.templates.find((t) => t.id === state.editingTemplateId);
                 if (target) {
                     target.title = title || '未命名模板';
+                    target.tags = tags;
                     target.content = content;
                 }
                 state.editingTemplateId = null;
@@ -8618,6 +8793,7 @@ ${articlesHtml}
                 cfg.templates.unshift({
                     id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                     title: title || `通用模板 #${cfg.templates.length + 1}`,
+                    tags,
                     content,
                 });
                 notify('success', '通用模板已添加');
@@ -8630,7 +8806,8 @@ ${articlesHtml}
         $('.ssb-tpl-mode-btn').on('click', function () {
             getSettings().templateOptions.mode = $(this).data('mode');
             saveGlobalSettings();
-            renderTemplateDeck();
+            $('.ssb-tpl-mode-btn').removeClass('active');
+            $(this).addClass('active');
         });
         $('#ssb-tpl-opt-autocap').on('change', function () {
             const checked = $(this).is(':checked');
@@ -8671,15 +8848,8 @@ ${articlesHtml}
             const val = $(this).val();
             if (!val) return;
             const cfg = getSettings();
-            if (val.startsWith('tpl::')) {
-                const t = cfg.templates.find((x) => x.id === val.slice(5));
-                if (t) cfg.composer.draftCore = t.content;
-            } else if (val.startsWith('pr::')) {
-                const p = cfg.prompts.find((x) => x.id === val.slice(4));
-                if (p) cfg.composer.draftCore = p.content;
-            }
-            saveGlobalSettings();
-            renderComposerSection();
+            const rows = val.startsWith('tpl::') ? cfg.templates : cfg.prompts;
+            sendToComposer(rows.find(x => x.id === val.slice(val.indexOf('::') + 2)));
         });
         $('#ssb-comp-save-prefix').on('click', () => {
             const text = $('#ssb-comp-prefix-text').val().trim();
@@ -8785,39 +8955,7 @@ ${articlesHtml}
             }
         });
 
-        // 专项指令库保存
-        $('#ssb-prompt-save-btn').on('click', () => {
-            const title = $('#ssb-prompt-title-input').val().trim();
-            const content = $('#ssb-prompt-content-input').val().trim();
-            if (!content) return notify('warning', '请先粘贴提示词内容');
-            const cfg = getSettings();
-            if (state.editingPromptId) {
-                const target = cfg.prompts.find((p) => p.id === state.editingPromptId);
-                if (target) {
-                    target.title = title || '未命名指令';
-                    target.content = content;
-                }
-                state.editingPromptId = null;
-                notify('success', '指令已更新');
-            } else {
-                cfg.prompts.unshift({
-                    id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-                    title: title || `番外指令 #${cfg.prompts.length + 1}`,
-                    content,
-                });
-                notify('success', '已添加到指令库');
-            }
-            $('#ssb-prompt-title-input').val('');
-            $('#ssb-prompt-content-input').val('');
-            saveGlobalSettings();
-            renderPromptsPanel();
-        });
-        $('#ssb-prompt-cancel-btn').on('click', () => {
-            state.editingPromptId = null;
-            $('#ssb-prompt-title-input').val('');
-            $('#ssb-prompt-content-input').val('');
-            renderPromptsPanel();
-        });
+        bindPromptControls();
 
         // 正则分组切换、一键清空正则、恢复默认与导入导出
         $('#ssb-opt-st-native-render').on('change', function () {
@@ -8850,7 +8988,7 @@ ${articlesHtml}
             cfg.regexGroups.forEach((g) => {
                 g.enabled = g.id === target.id;
             });
-            state.readerRegexOverride = '__ACTIVE__';
+            state.readerOverrides.clear();
             saveGlobalSettings();
             renderRegexPanel();
             notify('success', `已一键切换为独享开启：「${target.name}」`);
@@ -8920,34 +9058,27 @@ ${articlesHtml}
             try {
                 const cfg = getSettings();
                 const newGrpName = $('#ssb-rx-import-newgrp').val().trim();
-                let targetGroupId =
-                    state.viewingRegexGroupId !== '__ALL__' ? state.viewingRegexGroupId : cfg.regexGroups[0].id;
-
-                if (newGrpName) {
-                    const exist = cfg.regexGroups.find((g) => g.name === newGrpName);
-                    if (exist) {
-                        targetGroupId = exist.id;
-                    } else {
-                        const created = { id: `grp_${Date.now().toString(36)}`, name: newGrpName, enabled: true };
-                        cfg.regexGroups.push(created);
-                        targetGroupId = created.id;
-                    }
-                    state.viewingRegexGroupId = targetGroupId;
-                }
-
-                const rules = parseImportedRegexRules(rawText, targetGroupId);
+                const group = newGrpName ? cfg.regexGroups.find(g => g.name === newGrpName) ||
+                    { id: 'grp_' + nonce(), name: newGrpName, enabled: true } : null;
+                const fallback = group?.id || (state.viewingRegexGroupId !== '__ALL__' ?
+                    state.viewingRegexGroupId : cfg.regexGroups[0].id);
+                const rules = parseImportedRegexRules(rawText, fallback);
                 if (!rules.length) {
                     notify('warning', '未识别到有效的正则规则');
                     return false;
                 }
-                let added = 0;
-                for (const r of rules) {
-                    const dup = cfg.regexRules.some((ex) => ex.pattern === r.pattern && ex.groupId === r.groupId);
-                    if (!dup) {
-                        cfg.regexRules.push(r);
-                        added++;
-                    }
+                for (const rule of rules) {
+                    if (group || !cfg.regexGroups.some(g => g.id === rule.groupId)) rule.groupId = fallback;
+                    buildSafeRegex(rule.pattern, rule.flags);
                 }
+                const plan = planSettings(cfg, { regexGroups: group ? [group] : [], regexRules: rules },
+                    ['regex'], parseImportedRegexRules, titlesOf);
+                const added = plan.counts.regex;
+                if (added && !confirm('新增 ' + added + ' 条正则，重复跳过 ' + (rules.length - added) +
+                    ' 条。请仅导入可信规则。确认继续？')) return false;
+                cfg.regexRules = plan.settings.regexRules;
+                cfg.regexGroups = plan.settings.regexGroups;
+                if (group) state.viewingRegexGroupId = fallback;
                 $('#ssb-rx-import-newgrp').val('');
                 saveGlobalSettings();
                 renderRegexPanel();
@@ -8988,6 +9119,7 @@ ${articlesHtml}
             const stCompat = list.map((r) => ({
                 id: r.id,
                 scriptName: r.name,
+                tags: tagsOf(r.tags),
                 name: r.name,
                 groupId: r.groupId,
                 findRegex: `/${r.pattern}/${r.flags || 'gi'}`,
@@ -9030,7 +9162,7 @@ ${articlesHtml}
                 const target = cfg.regexRules.find((r) => r.id === state.editingRegexId);
                 if (target) {
                     target.name = name;
-                    target.tags = pTags($('#v-rxtags').val());
+                    target.tags = editedTags('#v-rxtags');
                     target.groupId = groupId;
                     target.pattern = pattern;
                     target.flags = flags;
@@ -9045,7 +9177,7 @@ ${articlesHtml}
                     id: `rx_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                     groupId,
                     name,
-                    tags: pTags($('#v-rxtags').val()),
+                    tags: editedTags('#v-rxtags'),
                     pattern,
                     flags,
                     mode,
@@ -9098,7 +9230,8 @@ ${articlesHtml}
                 $out.text(`匹配成功：共命中 ${matches.length} 处（首处：“${firstPreview}${matches[0].length > 60 ? '...' : ''}”）`);
 
                 if (mode === 'render') {
-                    const rendered = runSingleRegexRule(sample, pattern, flags, replaceString, []);
+                    const trim = ($('#ssb-rx-trim').val() || '').split('\n').map(t => t.trim()).filter(Boolean);
+                    const rendered = runSingleRegexRule(sample, pattern, flags, replaceString, trim);
                     if (/<style\b/i.test(rendered)) {
                         const sid = `ssb_sh_${++state.shadowSeq}`;
                         state.pendingShadowIslands.set(sid, sanitizeRenderedHtml(rendered, true));
@@ -9121,6 +9254,8 @@ ${articlesHtml}
             $('#cap-note').remove();
             state.editingStory = false; previewExitEditor(); state.hudVisible = true;
             stopAutoScroll();
+            completion.cancel();
+            promptView.leave();
             state.activeTab = $(this).data('tab');
             renderAll();
         });
@@ -9177,7 +9312,6 @@ ${articlesHtml}
             eventSource.on(eventTypes.CHAT_CHANGED, () => {
                 clearTimeout(captureTimer);
                 clearPromptLinks();
-                state.lastCapturedHash = '';
                 if (!state.editingStory && $('#ssb-modal-overlay').hasClass('open')) {
                     renderAll();
                 }
@@ -9247,10 +9381,19 @@ return s+'</svg>'}
     function writePref(k, value) {
         try {
             const key = prefKey(k);
-            if (key) localStorage.setItem(key, JSON.stringify(value));
+            if (key) localStorage.setItem(key, JSON.stringify(k === 'view' ? preserveLegacyPin(value) : value));
         } catch { /* Layout preferences can still be used in this page. */ }
     }
-    const prefs = readPref('view', { compact: false, decor: true, cover: 'minimal', rail: 394, composer: 390 });
+    // Older versions stored a book ID in the browser-wide layout key. Leave
+    // that raw value untouched for its owner and never copy it to a new account.
+    const { pin: legacyPin, ...prefs } = readPref('view', { compact: false, decor: true, cover: 'minimal', rail: 394, composer: 390 });
+    function pinnedStory() {
+        const claimed = sync.legacyOwner && sync.legacyOwner === library.account;
+        return readPref('pin', claimed ? legacyPin || '' : '');
+    }
+    function preserveLegacyPin(view) {
+        return legacyPin === undefined ? view : { ...view, pin: legacyPin };
+    }
     let toastTimer, selectedMark, resumeTimer;
     let v34Initialized = false;
 
@@ -9275,26 +9418,43 @@ return s+'</svg>'}
         return `<button type="button" class="ssb-btn ssb-btn-sm ${kind}" data-v="${id}" title="${escapeHtml(label)}">${icon ? iconSvg(icon, 'ssb-icon-xs') : ''}<span>${escapeHtml(label)}</span></button>`;
     }
 
+    function topPanel() {
+        const layers = document.querySelectorAll('#ssb-modal :is(#vbox, .ssb-subsheet-backdrop.open, #ssb-picker-backdrop.open)');
+        let top, level = -Infinity;
+        for (const layer of layers) {
+            const z = Number.parseInt(getComputedStyle(layer).zIndex, 10) || 0;
+            if (layer.offsetWidth && z >= level) { level = z; top = layer; }
+        }
+        return top;
+    }
+
     function vbox(title, content, big = false) {
         vclose();
-        const layer = $('<div id="vbox"><div class="v-pane"><div class="v-top"><strong></strong><button class="ssb-close-btn" title="关闭" data-v="close">×</button></div><div class="v-inner"></div></div></div>').appendTo('#ssb-modal');
+        const layer = $('<div id="vbox"><div class="v-pane" role="dialog" aria-modal="true" aria-labelledby="ssb-dialog-title"><div class="v-top"><strong id="ssb-dialog-title"></strong><button type="button" class="ssb-close-btn" aria-label="关闭" title="关闭" data-v="close">×</button></div><div class="v-inner"></div></div></div>').appendTo('#ssb-modal');
         layer.toggleClass('v-large', big);
         layer.find('strong').first().text(title);
         layer.find('.v-inner').html(content);
+        layer.data('returnFocus', document.activeElement);
         layer.on('click', (e) => { if (e.target === layer[0]) vclose(); });
+        layer.on('keydown', e => {
+            if (e.key !== 'Tab' || topPanel() !== layer[0]) return;
+            const buttons = layer.find('button,select,input,textarea,a[href],[tabindex]')
+                .filter((_, el) => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
+            const first = buttons[0], last = buttons[buttons.length - 1];
+            if (first && document.activeElement === (e.shiftKey ? first : last)) {
+                e.preventDefault();
+                (e.shiftKey ? last : first).focus();
+            }
+        });
+        layer.find('.ssb-close-btn')[0].focus({ preventScroll: true });
         return layer;
     }
 
-    function vclose() { $('#vbox').remove(); }
-
-    function previewCovers(list) {
-        $('#ssb-story-list').children('.ssb-book-card,.ssb-list-item').each(function (i) {
-            if (list[i]) {
-                shelfActions($(this));
-                card33($(this), list[i]);
-            }
-        });
-        home33();
+    function vclose() {
+        const layer = $('#vbox');
+        const target = layer.data('returnFocus');
+        layer.remove();
+        if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true });
     }
 
     function previewReader(s, options, paged) {
@@ -9315,6 +9475,10 @@ return s+'</svg>'}
         $('#v-read-more').on('click', () => {
             const view = getSettings().appearance;
             vbox('阅读工具', `<div class="v-label">阅读方式</div><div class="v-row">${['滚动', '翻页', '仿真翻页'].map((x, j) => vb('mode' + j, x, '', view.readingMode === ['scroll', 'paged', 'sim-paged'][j] ? 'ssb-btn-primary' : '')).join('')}</div><div class="v-label">滚动速度</div><div class="v-row">${[.5, 1, 1.5, 2, 3].map((x) => vb('speed' + x, x + '×', '', state.autoScroll.speed === x ? 'ssb-btn-primary' : '')).join('')}</div><div class="v-label">本篇正则</div><select class="ssb-select" id="v-rx">${options}</select><div class="v-label">文章</div><div class="v-row">${vb('tagging', '标签', 'tag')}${vb('raw', '复制原文', 'copy')}${vb('clean', '复制精简正文', 'copy')}${vb('export', '导出', 'download')}${vb('cover', '自定义封面', 'book')}${vb('theme', '主题', 'palette')}${vb('web', '网页全屏', 'maximize')}${vb('float', workspace.active ? '恢复大窗' : '悬浮窗', 'float')}${vb('pip', '精简阅读窗', 'book')}</div><input id="v-image" hidden type="file" accept="image/jpeg,image/png,image/webp">`);
+            if (!sync.legacy) {
+                const tools = $('<div class="v-row">').prependTo('#vbox .v-inner');
+                tools.append(readButton(s), $('<span>').text('当前' + readLabels[statusFor(s)] + ' · 保留阅读进度'));
+            }
             const track = $('<label class="check32">显示顶部阅读进度条<input type="checkbox"></label>');
             track.find('input').prop('checked', !prefs.noTrack35).on('change', function () {
                 prefs.noTrack35 = !this.checked;
@@ -9323,7 +9487,7 @@ return s+'</svg>'}
             });
             $('#v-rx').prev().before(track);
             $('#v-rx').after(vb('titles', '标题美化'));
-            $('#v-rx').on('change', function () { state.readerRegexOverride = this.value; vclose(); renderStoriesPanel(); });
+            $('#v-rx').on('change', function () { state.readerOverrides.set(s.id, this.value); vclose(); renderStoriesPanel(); });
             $('#v-image').on('change', async function () {
                 const f = this.files[0];
                 if (!f) return;
@@ -9374,7 +9538,7 @@ return s+'</svg>'}
         if (act === 'float') { vclose(); return setWorkspace(!workspace.active); }
         if (act === 'pip') { vclose(); return openFloatingReader(s?.id); }
         if (act === 'theme') { vclose(); return $('#ssb-appearance-btn').click(); }
-        if (act === 'bak') { vclose(); return $('#ssb-import-btn').click(); }
+        if (act === 'bak') { vclose(); return openDataManagement(); }
         if (act === 'fav') { state.selectedFilters = state.selectedFilters.includes('__FAV__') ? [] : ['__FAV__']; vclose(); renderStoriesPanel(); return; }
         if (act.startsWith('speed')) { state.autoScroll.speed = +act.slice(5); vclose(); tell('自动阅读 ' + state.autoScroll.speed + '×'); return; }
         if (act.startsWith('mode')) { stopAutoScroll(); getSettings().appearance.readingMode = ['scroll', 'paged', 'sim-paged'][+act.slice(-1)]; saveGlobalSettings(); vclose(); applyAppearance(); renderStoriesPanel(); return; }
@@ -9427,39 +9591,49 @@ return s+'</svg>'}
     function initV34UI() {
         if (v34Initialized) return;
         v34Initialized = true;
-        jQuery('.ssb-rx-top-actions').after('<button type="button" id="v-rxedit" class="ssb-btn ssb-btn-sm">新建规则 / 测试</button>');
+        $('#ssb-rx-options').on('click', function () {
+            const row = document.getElementById('ssb-rx-admin');
+            row.hidden = !row.hidden;
+            this.setAttribute('aria-expanded', String(!row.hidden));
+        });
+        $('#ssb-rx-query').on('input', renderRegexPanel);
+        $('#ssb-panel-regex .ssb-rx-new-card').on('input change', 'input,select,textarea', function () {
+            if (this.id !== 'ssb-rx-test-input') editingRuleDirty = true;
+        });
         const modal = $('#ssb-modal');
         setup33();
         syncBadge();
-        $('.ssb-header-actions').prepend(vb('settings', '布局', 'sliders'));
+        $('.ssb-header-actions').prepend(vb('settings', '设置', 'sliders'));
         $('#ssb-header-float-btn').attr('title', '切换悬浮窗');
         vDivider($('.ssb-sidebar')[0], 'rail');
         vDivider($('.ssb-composer-section')[0], 'composer');
         modal.on('click', '[data-v]', function (e) { e.preventDefault(); e.stopPropagation(); vact(this.dataset.v, this); });
-        modal.on('click', '.ssb-rx-rule-item .ssb-card-head', function (e) {
-            if (!$(e.target).closest('button,label,input').length) $(this).closest('.ssb-rx-rule-item').toggleClass('v-expanded');
-        });
-        modal.on('click', '#ssb-panel-regex [data-act=edit]', () => {
-            $('#ssb-panel-regex').addClass('v-rxedit');
-            $('#ssb-rx-name')[0]?.scrollIntoView({ block: 'center' });
-        });
-        modal.on('click', '#v-rxedit', () => {
-            $('#ssb-panel-regex').toggleClass('v-rxedit');
-            $('#v-rxedit').text($('#ssb-panel-regex').hasClass('v-rxedit') ? '收起编辑器' : '新建规则 / 测试');
-        });
-        modal.on('click', '#ssb-prompt-cards [data-act=tocomp]', () => {
-            $('#ssb-panel-prompts').removeClass('v-foldcomp');
-            $('#v-compdrop').text('收起');
+        modal.on('click', '#v-rxedit', function () {
+            const open = $('#ssb-panel-regex').toggleClass('v-rxedit').hasClass('v-rxedit');
+            $(this).text(open ? '收起编辑器' : state.editingRegexId ? '继续编辑' : '新建规则 / 测试').attr('aria-expanded', String(open));
         });
         document.addEventListener('keydown', (e) => {
             if (!$('#ssb-modal-overlay').hasClass('open')) return;
             if ($('#ssb-modal dialog[open]').length || (workspace.active && !e.target.closest?.('#ssb-modal'))) return;
-            if (e.key === 'Escape' && $('#vbox').length) { e.stopImmediatePropagation(); e.preventDefault(); vclose(); }
-            else if (e.key === 'Escape' && state.editingStory) { e.stopImmediatePropagation(); $('#ssb-btn-cancel-edit').click(); }
-            if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 's' && ($('#v-edit-body').length || state.editingStory)) {
+            if (e.isComposing) return;
+            if (e.key === 'Escape') {
+                const top = topPanel();
+                if (!top && !state.editingStory) return;
+                e.stopImmediatePropagation();
                 e.preventDefault();
-                if (state.editingStory) $('#ssb-btn-save-edit').click();
-                else $('[data-v="p-save"]').click();
+                if (!top) $('#ssb-btn-cancel-edit').click();
+                else if (top.id === 'vbox') vclose();
+                else {
+                    const close = top.querySelector('.ssb-close-btn, #ssb-tagging-close');
+                    if (close) close.click();
+                    else top.classList.remove('open');
+                }
+            } else if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 's') {
+                const top = topPanel();
+                if (top?.id === 'ssb-expand-editor-backdrop') { e.preventDefault(); closeExpandEditor(true); }
+                else if (top?.querySelector('#v-edit-body')) { e.preventDefault(); $('#vbox [data-v="p-save"]').click(); }
+                else if (top?.querySelector('#ssb-new-save')) { e.preventDefault(); $('#ssb-new-save').click(); }
+                else if (!top && state.editingStory) { e.preventDefault(); $('#ssb-btn-save-edit').click(); }
             }
         }, true);
         window.addEventListener('resize', () => {
@@ -9551,7 +9725,7 @@ function previewStoryEditor(current) {
     document.addEventListener('click', click, true);
     previewEditorHandlers = { input, click, timer: 0 };
     jQuery('.ssb-preview-word-count').text((current.content || '').length+' 字');jQuery('.ssb-preview-fold').click();
-    $reader.find('#ssb-edit-fold-clean').off('click').on('click.preview', function (e) {
+    $reader.find('#ssb-edit-fold-clean').on('click.preview', function (e) {
         e.preventDefault(); e.stopImmediatePropagation();
         openRegexCleanSheet((rules) => {
             const original = $reader.find('#ssb-edit-content').val() || '';
@@ -9665,58 +9839,29 @@ function chooseEntry35(anchor,role,current,apply){
     }
 }
 
-let pIndex=-1,pBatch=false,pChecked=new Set(),pTag='',splitStage,splitSel,splitParts
-const pTags=s=>[...new Set(String(s).split(/[,，、\s]+/).map(x=>x.trim()).filter(Boolean))]
-function previewPrompts(){
- const cfg=getSettings(),panel=$('#ssb-panel-prompts'),cards=$('#ssb-prompt-cards')
- if(!$('#v-pbar').length){
- cards.before('<div id="v-pbar"></div>')
- $('#ssb-comp-drag-handle').prepend('<button class="ssb-btn ssb-btn-sm" id="v-compdrop" data-v="foldcomp">展开</button>')
- $('.ssb-comp-actions').prepend(vb('preview','预览','book'),vb('copycombo','复制','copy'))
- panel.addClass('v-foldcomp')
- }
- const tags=[...new Set(cfg.prompts.flatMap(p=>Array.isArray(p.tags)?p.tags:[]))]
- if(pTag&&!tags.includes(pTag))pTag=''
- const key=$('#v-pbar')
- key.html(`<div class="v-row"><strong>指令库</strong><select aria-label="按标签筛选" id="v-tagfilter" class="ssb-select"><option value="">全部标签</option>${tags.map(t=>'<option>'+escapeHtml(t)+'</option>').join('')}</select><span style="flex:1"></span>${vb('batch',pBatch?'完成':'批量')}${vb('new','新建','plus','ssb-btn-primary')}</div>`+(pBatch?'<div class="v-row">'+vb('checkall','全选')+vb('mass','批量编辑')+vb('masstag','打标签')+'<span id="v-count"></span></div>':''))
- const link = pendingPromptLink()
- if(link) {
-    const bar = $('<div id="ssb-pending-link" class="v-row"><span></span><button type="button" class="ssb-btn ssb-btn-sm">取消关联</button></div>').prependTo(key)
-    bar.find('span').text('待抓取 · ' + link.title)
-    bar.find('button').on('click', () => { clearPromptLinks(); tell('已取消关联，聊天输入框内容已保留') })
- }
- $('#v-tagfilter').val(pTag).on('change',function(){pTag=this.value;pChecked.clear();renderPromptsPanel()})
- cards.children('.ssb-prompt-lib-card').each(function(i){
- const card=$(this),p=cfg.prompts[i],tags=Array.isArray(p.tags)?p.tags:[]
- card.attr('data-idx',i)
- if(pTag&&!tags.includes(pTag)){card.remove();return}
- card.find('[data-act=edit]').off().attr('data-v','edit').removeAttr('data-act')
- card.off('click','[data-act="edit"]')
- if(pBatch)card.find('.ssb-card-head').prepend($('<input type="checkbox" aria-label="选择此条">').prop('checked',pChecked.has(p.id)).on('change',function(){if(this.checked)pChecked.add(p.id);else pChecked.delete(p.id);$('#v-count').text('已选 '+pChecked.size)}))
- card.find('.ssb-card-title').attr('data-v','edit').css('cursor','pointer')
- const toolbar=card.find('.ssb-prompt-card-toolbar'),code=card.find('.ssb-card-code')
- toolbar.before(code)
- code.attr('data-v','details').attr('title','展开或收起全文')
- if(tags.length)code.before('<div class="v-tags">'+tags.map(t=>'<i>'+escapeHtml(t)+'</i>').join('')+'</div>')
- const left=toolbar.find('.ssb-prompt-card-ops-left')
- left.find('[data-act=fill]').after(toolbar.find('[data-v=edit]'))
- toolbar.append(toolbar.find('[data-act=delete]'));toolbar.find('[data-act=tocomp]').text('组合');toolbar.append(vb('pmore','更多'))
- })
- $('#v-count').text('已选 '+pChecked.size)
+let pIndex=-1,pBatch=false,pChecked=new Set(),splitSel,splitParts
+function setTagInput(selector, tags) {
+    const names = tagsOf(tags);
+    $(selector).data('original-tags', names).val(names.join('，'));
+}
+function editedTags(selector) {
+    const input = $(selector);
+    const names = input.data('original-tags');
+    return names && input.val() === names.join('，') ? [...names] : tagsOf(input.val());
 }
 function promptEdit(idx){
  const cfg=getSettings(),p=cfg.prompts[idx]||{title:'',content:'',tags:[]}
  pIndex=idx
  const key='draft-'+(p.id||'new'),saved=readPref(key,null)
  vbox(p.id?'编辑指令':'新建指令',`<div class="v-peditor">${saved?'<div class="v-row">有未保存草稿 '+vb('prestore','恢复')+vb('pdrop','丢弃')+'</div>':''}<label>指令标题<input id="v-edit-title" class="ssb-input" placeholder="未命名指令"></label><label>标签<input id="v-edit-tags" class="ssb-input" placeholder="多个标签用逗号分隔"></label><textarea class="ssb-textarea" id="v-edit-body" aria-label="指令正文" placeholder="输入指令内容"></textarea><div class="v-row"><span id="v-words"></span><span style="flex:1"></span>${vb('close','返回')}${vb('p-save','保存修改','save','ssb-btn-primary')}</div></div>`,true)
- const put=t=>{$('#v-edit-title').val(t.title);$('#v-edit-tags').val((t.tags||[]).join('，'));$('#v-edit-body').val(t.content);$('#v-words').text(t.content.length+' 字')}
- put(p);titleAssist()
+ const put=t=>{$('#v-edit-title').val(t.title);setTagInput('#v-edit-tags',t.tags);$('#v-edit-body').val(t.content);$('#v-words').text(t.content.length+' 字')}
+ put(p);suggestTags(document.getElementById('v-edit-tags'),cfg);titleAssist()
  $('[data-v=prestore]').on('click',function(){put(saved);$(this).parent().remove()})
  $('[data-v=pdrop]').on('click',function(){writePref(key,null);$(this).parent().remove()})
  $('.v-peditor').on('input change','input,textarea',()=>{const t=getPromptEdit();writePref(key,t);$('#v-words').text(t.content.length+' 字')})
  document.getElementById('v-edit-body').focus()
 }
-function getPromptEdit(){return {title:$('#v-edit-title').val(),content:$('#v-edit-body').val(),tags:pTags($('#v-edit-tags').val())}}
+function getPromptEdit(){return {title:$('#v-edit-title').val(),content:$('#v-edit-body').val(),tags:editedTags('#v-edit-tags')}}
 function splitOpen(p,quick){
  splitParts=['','',''];splitSel=[0,0]
  vbox(quick?'快速拆分':'选区拆分',`<div class="v-label">${quick?'按分隔符拆分，留空按空行分段':'选中文字后，指定它在组合台中的位置'}</div>${quick?'<input class="ssb-input" id="v-sep" placeholder="例如 ---">':''}<textarea class="ssb-textarea" rows="7" id="v-src" aria-label="待拆分内容"></textarea><div class="v-row">${quick?vb('autosplit','拆分预览'):['前段','核心','后段'].map((n,i)=>vb('take'+i,'设为'+n)).join('')}</div>${['前段约束','核心剧情','后段约束'].map((s,i)=>`<label class="v-label">${s}<textarea rows="2" class="ssb-textarea" id="v-part${i}"></textarea></label>`).join('')}<div class="v-row">${vb('close','取消')}${vb('applysplit','送入组合台','layers','ssb-btn-primary')}</div>`,true)
@@ -9733,15 +9878,19 @@ function libraryAct(act,el){
  case 'foldcomp':$('#ssb-panel-prompts').toggleClass('v-foldcomp');$('#v-compdrop').text($('#ssb-panel-prompts').hasClass('v-foldcomp')?'展开':'收起');break
  case 'preview':vbox('组合预览','<pre class="v-text">'+escapeHtml(buildComposedPromptText()||'组合台为空')+'</pre>'+vb('copycombo','复制组合','copy'));break
  case 'copycombo':copyText(buildComposedPromptText()).then(ok=>tell(ok?'已复制组合':'复制失败'));break
- case 'details':$(el).toggleClass('v-open');break
+ case 'details':{
+ const open=!$(el).hasClass('v-open')
+ $(el).toggleClass('v-open',open).attr('aria-expanded',String(open))
+ if(open)$(el).html(formatVarsPillHtml(p.content))
+ break}
  case 'pmore':vbox(p.title,'<div class="v-row">'+vb('split','选区拆分')+vb('fast','快速拆分')+vb('ptpl','存为模板')+vb('pout','导出')+vb('pdel','删除','','ssb-btn-danger')+'</div>');break
- case 'ptpl':cfg.templates.unshift({id:'tpl_'+Date.now(),title:p.title,content:p.content});done();tell('已存入通用模板');break
- case 'pout':vclose();$('[data-idx="'+pIndex+'"] [data-act=exp-one]').trigger('click');break
+ case 'ptpl':cfg.templates.unshift({id:'tpl_'+Date.now(),title:p.title,content:p.content,tags:tagsOf(p.tags)});done();tell('已存入通用模板');break
+ case 'pout':vclose();triggerSmartDownloadOrShare('指令_'+sanitizeFilename(p.title)+'.json',JSON.stringify({type:'SideStoryBox_Prompts',prompts:[p]},null,2),'application/json;charset=utf-8',p.title);break
  case 'pdel':if(confirm('删除指令「'+p.title+'」？')){pChecked.delete(p.id);promptLinks=promptLinks.filter(link=>link.id!==p.id);cfg.prompts.splice(pIndex,1);done()}break
  case 'edit':promptEdit(pIndex);break
  case 'new':promptEdit(-1);break
  case 'p-save':{const t=getPromptEdit();if(!t.content.trim())return tell('请先输入内容');if(!t.title.trim())t.title='未命名指令'
- if(p)Object.assign(p,t);else cfg.prompts.unshift({...t,id:'v3_'+Date.now()});writePref('draft-'+(p?.id||'new'),null);pTag='';done();tell('指令已保存');break}
+ if(p)Object.assign(p,t);else cfg.prompts.unshift({...t,id:'v3_'+Date.now()});writePref('draft-'+(p?.id||'new'),null);done();tell('指令已保存');break}
  case 'split':case 'fast':splitOpen(p,act==='fast');break
  case 'autosplit':{let sep=$('#v-sep').val(),text=$('#v-src').val(),parts=text.split(sep||/\n\s*\n/).map(t=>t.trim()).filter(Boolean)
  if(parts.length<3){$('#v-part1').val(text);$('#v-part0,#v-part2').val('');tell('不足三段，可调整分隔符或手动修改');break}
@@ -9751,15 +9900,24 @@ function libraryAct(act,el){
  if(cfg.composer.draftCore.trim()&&!confirm('用这三段替换组合台草稿？原指令将保留。'))return
  Object.assign(cfg.composer,{draftPrefix:arr[0],draftCore:arr[1],draftSuffix:arr[2],enablePrefix:!!arr[0],enableSuffix:!!arr[2]});done();unfold();tell('已载入三段内容');break}
  case 'batch':pBatch=!pBatch;pChecked.clear();renderPromptsPanel();break
- case 'checkall':{let all=$('#ssb-prompt-cards input[type=checkbox]'),on=all.filter(':checked').length!==all.length;all.prop('checked',on).trigger('change');break}
+ case 'checkall':{
+ const on=!promptResults.every(t=>pChecked.has(t.id))
+ pChecked=on?new Set(promptResults.map(t=>t.id)):new Set()
+ $('#ssb-prompt-cards input[type=checkbox]').prop('checked',on)
+ $('#v-count').text('已选 '+pChecked.size)
+ break}
  case 'mass':case 'masstag':{
  if(!selected.length)return tell('请先选择指令')
  const tag=act==='masstag'
- vbox((tag?'批量追加标签':'批量替换正文')+' · '+selected.length+' 条',`<input id="v-find" class="ssb-input" placeholder="${tag?'用逗号分隔多个标签':'查找文字'}">${tag?'':'<textarea id="v-to" rows="3" class="ssb-textarea" placeholder="替换内容，留空即删除匹配文字"></textarea>'}<div class="v-row">${vb('checkchanges','预览修改')}${vb('commit','确认修改','','ssb-btn-primary')}</div><pre class="v-text" id="v-summary"></pre>`)
- const diff=()=>{const f=$('#v-find').val(),r=$('#v-to').val()||'';return f.trim()?selected.map(s=>({s,next:tag?[...new Set([...(s.tags||[]),...pTags(f)])]:s.content.split(f).join(r)})).filter(x=>tag||x.s.content!==x.next):[]}
+ vbox((tag?'批量修改标签':'批量替换正文')+' · '+selected.length+' 条',`${tag?'<select id="v-tag-op" class="ssb-select" aria-label="批量操作"><option value="add">追加标签</option><option value="remove">移除标签</option><option value="replace">替换全部标签（留空清除）</option></select>':''}<input id="v-find" class="ssb-input" placeholder="${tag?'用逗号分隔多个标签':'查找文字'}">${tag?'':'<textarea id="v-to" rows="3" class="ssb-textarea" placeholder="替换内容，留空即删除匹配文字"></textarea>'}<div class="v-row">${vb('checkchanges','预览修改')}${vb('commit','确认修改','','ssb-btn-primary')}</div><pre class="v-text" id="v-summary"></pre>`)
+ const diff=()=>{
+ const f=$('#v-find').val(),r=$('#v-to').val()||''
+ if(tag)return changeTags(selected,{action:$('#v-tag-op').val(),tags:f}).map(({item,tags})=>({s:item,next:tags}))
+ return f.trim()?selected.map(s=>({s,next:s.content.split(f).join(r)})).filter(x=>x.s.content!==x.next):[]
+ }
  const commit=$('[data-v=commit]').prop('disabled',true)
- $('#vbox').on('input',()=>commit.prop('disabled',true))
- $('[data-v=checkchanges]').on('click',()=>{let arr=diff();$('#v-summary').text(arr.map(({s,next})=>s.title+'\n'+(tag?next.join('、'):next)).join('\n\n')||'没有匹配内容');commit.prop('disabled',!arr.length)})
+ $('#vbox').on('input change',()=>commit.prop('disabled',true))
+ $('[data-v=checkchanges]').on('click',()=>{let arr=diff();$('#v-summary').text(arr.map(({s,next})=>s.title+'\n'+(tag?(tagsOf(s.tags).join('、')||'无标签')+' → '+(next.join('、')||'无标签'):next)).join('\n\n')||'没有匹配内容');commit.prop('disabled',!arr.length)})
  commit.on('click',()=>{const arr=diff();if(arr.some(x=>!tag&&!x.next.trim()))return tell('修改后正文不能为空');arr.forEach(({s,next})=>s[tag?'tags':'content']=next);done();tell('已更新 '+arr.length+' 条指令')});break}
  }
 }
@@ -9794,7 +9952,6 @@ function titleAssist(){
    for(const t of opts)select.append(new Option(t,t))
    select.on('change',()=>{if(select.val())title.val(select.val()).trigger('input')})
   }
-  
  }
  title.on('input',()=>{last='';status.text(title.val()?'手动标题优先':'等待识别')})
  body.on('input',()=>scan(false))
@@ -9821,24 +9978,186 @@ function captureNotice(story,manual){writePref('log33',[(manual?'补抓':'自动
   return
  }
  banner('✓ '+(manual?'补抓成功':'自动抓取成功')+' · '+story.title,'查看',()=>{
-  state.selectedStoryId=story.id;state.hallReadingOpen=true
+  startSequence(state.stories);state.selectedStoryId=story.id;state.hallReadingOpen=true
   $('#ssb-modal .ssb-tab[data-tab=stories]').click();$('#ssb-panel-stories').addClass('mobile-reading hall-reading');renderStoriesPanel();updateModalReadingClasses()
  })
 }
-function shelfActions(el){
- const ops=el.find('.ssb-card-quick-ops')
- if(!ops.length)return
- const extra=ops.find('[data-qact=export],[data-qact=tag]').hide()
- const fav=ops.find('[data-qact=fav]').prependTo(ops)
- ops.find('[data-qact=edit]').append('<span>编辑</span>')
- ops.find('[data-qact=del]').append('<span>删除</span>')
- $('<button class="more-action" title="标签与导出">•••</button>').appendTo(ops).on('click',e=>{
-  e.stopPropagation()
-  vbox('书籍操作','<div class="v-row"><button class="ssb-btn" id="tag31">设置标签</button><button class="ssb-btn" id="out31">导出本篇</button></div>')
-  $('#tag31,#out31').on('click',function(){vclose();extra.filter('[data-qact='+(this.id==='tag31'?'tag':'export')+']').click()})
- })
-}
+    let creatingStory = false;
 
+    function newStoryDialog() {
+        if (creatingStory) return tell('正在保存上一篇，请稍候');
+        if (!writable() || !library.account || library.blocked) return tell('请先连接酒馆并确认账户');
+        const id = '__ssb_manual_new__';
+        const layer = vbox('新建番外', `<div class="v-peditor">
+            <label>标题<input class="ssb-input" id="ssb-new-title" placeholder="未命名番外"></label>
+            <label>角色<input class="ssb-input" id="ssb-new-character"></label>
+            <textarea class="ssb-textarea" rows="10" id="ssb-new-content" aria-label="正文" placeholder="输入或粘贴正文"></textarea>
+            <div class="ssb-data-note" id="ssb-new-note"></div>
+            <div class="v-row"><button class="ssb-btn" id="ssb-new-discard">丢弃草稿</button>
+            <button class="ssb-btn ssb-btn-primary" id="ssb-new-save">保存番外</button></div></div>`, true);
+        const title = layer.find('#ssb-new-title'), who = layer.find('#ssb-new-character');
+        const body = layer.find('#ssb-new-content'), note = layer.find('#ssb-new-note');
+        const draft = previewDraftRead(id)?.values;
+        who.val(draft?.['#ssb-edit-char'] ?? getCtx().name2 ?? '');
+        title.val(draft?.['#ssb-edit-title'] ?? '');
+        body.val(draft?.['#ssb-edit-content'] ?? '');
+        const name = () => nextStoryTitle(title.val(), who.val().trim() || '未命名角色');
+        const hint = () => note.text('将保存为「' + name() + '」' + (draft ? ' · 已恢复本机草稿' : ''));
+        hint();
+        layer.on('input', 'input,textarea', event => {
+            previewDraftStore(id, { updatedAt: Date.now(), values: {
+                '#ssb-edit-title': title.val(), '#ssb-edit-char': who.val(), '#ssb-edit-model': '',
+                '#ssb-edit-prompt': '', '#ssb-edit-content': body.val(),
+            } });
+            if (event.target !== body[0]) hint();
+        });
+        layer.find('#ssb-new-discard').on('click', () => {
+            if (body.val() && !confirm('丢弃这份未保存的新篇草稿？')) return;
+            previewDraftDrop(id);
+            vclose();
+        });
+        layer.find('#ssb-new-save').on('click', async function () {
+            if (!body.val().trim()) return tell('请先填写正文');
+            const next = normalizeStoryRecord({
+                id: 'ss_' + nonce(), title: name(), character: who.val().trim(), content: body.val(), timestamp: Date.now(),
+            });
+            creatingStory = true;
+            layer.find('button,textarea,input').prop('disabled', true);
+            try {
+                await library.save(next.id, 'body', next, { body: '', character: '', deleted: '' });
+                previewDraftDrop(id);
+                if (layer[0].isConnected) vclose();
+                showServerCatalog();
+                updateStorageStatus();
+                tell('已保存「' + next.title + '」');
+            } catch (error) {
+                storageError(error);
+                // Retry the journaled operation with its original ID. A new
+                // submission would silently create a different book.
+                if ([...library.pending.values()].some(op => op.id === next.id && op.kind === 'body')) {
+                    if (!library.localError) previewDraftDrop(id);
+                    if (layer[0].isConnected) vclose();
+                    tell(library.localError || '本篇已加入待存，前往数据管理重试即可');
+                } else layer.find('button,textarea,input').prop('disabled', false);
+            } finally {
+                creatingStory = false;
+            }
+        });
+    }
+
+    function toggleBatch() {
+        $('#cap-note').remove();
+        state.batchMode = !state.batchMode;
+        state.batchSelectedIds.clear();
+        renderStoriesPanel();
+    }
+
+    function openShelfEntry(story, edit = false) {
+        if (edit && !writable()) return;
+        if (state.batchMode) {
+            const chosen = state.batchSelectedIds;
+            if (chosen.has(story.id)) chosen.delete(story.id);
+            else chosen.add(story.id);
+            renderStoriesPanel({ shelfOnly: true });
+            return;
+        }
+        if (state.editingStory && !confirm('离开当前编辑页？未保存的修改将保留为本机草稿。')) return;
+        stopAutoScroll();
+        startSequence(getFilteredStories());
+        state.selectedStoryId = story.id;
+        state.editingStory = edit;
+        state.hallReadingOpen = edit || getSettings().appearance.shelfViewMode === 'hall';
+        $('#ssb-panel-stories').addClass('mobile-reading').toggleClass('hall-reading', state.hallReadingOpen);
+        if (!edit) record33(story.id);
+        renderStoriesPanel();
+    }
+
+    function entryActions(story) {
+        const layer = vbox(story.title, '<div class="v-row" id="ssb-entry-actions"></div>');
+        const line = layer.find('#ssb-entry-actions');
+        const action = (name, text, callback, cls = '') => $('<button type="button" class="ssb-btn">')
+            .attr('data-qact', name).text(text).addClass(cls).appendTo(line).on('click', () => {
+                vclose();
+                callback();
+            });
+        if (!sync.legacy) {
+            line.append(readButton(story));
+            action('tag', '设置标签', () => openStoryTaggingModal([story.id]));
+        }
+        action('export', '导出本篇', () => openExportSheet('single', story));
+        if (!sync.legacy) action('del', '移除', () => deleteStoryDirectly(story), 'ssb-btn-danger');
+        if (story.readConflict) layer.find('.v-inner').append('<p>其他设备也更新了标记，可手动重新选择。两份记录均保留。</p>');
+    }
+
+    // One builder for all three shelf layouts. Rendering a card never reads
+    // the body or creates the previous layout's hidden controls.
+    function shelfCard(story, grid) {
+        const el = $('<div tabindex="0">').addClass(grid ? 'ssb-book-card' : 'ssb-list-item')
+            .addClass('item33').attr('data-book', story.id).toggleClass('selected', story.id === state.selectedStoryId);
+        const tags = story.tags.slice(0, 2).map(k => '<i>' + escapeHtml(formatTagDisplay(k)) + '</i>').join('');
+        const excerpt = story.excerpt.length > 65 ? story.excerpt.slice(0, 65) + '…' : story.excerpt;
+        book34(el, story, grid, prefs.compact && !grid, tags, excerpt);
+        if (state.batchMode) {
+            $('<input type="checkbox" class="ssb-batch-chk">').attr('aria-label', '选择 ' + story.title)
+                .prop('checked', state.batchSelectedIds.has(story.id)).appendTo(el);
+        } else {
+            const star = $('<div class="ssb-card-quick-ops fav33">').appendTo(el);
+            const ops = $('<div class="ssb-card-quick-ops buttons33">').appendTo(el);
+            const button = (parent, name, title, html) => $('<button type="button" class="ssb-quick-icon-btn">')
+                .attr({ 'data-qact': name, 'aria-label': title, title }).html(html).appendTo(parent);
+            button(star, 'fav', story.favorite ? '取消收藏' : '收藏', iconSvg(story.favorite ? 'starFilled' : 'star', 'ssb-icon-xs'))
+                .toggleClass('is-fav', story.favorite).attr('aria-pressed', String(story.favorite)).prop('disabled', !!sync.legacy)
+                .on('click', async function () {
+                    this.disabled = true;
+                    if (await saveField(story, 'favorite', !story.favorite)) renderStoriesPanel({ shelfOnly: true });
+                    else this.disabled = false;
+                });
+            if (!sync.legacy) button(ops, 'edit', '编辑本篇', iconSvg('edit', 'ssb-icon-xs'))
+                .on('click', () => openShelfEntry(story, true));
+            button(ops, 'more', '更多篇目操作', '•••').addClass('more-action').on('click', () => entryActions(story));
+        }
+        if (prefs.progress) el.append('<i class="line32"></i>');
+        updateShelfProgress(el[0], story.scrollProgress || 0);
+        readLabel(el[0], story);
+        el.on('click keydown', e => {
+            if (e.type === 'keydown' && (e.key !== 'Enter' || e.target !== el[0])) return;
+            if ($(e.target).closest('.ssb-card-quick-ops').length) return;
+            openShelfEntry(story);
+        });
+        return el[0];
+    }
+
+    let shelfSize = 60, shelfKey = '', moreObserver;
+    function fillShelf(list, filtered, grid) {
+        const key = JSON.stringify([state.searchQuery, state.selectedFilters, state.readFilter, state.filterLogic, prefs.order, grid]);
+        if (key !== shelfKey) {
+            shelfSize = 60;
+            shelfKey = key;
+            list.scrollTop = 0;
+        }
+        let count = 0;
+        const more = $('<button type="button" id="ssb-more-stories" class="ssb-btn">').appendTo(list);
+        const append = () => {
+            if (!more[0].isConnected) return;
+            const batch = document.createDocumentFragment();
+            while (count < filtered.length && count < shelfSize) batch.append(shelfCard(filtered[count++], grid));
+            list.insertBefore(batch, more[0]);
+            if (count >= filtered.length) {
+                moreObserver?.disconnect();
+                more.remove();
+            } else more.text('继续显示 · 剩余 ' + (filtered.length - count) + ' 篇');
+        };
+        const load = () => { shelfSize += 60; append(); };
+        append();
+        if (!more[0].isConnected) return;
+        more.on('click', load);
+        if (typeof IntersectionObserver === 'function') {
+            moreObserver = new IntersectionObserver(entries => {
+                if (more[0].isConnected && entries.some(entry => entry.isIntersecting)) load();
+            }, { rootMargin: '150px' });
+            moreObserver.observe(more[0]);
+        }
+    }
 
 function order32(list){
  const logs=readPref('reads',{})
@@ -9868,12 +10187,12 @@ function title32(s){
  const after=match?src.slice(first[0].length):src
  let body=same?after:src
  if(mode==='hide')return {body,hide:true}
- if(mode!=='default'&&state.readerRegexOverride!=='__OFF__'){
+ if(mode!=='default'&&readerOverride(s.id)!=='__OFF__'){
  const subtitle=match&&after.match(/^(<(副标题|subtitle)>[^\n]*?<\/\2>)[ \t]*(?:\r?\n|$)/i)
  const sources=match?[first[1]]:[]
  if(subtitle)sources.unshift(first[1]+'\n'+subtitle[1])
  if(s.title&&!sources.includes(s.title))sources.push(s.title)
- const rules=getEffectiveRegexRules().filter(r=>r.mode==='render'&&r.titleScope!=='body')
+ const rules=getEffectiveRegexRules(readerOverride(s.id)).filter(r=>r.mode==='render'&&r.titleScope!=='body')
  const pairs=rules.map(r=>[r.pattern,r.flags,r.replaceString,r.trimStrings,r.name])
   if(getSettings().appearance.useSTNativeRender!==false){
    for(const r of collectSillyTavernRegexScripts(s.character,true)){
@@ -10042,14 +10361,16 @@ function cover33(t){
 }
 
 function setup33(){
- $('#ssb-search-input').attr('placeholder','搜索标题、角色、标签、正文或指令')
  $('.ssb-shelf-search-row').append('<button id="end33" aria-label="收起搜索">×</button>')
  $('.ssb-header-actions').prepend('<button class="ssb-btn" id="find33" title="搜索与筛选"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>')
  $('#find33,#end33').click(function(){
  const open=this.id==='find33'&&!$('#ssb-modal').hasClass('search33')
  $('#ssb-modal').toggleClass('search33',open)
- if(!open)$('#ssb-search-input').val('').trigger('input')
- else $('#ssb-search-input').focus()
+ if(!open){
+  state.filterDropdownOpen=false
+  $('#ssb-multifilter-dropdown').removeClass('open')
+  $('#ssb-search-input').val('').trigger('input')
+ }else $('#ssb-search-input').focus()
  $('#ssb-story-list').scrollTop(0)
  })
  $('#ssb-story-list').on('pointerdown','.item33',function(e){
@@ -10059,8 +10380,6 @@ function setup33(){
  state.batchMode=true;state.batchSelectedIds.add(id);renderStoriesPanel()
  },550)
  $(document).one('pointerup pointercancel pointermove',()=>clearTimeout(timer))
- }).on('click','.item33',function(e){
- if(!state.batchMode&&!e.target.closest('button,input,.ssb-card-quick-ops'))record33(this.dataset.book)
  })
  $('#ssb-header-float-btn').attr('title','悬浮窗')
  $('.ssb-header-actions').after('<button id="rail33" title="收起或展开目录">◧</button>')
@@ -10075,22 +10394,6 @@ function day33(t){
  const n=Math.round((now.setHours(0,0,0,0)-stamp.setHours(0,0,0,0))/86400000)
  return n===0?'今天':n===1?'昨天':(stamp.getMonth()+1)+'月'+stamp.getDate()+'日'
 }
-function card33(el,t){
- const grid=el.hasClass('ssb-book-card'),compact=prefs.compact&&!grid,esc=escapeHtml
- el.addClass('item33').attr('data-book',t.id)
- const ops=el.find('.ssb-card-quick-ops').detach().addClass('buttons33')
- const check=el.find('.ssb-batch-chk').detach()
- const star=$('<div class="ssb-card-quick-ops fav33">').append(ops.find('[data-qact=fav]'))
- const excerpt=t.excerpt.length>65?t.excerpt.slice(0,65)+'…':t.excerpt
- const tags=(Array.isArray(t.tags)?t.tags:[]).slice(0,2).map(k=>'<i>'+esc(formatTagDisplay(k))+'</i>').join('')
- el.empty()
- book34(el,t,grid,compact,tags,excerpt)
- ops.find('span').remove()
- ops.add(star).find('button').each(function(){this.setAttribute('aria-label',this.title)})
- el.append(star,ops,check)
- if(prefs.progress)el.append('<i class="line32"></i>')
- updateShelfProgress(el[0], t.scrollProgress || 0)
-}
 function layout33(mode){
  const a=getSettings().appearance
  a.shelfViewMode=mode==='grid'?'hall':'split'
@@ -10099,42 +10402,63 @@ function layout33(mode){
  $('#ssb-modal').removeClass('railoff33');$('#ssb-story-list').scrollTop(0)
  applyPrefs();writePref('view',prefs);saveGlobalSettings();vclose();renderStoriesPanel()
 }
-function menu33(){
- const mode=getSettings().appearance.shelfViewMode==='hall'?'grid':prefs.compact?'compact':'list'
- vbox('藏书管理','<div class="v-label">书架布局</div><div class="v-row">'+[['list','典藏列表'],['grid','封面书架'],['compact','紧凑列表']].map(([m,l])=>'<button data-layout="'+m+'" class="ssb-btn '+(mode===m?'ssb-btn-primary':'')+'">'+l+'</button>').join('')+'</div><div class="v-label">管理</div><div class="v-row"><button class="ssb-btn" id="filter33">标签筛选</button><button class="ssb-btn" id="batch33">批量管理</button><button class="ssb-btn" id="import33">导入</button><button class="ssb-btn" id="export33">导出</button>'+vb('bak','数据管理')+'</div><div class="v-label">个性化</div><div class="v-row">'+vb('settings','封面与显示')+vb('titles','标题美化')+vb('theme','主题排版')+'<button class="ssb-btn" id="day33">切换日夜</button><button class="ssb-btn" id="log33">抓取记录</button></div>')
- $('[data-layout]').click(function(){layout33(this.dataset.layout)})
- $('#filter33').click(()=>{vclose();$('#ssb-modal').addClass('search33');$('#ssb-filter-trigger').click()})
- for(const [id,key] of [['batch','toggle-batch'],['import','import-btn'],['export','export-all'],['day','daynight-btn']])$('#'+id+'33').click(()=>{vclose();$('#ssb-'+key).click()})
- $('#log33').click(()=>vbox('最近抓取',readPref('log33',[]).map(t=>'<p>'+escapeHtml(t)+'</p>').join('')||'还没有抓取记录'))
+function menu33() {
+    const layer = vbox('藏书管理',
+        '<div class="v-label">阅读状态</div><div id="ssb-read-filter-row"></div>' +
+        '<div class="v-label">整理藏书</div><div class="v-row">' +
+        '<button class="ssb-btn" id="new33">新建番外</button><button class="ssb-btn" id="filter33">标签筛选</button>' +
+        '<button class="ssb-btn" id="batch33">批量管理</button><button class="ssb-btn" id="log33">抓取记录</button></div>' +
+        '<div class="v-label">导出与备份</div><div class="v-row"><button class="ssb-btn" id="export33">导出阅读文件</button>' +
+        vb('bak', '数据管理与迁移') + vb('settings', '布局与设置') + '</div>');
+    layer.find('#ssb-read-filter-row').append(readFilterButtons());
+    $('#new33').toggle(!sync.legacy).on('click', newStoryDialog);
+    $('#filter33').click(() => {
+        vclose();
+        $('#ssb-modal').addClass('search33');
+        if (!state.filterDropdownOpen) $('#ssb-filter-trigger').click();
+    });
+    $('#batch33').click(() => { vclose(); toggleBatch(); });
+    $('#export33').prop('disabled', search.busy || search.failed).click(() => { vclose(); openExportSheet('collection'); });
+    $('#log33').click(() => vbox('最近抓取', readPref('log33', []).map(t => '<p>' + escapeHtml(t) + '</p>').join('') || '还没有抓取记录'));
 }
 function home33(){
  const list=$('#ssb-story-list'),grid=getSettings().appearance.shelfViewMode==='hall'
  const fav=state.selectedFilters.includes('__FAV__')
  const logs=readPref('reads',{}),pool=state.stories.filter(t=>!fav||t.favorite).sort((a,b)=>Math.max(logs[b.id]||0,b.lastReadAt||0)-Math.max(logs[a.id]||0,a.lastReadAt||0))
- const s=pool.find(t=>String(t.id)===String(prefs.pin))||pool[0]
+ const pinned=pinnedStory()
+ const s=pool.find(t=>String(t.id)===String(pinned))||pool[0]
  list.toggleClass('grid33',grid).toggleClass('compact33',!!prefs.compact&&!grid).toggleClass('batch33',state.batchMode)
- const bar=$('<div class="bar33"><button id="all33">全部藏书</button><button id="fav33">收藏</button><button id="grab33">补抓</button><select id="sort33" aria-label="排序"><option value="time">最近收录</option><option value="recent">最近阅读</option><option value="star">收藏优先</option><option value="words">字数最多</option></select><button id="more33" aria-label="更多与布局">•••</button></div>').prependTo(list)
+ const bar=$('<div class="bar33"><button id="all33">全部藏书</button><button id="fav33">收藏</button><button id="ssb-manual-capture" title="收录当前聊天的最新 AI 回复">补抓</button><select id="sort33" aria-label="排序"><option value="time">最近收录</option><option value="recent">最近阅读</option><option value="star">收藏优先</option><option value="words">字数最多</option></select><button id="more33" aria-label="更多与布局">•••</button></div>').prependTo(list)
  bar.find(fav?'#fav33':'#all33').addClass('on')
- $('#all33,#fav33').on('click',function(){state.selectedFilters=this.id==='fav33'?['__FAV__']:[];renderStoriesPanel();list.scrollTop(0)})
- $('#grab33').click(()=>$('#ssb-manual-capture').click())
+ $('#all33,#fav33').on('click',function(){if(this.id==='all33')state.readFilter='';state.selectedFilters=this.id==='fav33'?['__FAV__']:[];renderStoriesPanel();list.scrollTop(0)})
+ $('#ssb-manual-capture').click(()=>captureLatestAssistantMessage(true))
  $('#sort33').val(prefs.order||'time').change(function(){prefs.order=this.value;writePref('view',prefs);renderStoriesPanel()})
  $('#more33').click(menu33)
- if(state.batchMode)$('#more33').text('完成').off().click(()=>$('#ssb-toggle-batch').click())
- if(!s||state.batchMode||prefs.noBanner||state.searchQuery||state.selectedFilters.some(key=>key!=='__FAV__'))return
- const hero=$('<div class="hero33" tabindex="0" role="button">'+art(2,true)+'<div class="kicker33">'+iconSvg('book')+(String(s.id)===String(prefs.pin)?'已置顶':logs[s.id]?'正在读':'最近收录')+'</div><div class="title33">'+escapeHtml(s.title||'未命名番外')+'</div><div class="info33">'+escapeHtml([s.character,...(Array.isArray(s.tags)?s.tags:[]).slice(0,1).map(formatTagDisplay),s.scrollProgress?Math.round(100*s.scrollProgress)+'%':''].filter(Boolean).join('  ·  '))+'</div><button class="go33">'+(logs[s.id]||s.scrollProgress?'继续阅读':'开始阅读')+'　→</button><button id="recent33" title="最近阅读与置顶">•••</button></div>').prependTo(list)
- function open(t){vclose();list.find('.item33').filter(function(){return String(this.dataset.book)===String(t.id)}).first().click()}
+ if(state.batchMode)$('#more33').text('完成').off().click(toggleBatch)
+ if(state.readFilter){
+  const row=$('<div class="ssb-current-status">').insertAfter(bar)
+  $('<button type="button" class="ssb-btn ssb-btn-sm">').text(readLabels[state.readFilter]+' ×').appendTo(row).click(()=>{state.readFilter='';renderStoriesPanel()})
+ }
+ if(!s||state.readFilter||state.batchMode||prefs.noBanner||state.searchQuery||state.selectedFilters.some(key=>key!=='__FAV__'))return
+ const hero=$('<div class="hero33" tabindex="0" role="button">'+art(2,true)+'<div class="kicker33">'+iconSvg('book')+(String(s.id)===String(pinned)?'已置顶':logs[s.id]?'正在读':'最近收录')+'</div><div class="title33">'+escapeHtml(s.title||'未命名番外')+'</div><div class="info33">'+escapeHtml([s.character,...(Array.isArray(s.tags)?s.tags:[]).slice(0,1).map(formatTagDisplay),s.scrollProgress?Math.round(100*s.scrollProgress)+'%':''].filter(Boolean).join('  ·  '))+'</div><button class="go33">'+(logs[s.id]||s.scrollProgress?'继续阅读':'开始阅读')+'　→</button><button id="recent33" title="最近阅读与置顶">•••</button></div>').prependTo(list)
+ function open(t){vclose();openShelfEntry(t)}
  hero.click(()=>open(s)).keydown(e=>{if(e.target===hero[0]&&e.key==='Enter')open(s)})
  $('#recent33').click(e=>{e.stopPropagation();vbox('最近阅读与置顶','<div id="history33"></div>')
  for(const t of pool.slice(0,12)){
  const line=$('<div class="v-row">').appendTo('#history33')
  $('<button style="flex:1;text-align:left">').text(t.title||'未命名番外').appendTo(line).click(()=>open(t))
- $('<button class="ssb-btn">').text(String(prefs.pin)===String(t.id)?'取消置顶':'置顶').appendTo(line).click(()=>{prefs.pin=String(prefs.pin)===String(t.id)?'':String(t.id);writePref('view',prefs);vclose();renderStoriesPanel()})
+ $('<button class="ssb-btn">').text(String(pinned)===String(t.id)?'取消置顶':'置顶').appendTo(line).click(()=>{writePref('pin',String(pinned)===String(t.id)?'':String(t.id));vclose();renderStoriesPanel()})
  }
  })
 }
 function settings33(){
- vbox('显示设置','<div class="v-label">书架外观</div><div class="v-row"><button class="ssb-btn" id="layout33">切换书架布局</button>'+vb('reset','重置分栏宽度')+'</div><div class="v-label">书封</div><select class="ssb-select" id="covers33">'+[['minimal','极简图案'],['solid','纯色书封'],['letter','文字书封'],['art','风景插画'],['avatar','角色字印'],['custom','自定义图片（在阅读工具中上传）'],['none','无封面']].map(([k,l])=>'<option value="'+k+'">'+l+'</option>').join('')+'</select>'+[['noBanner','显示续读横幅'],['noSpine','显示书脊'],['words','典藏列表显示字数'],['model','典藏列表显示模型'],['excerpt','典藏列表显示摘要'],['noTags','显示标签'],['progress','显示阅读进度线']].map(([k,l])=>'<label class="check32"><input type="checkbox" data-p33="'+k+'" '+((k.startsWith('no')?!prefs[k]:prefs[k])?'checked':'')+'>'+l+'</label>').join('')+'<div class="v-row">'+vb('titles','标题美化')+vb('theme','主题与排版')+vb('bak','数据管理')+vb('fav','只看收藏')+'</div>')
- $('#layout33').click(menu33);options34()
+ const mode=getSettings().appearance.shelfViewMode==='hall'?'grid':prefs.compact?'compact':'list'
+ vbox('布局与设置','<div class="v-label">书架布局</div><div class="v-row">'+[['list','典藏列表'],['grid','封面书架'],['compact','紧凑列表']].map(([m,l])=>'<button type="button" data-layout="'+m+'" class="ssb-btn '+(mode===m?'ssb-btn-primary':'')+'">'+l+'</button>').join('')+vb('reset','重置分栏宽度')+'</div><div class="v-label">书封</div><select class="ssb-select" id="covers33">'+[['minimal','极简图案'],['solid','纯色书封'],['letter','文字书封'],['art','风景插画'],['avatar','角色字印'],['custom','自定义图片（在阅读工具中上传）'],['none','无封面']].map(([k,l])=>'<option value="'+k+'">'+l+'</option>').join('')+'</select>'+[['noBanner','显示续读横幅'],['noSpine','显示书脊'],['words','典藏列表显示字数'],['model','典藏列表显示模型'],['excerpt','典藏列表显示摘要'],['noTags','显示标签'],['progress','显示阅读进度线']].map(([k,l])=>'<label class="check32"><input type="checkbox" data-p33="'+k+'" '+((k.startsWith('no')?!prefs[k]:prefs[k])?'checked':'')+'>'+l+'</label>').join('')+'<div class="v-row">'+vb('titles','标题美化')+vb('theme','主题与排版')+vb('bak','数据管理')+'</div>')
+ $('[data-layout]').click(function(){layout33(this.dataset.layout)});options34()
+ const auto=$('<label class="check32"><input type="checkbox" id="ssb-auto-read">在末尾 2% 停留两秒后标为已读（手动标记优先）</label>').insertBefore('#vbox .v-inner>.v-row:last')
+ auto.find('input').prop('checked',!!getSettings().appearance.autoRead).on('change',function(){
+  getSettings().appearance.autoRead=this.checked;completion.cancel();saveGlobalSettings()
+ })
  const portraits=$('<div class="v-row"><select class="ssb-select" aria-label="选择角色"></select><button class="ssb-btn">上传头像</button><input hidden type="file" accept="image/png,image/jpeg,image/webp"></div>').insertAfter('#covers33')
  for(const who of new Set(state.stories.map(t=>t.character)))portraits.find('select').append(new Option(who,who))
  portraits.find('button').click(()=>portraits.find('input')[0].click())
@@ -10213,7 +10537,7 @@ function book34(el,t,grid,compact,tags,excerpt){
  const key=String(t.id),n=/^v3story\d+$/.test(key)?+key.slice(7):[...key].reduce((v,k)=>(Math.imul(v,31)+k.codePointAt(0))>>>0,0)
  const base=['#a66b72','#526f8d','#51776b','#857197','#a27855','#547b83','#786d61','#455f58'][n%8]
  const hue=prefs.ink34==='custom'&&/^#[0-9a-f]{6}$/i.test(prefs.custom34)?prefs.custom34:base
- const shade=prefs.ink34==='auto'?base:prefs.ink34==='custom'?hue:'color-mix(in srgb,'+base+' 78%,var(--tint))'
+ const shade=prefs.ink34==='auto'?base:prefs.ink34==='custom'?hue:'var(--tint)'
  el.css('--shade34',shade)
  const mode=prefs.cover||'minimal'
  const words=t.charCount.toLocaleString('en-US')+' 字'
@@ -10435,8 +10759,9 @@ function options34(){
         syncCaptureUI();
         applyAppearance();
         initV34UI();
-        console.log('[SideStory Box v4.0.0] 番外录插件已加载（V3.5 响应式藏书阁 + 18款日夜主题 + 标题美化/精修阅读器）');
+        console.log(`[SideStory Box v${VERSION}] 番外录插件已加载`);
         await loadGlobalShelf();
+        if (state.activeTab === 'prompts' && $('#ssb-modal-overlay').hasClass('open')) renderPromptsPanel();
         syncCaptureUI();
     });
 })();

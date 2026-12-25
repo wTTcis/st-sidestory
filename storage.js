@@ -1,6 +1,7 @@
-import { describeStory, fingerprint, mapLimit, nonce, normalizeStoryRecord } from './stories.js';
+import { describeStory, fingerprint, mapLimit, nonce, normalizeStoryRecord, readStatusOf } from './stories.js';
 import { LocalChanges } from './local-store.js';
 import { FileRegistry, isRegistryName } from './registry.js';
+import { comparable, uniqueTitle } from './library-tools.js';
 
 // ST 1.16–1.20 provides atomic replacement of ONE file, but no compare-and-swap.
 // An immutable body is published by a separate index page. A page covers one
@@ -10,15 +11,21 @@ const PREFIX = 'ssb4-';
 const ROOT = 'user/files/';
 const INDEX = /^ssb4-index-([a-f0-9]{32})\.json$/;
 const ITEM = /^ssb4-([a-f0-9]{16}_\d+)-(body|favorite|progress|tags|bookmarks|cover|character|deleted)-(\d{10})-([a-f0-9]{32})\.json$/;
+// 4.0 rejects unknown ssb4- filenames and registry entries. Keep both the
+// read-status log and its discovery markers outside the original namespace.
+const READ_PREFIX = 'ssbread-';
+const READ_ITEM = /^ssbread-([a-f0-9]{16}_\d+)-(readStatus)-(\d{10})-([a-f0-9]{32})\.json$/;
+const itemParts = name => ITEM.exec(name) || READ_ITEM.exec(name);
+const sameRevision = (left, right) => left.slice(0, -37) === right.slice(0, -37);
 const indexName = token => `ssb4-index-${token}.json`;
-const itemPrefix = id => PREFIX + fingerprint(id) + '-';
+const itemPrefix = (id, kind) => (kind === 'readStatus' ? READ_PREFIX : PREFIX) + fingerprint(id) + '-';
 const isRecord = obj => obj && typeof obj === 'object' && !Array.isArray(obj);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const validFile = name => INDEX.test(name) || ITEM.test(name);
 
 function nextFile(id, kind, base, token) {
-    const revision = Number(ITEM.exec(base)?.[3] || 0) + 1;
-    return `${itemPrefix(id)}${kind}-${String(revision).padStart(10, '0')}-${token}.json`;
+    const revision = Number(itemParts(base)?.[3] || 0) + 1;
+    return `${itemPrefix(id, kind)}${kind}-${String(revision).padStart(10, '0')}-${token}.json`;
 }
 
 function encodeBase64(text) {
@@ -39,6 +46,7 @@ export class TavernFiles {
     constructor(context, request = (...args) => fetch(...args)) {
         this.context = context;
         this.request = request;
+        this.readRegistry = new FileRegistry(this, name => READ_ITEM.test(name), READ_PREFIX);
     }
 
     async json(path, data) {
@@ -130,7 +138,7 @@ export class TavernFiles {
     }
 
     async read(name) {
-        if (!validFile(name) && !isRegistryName(name)) throw new Error('番外文件名无效');
+        if (!validFile(name) && !READ_ITEM.test(name) && !isRegistryName(name)) throw new Error('番外文件名无效');
         const result = await this.json('/' + ROOT + name);
         if (result?.schema !== 1 || result.name !== name || !result.data || result.check !== fingerprint(result.data)) {
             throw new CorruptFile('文件标识或内容校验失败');
@@ -139,7 +147,7 @@ export class TavernFiles {
     }
 
     async write(name, data) {
-        if (!validFile(name) && !isRegistryName(name)) throw new Error('番外文件名无效');
+        if (!validFile(name) && !READ_ITEM.test(name) && !isRegistryName(name)) throw new Error('番外文件名无效');
         const payload = JSON.stringify({ schema: 1, name, data, check: fingerprint(data) });
         const result = await this.json('/api/files/upload', { name, data: encodeBase64(payload) });
         if (result?.path !== ROOT + name && result?.path !== '/' + ROOT + name) throw new Error('酒馆返回的文件路径不匹配');
@@ -156,6 +164,8 @@ export class TavernFiles {
     }
 }
 
+const readFields = value => ({ readStatus: value?.status, readAt: value?.at, readSource: value?.source });
+
 function checkField(kind, value) {
     switch (kind) {
         case 'deleted':
@@ -163,6 +173,7 @@ function checkField(kind, value) {
         case 'character':
         case 'cover': return typeof value === 'string';
         case 'progress': return Number.isFinite(value) && value >= 0 && value <= 1;
+        case 'readStatus': return isRecord(value) && Object.keys(value).length === 3 && !!readStatusOf(readFields(value));
         case 'bookmarks': return Array.isArray(value) && value.every(isRecord);
         case 'tags': return Array.isArray(value) && value.every(tag => typeof tag === 'string');
         default: return false;
@@ -177,6 +188,7 @@ function recoveryChecks(story) {
     const fields = {
         favorite: ['favorite'], character: ['character'], tags: ['tags'],
         progress: ['scrollProgress', 'lastReadAt'], cover: ['v3Cover'], bookmarks: ['bookmarks'],
+        ...(readStatusOf(story) ? { readStatus: ['readStatus', 'readAt', 'readSource'] } : {}),
     };
     for (const [kind, keys] of Object.entries(fields)) {
         checks[kind] = fingerprint(keys.map(key => core[key]));
@@ -191,6 +203,7 @@ function canRecover(entry, story) {
     if (row.check === fingerprint(story)) return true;
     if (!row.checks) return false;
     const source = recoveryChecks(story);
+    if (row.checks.readStatus && !source.readStatus) return false;
     const effective = recoveryChecks(applyFields(entry, story));
     return Object.keys(source).every(key => {
         if (source[key] === row.checks[key]) return true;
@@ -204,7 +217,8 @@ function bodyRow(file, data) {
     const parts = ITEM.exec(file);
     if (!parts || parts[2] !== 'body' || typeof story?.id !== 'string' || typeof story?.content !== 'string'
         || !file.startsWith(itemPrefix(story.id))) throw new CorruptFile('正文与文件标识不一致');
-    return { file, meta: describeStory(story), roleBase, check: fingerprint(story), checks: recoveryChecks(story) };
+    return { file, meta: describeStory(story), roleBase, check: fingerprint(story), checks: recoveryChecks(story),
+        ...(hasImportTitle(story) ? { renamed: true } : {}) };
 }
 
 function checkIndex(name, page) {
@@ -223,6 +237,7 @@ function checkIndex(name, page) {
             || !['digest', 'title', 'character', 'model', 'excerpt', 'createdAt'].every(field => typeof m[field] === 'string')
             || !Number.isFinite(m.timestamp) || !Number.isSafeInteger(m.charCount)
             || !checkField('progress', m.scrollProgress) || !checkField('tags', m.tags)
+            || ('readStatus' in m && !readStatusOf(m))
             || !checkField('favorite', m.favorite) || 'content' in m || 'rawContent' in m || 'promptText' in m) {
             throw new CorruptFile('目录条目校验失败');
         }
@@ -233,7 +248,7 @@ function checkIndex(name, page) {
 function latestFields(names) {
     const newest = new Map();
     for (const name of names) {
-        const parts = ITEM.exec(name);
+        const parts = itemParts(name);
         if (!parts || parts[2] === 'body') continue;
         const key = parts[1] + '-' + parts[2];
         if ((newest.get(key) || '') < name) newest.set(key, name);
@@ -242,19 +257,25 @@ function latestFields(names) {
 }
 
 function setField(entry, file, change) {
-    const kind = ITEM.exec(file)[2];
+    const kind = itemParts(file)[2];
     const { value } = change;
     if (change.id !== entry.row.meta.id || !checkField(kind, value)) throw new CorruptFile('状态记录与藏书不匹配');
-    entry.fields[kind] = { file, ...change };
+    entry.fields[kind] = { file, value, at: change.at };
 }
 
 function applyFields(entry, story, summary = false) {
     const result = { ...story };
-    for (const [kind, { file, value, at, invalid }] of Object.entries(entry.fields)) {
-        if (invalid || kind === 'deleted' || (kind === 'character' && file === entry.row.roleBase)) continue;
+    for (const [kind, { file, value, at, invalid, fallback }] of Object.entries(entry.fields)) {
+        if (invalid) {
+            if (kind === 'readStatus' && fallback) Object.assign(result, readFields(fallback));
+            continue;
+        }
+        if (kind === 'deleted' || (kind === 'character' && file === entry.row.roleBase)) continue;
         if (kind === 'progress') {
             result.scrollProgress = value;
             result.lastReadAt = at;
+        } else if (kind === 'readStatus') {
+            Object.assign(result, readFields(value));
         } else if (kind === 'bookmarks' && summary) {
             result.bookmarkCount = value.length;
         } else if (kind === 'cover') {
@@ -358,6 +379,7 @@ export class StoryStore {
         if (!entry || deleted(entry)) return null;
         const meta = applyFields(entry, entry.row.meta, true);
         if (entry.row.sourceId) meta.concurrent = true;
+        if (entry.fields.readStatus?.concurrent) meta.readConflict = true;
         return meta;
     }
 
@@ -373,7 +395,11 @@ export class StoryStore {
         await this.identify();
         const names = await this.files.list(PREFIX, fresh);
         if (!names.length && this.entries.size) throw new Error('服务端文件清单意外为空，已保留上次目录');
-        const present = new Set(names);
+        const readNames = names.length ? await this.files.readRegistry.list(READ_PREFIX, fresh) : [];
+        // Registries return unique, sorted names. Keep both immutable files
+        // if another device publishes the same revision after our read-back.
+        const readRaces = new Set(readNames.filter((name, i) => i && sameRevision(name, readNames[i - 1])));
+        const present = new Set([...names, ...readNames]);
         const cache = new Map();
         const history = new Map();
         const entries = new Map();
@@ -382,7 +408,7 @@ export class StoryStore {
         // A registered state may have been lost after commit or interrupted
         // before upload. Neither case permits pretending the state was empty.
         const missing = this.files.compat ? this.files.registry.absent || [] : [];
-        const fields = latestFields([...names, ...missing]);
+        const fields = latestFields([...present, ...missing, ...(this.files.readRegistry.absent || [])]);
         const damaged = new Set();
         const read = async name => {
             const result = !fresh && this.cache.has(name) ? this.cache.get(name) : await this.files.read(name);
@@ -428,22 +454,40 @@ export class StoryStore {
             if (this.unavailable.has(entry.row.file)) problems.push({ type: 'missing', name: entry.row.file });
         }
         await mapLimit(fields, async name => {
-            const [, key, kind] = ITEM.exec(name);
+            const [, key, kind] = itemParts(name);
             const entry = byPrefix.get(PREFIX + key + '-');
             try {
                 if (!present.has(name)) throw new CorruptFile('状态文件缺失');
                 const change = await read(name);
-                if (typeof change?.id !== 'string' || !name.startsWith(itemPrefix(change.id)) || !checkField(kind, change.value)) {
+                if (typeof change?.id !== 'string' || !name.startsWith(itemPrefix(change.id, kind)) || !checkField(kind, change.value)) {
                     throw new CorruptFile('状态文件标识或内容不匹配');
                 }
                 if (!entry) problems.push({ type: 'detached', name, id: change.id, kind });
-                else setField(entry, name, change);
+                else {
+                    setField(entry, name, change);
+                    if (readRaces.has(name)) entry.fields[kind].concurrent = true;
+                }
             } catch (error) {
                 if (!(error instanceof CorruptFile)) throw error;
                 cache.delete(name);
                 // Quarantine this value only. A broken tombstone must not cause
                 // deleted text to reappear. Keep the revision for explicit recovery.
                 if (entry) entry.fields[kind] = { file: name, invalid: true, missing: !present.has(name), value: kind === 'deleted' };
+                if (entry && kind === 'readStatus') {
+                    // Display the last verified mark if a file has been lost or
+                    // damaged. Report the problem and block complete backups.
+                    const prefix = itemPrefix(entry.row.meta.id, kind);
+                    for (const prior of readNames.filter(n => n < name && n.startsWith(prefix)).reverse()) {
+                        try {
+                            const change = await read(prior);
+                            if (change?.id !== entry.row.meta.id || !checkField(kind, change.value)) continue;
+                            entry.fields[kind].fallback = change.value;
+                            break;
+                        } catch (error) {
+                            if (!error.corrupt) throw error;
+                        }
+                    }
+                }
                 problems.push({ type: 'field', name, id: entry?.row.meta.id, kind });
             }
         });
@@ -514,6 +558,7 @@ export class StoryStore {
         return this.serial(async () => {
             await this.scan(true);
             if (this.files.registry?.warning) await this.files.registry.repair();
+            if (this.files.readRegistry.warning) await this.files.readRegistry.repair();
             await this.repairPages();
             const active = [...this.entries.values()].filter(entry => !deleted(entry));
             let done = 0;
@@ -567,7 +612,8 @@ export class StoryStore {
 
     revision(id) {
         const entry = this.entries.get(id);
-        return { body: version(entry, 'body'), character: version(entry, 'character'), deleted: version(entry, 'deleted') };
+        return { body: version(entry, 'body'), character: version(entry, 'character'),
+            deleted: version(entry, 'deleted'), readStatus: version(entry, 'readStatus') };
     }
 
     async remember(op) {
@@ -607,7 +653,8 @@ export class StoryStore {
         const op = {
             uid: nonce(), account: this.account, at: Date.now(), id, kind,
             value: JSON.parse(JSON.stringify(value)),
-            base: kind === 'body' ? expected.body : version(this.entries.get(id), kind),
+            base: kind === 'body' ? expected.body : kind === 'readStatus' ? expected.readStatus ?? version(this.entries.get(id), kind)
+                : version(this.entries.get(id), kind),
             roleBase: expected.character, life: expected.deleted, bodyBase: expected.body,
         };
         return this.serial(async () => {
@@ -624,6 +671,13 @@ export class StoryStore {
             await this.remember(op);
             try {
                 await this.commit(op);
+                // Only a fresh, confirmed manual decision supersedes older
+                // queued marks. Neither an automatic event nor a retry does.
+                if (kind === 'readStatus' && op.value.source === 'manual') {
+                    for (const old of this.pending.values()) {
+                        if (old.account === op.account && old.id === id && old.kind === kind) await this.forget(old);
+                    }
+                }
             } catch (error) {
                 if (error instanceof AccountChanged) throw error;
                 const detail = this.localError ? '请在关闭本页前导出待存数据' : '已保留待存操作，可在数据管理中重试';
@@ -641,9 +695,15 @@ export class StoryStore {
         const entry = this.entries.get(id);
         const file = nextFile(id, kind, base, uid);
         const prefix = itemPrefix(id);
-        const list = await this.files.list(prefix);
+        const status = kind === 'readStatus';
+        if (status && (!READ_ITEM.test(file) || !checkField(kind, op.value))) throw new Error('待存阅读状态无效');
+        const listFiles = async () => {
+            const items = await this.files.list(prefix);
+            return status ? items.concat(await this.files.readRegistry.list(itemPrefix(id, kind))) : items;
+        };
+        const list = await listFiles();
         const latest = (key, names = list) => {
-            const live = names.filter(name => ITEM.exec(name)?.[2] === key).at(-1) || '';
+            const live = names.filter(name => itemParts(name)?.[2] === key).at(-1) || '';
             const absent = entry?.fields[key];
             // A retry can finish its own reservation. Explicit recovery of a
             // different missing file must advance past its reserved revision.
@@ -667,10 +727,33 @@ export class StoryStore {
                     && latest('body', names) !== (op.bodyBase ?? version(entry, 'body'))) throw new Conflict(conflictMessage);
             };
             checkBase(list);
-            await this.files.reserve(body ? [file, indexName(uid)] : [file]);
-            // Registering a new device can take longer than another edit.
-            if (this.files.registry) checkBase(await this.files.list(prefix));
-            await this.files.write(file, data);
+            if (status) {
+                // Publish the immutable mark only after verifying it. A failed
+                // upload leaves the last good mark visible on every device.
+                if ((await this.files.verify([file])).has(file)) {
+                    if (!same(await this.files.read(file), data)) throw new Conflict(conflictMessage);
+                } else await this.files.write(file, data);
+                checkBase(await listFiles());
+                await this.files.readRegistry.reserve([file]);
+            } else {
+                await this.files.reserve(body ? [file, indexName(uid)] : [file]);
+                // Registering a new device can take longer than another edit.
+                if (this.files.registry) checkBase(await listFiles());
+                await this.files.write(file, data);
+            }
+        }
+        if (status) {
+            // Do not publish locally or retire a retry until the new head and
+            // the story's deletion generation have both been verified.
+            const after = await listFiles();
+            if (latest(kind, after) !== file || latest('deleted', after) !== op.life || !entry || deleted(entry)) {
+                throw new Conflict(conflictMessage);
+            }
+            setField(entry, file, data);
+            if (after.some(name => name !== file && sameRevision(name, file))) entry.fields[kind].concurrent = true;
+            this.cache.set(file, data);
+            await this.forget(op);
+            return;
         }
         if (body) {
             const row = bodyRow(file, data);
@@ -768,7 +851,7 @@ export class StoryStore {
         return rows;
     }
 
-    merge(source, progress = () => {}, { restoreDeleted = false } = {}) {
+    merge(source, progress = () => {}, { restoreDeleted = false, disambiguateTitles = false } = {}) {
         return this.serial(async () => {
             if (!Number.isSafeInteger(source.length) || source.length < 0) throw new Error('无法确认来源数量');
             await this.scan(true);
@@ -778,6 +861,23 @@ export class StoryStore {
                 throw new Error('删除标记损坏，条目已隐藏。核对备份后可勾选恢复已删除篇目');
             }
             const before = this.count;
+            let renamed = 0;
+            const titles = new Map();
+            const registerTitle = (story, incoming = false) => {
+                const who = comparable(story.character);
+                if (!titles.has(who)) titles.set(who, new Map());
+                const peers = titles.get(who);
+                if (incoming && peers.has(comparable(story.title))) {
+                    const title = uniqueTitle([...peers.values()], story.title, story.character);
+                    story = withImportTitle(story, title);
+                    renamed++;
+                }
+                peers.set(comparable(story.title), { id: story.id, title: story.title, character: story.character });
+                return story;
+            };
+            if (disambiguateTitles) {
+                for (const [id, entry] of this.entries) if (!deleted(entry)) registerTitle(this.metadata(id));
+            }
             const detachedLife = new Set(this.problems.filter(p => p.type === 'detached' && p.kind === 'deleted').map(p => p.id));
             const byDigest = new Map();
             const rememberRow = row => {
@@ -795,13 +895,17 @@ export class StoryStore {
             let skippedDeleted = 0;
             let recovered = 0;
             let conflicts = 0;
+            let keptReadStatus = 0;
             let index = 0;
             while (index < source.length) {
                 const batch = new Map();
                 const token = nonce();
                 let size = 0;
                 while (index < source.length && batch.size < 24 && size < 2_000_000) {
-                    const story = normalizeStoryRecord(await source.get(index));
+                    let story = normalizeStoryRecord(await source.get(index));
+                    const originalTitle = story.title;
+                    const incoming = readStatusOf(story);
+                    if ('readStatus' in story && !incoming) throw new Error('备份的阅读状态无效，已停止合并');
                     const digest = fingerprint(story.content);
                     const originalId = story.id;
                     // Inspect all revisions, including deleted ones. Re-running an old
@@ -810,7 +914,7 @@ export class StoryStore {
                         Number(b.meta.id === originalId) - Number(a.meta.id === originalId));
                     let match;
                     for (const row of candidates) {
-                        if (row.meta.id !== originalId && (row.meta.title !== story.title
+                        if (row.meta.id !== originalId && ((!row.renamed && row.meta.title !== story.title)
                             || row.meta.timestamp !== story.timestamp || row.meta.model !== story.model)) continue;
                         let current = batch.get(row.meta.id);
                         if (!current && !this.unavailable.has(row.file)) {
@@ -822,8 +926,11 @@ export class StoryStore {
                         }
                         if (!current) {
                             if (row.meta.id !== story.id || this.entries.get(story.id)?.row.file !== row.file) continue;
-                            if (!canRecover(this.entries.get(story.id), story)) continue;
-                            match = await this.recoverBody(row, story);
+                            const entry = this.entries.get(story.id);
+                            const backup = row.renamed && story.title !== row.meta.title
+                                ? withImportTitle(story, row.meta.title) : story;
+                            if (!canRecover(entry, backup)) continue;
+                            match = await this.recoverBody(row, backup);
                             if (match.file !== row.file) recovered++;
                             rememberRow(match);
                             break;
@@ -850,6 +957,7 @@ export class StoryStore {
                             while (this.entries.has(story.id) || batch.has(story.id)) story.id += '_2';
                             conflicts++;
                         }
+                        if (disambiguateTitles && !detachedLife.has(story.id)) story = registerTitle(story, true);
                         batch.set(story.id, story);
                         size += story.content.length + story.promptText.length;
                         match = bodyRow(this.importFile(story.id, token), { story });
@@ -857,12 +965,29 @@ export class StoryStore {
                     } else if (deleted(this.entries.get(match.meta.id))) {
                         if (restoreDeleted) {
                             await this.restoreMatched(match);
+                            if (disambiguateTitles) registerTitle(this.metadata(match.meta.id));
                             restored++;
                         } else {
                             skippedDeleted++;
                         }
                     }
-                    targets.push(match.file);
+                    // Only the same live edition can gain an absent mark. Never
+                    // roll back a newer decision, mark an edited book from an
+                    // older edition, or create a duplicate for a mark alone.
+                    const entry = this.entries.get(match.meta.id);
+                    const staged = batch.get(match.meta.id);
+                    let expectedRead;
+                    if (match.meta.id === originalId && (staged || (entry?.row.file === match.file && !deleted(entry)))) {
+                        const current = readStatusOf(staged || this.metadata(originalId));
+                        expectedRead = current || incoming;
+                        if (current && incoming && !same(current, incoming)) keptReadStatus++;
+                        if (!current && incoming) {
+                            if (staged) Object.assign(staged, readFields(incoming));
+                            else await this.commit({ id: originalId, kind: 'readStatus', uid: nonce(), account: this.account,
+                                value: incoming, base: version(entry, 'readStatus'), life: version(entry, 'deleted'), at: Date.now() });
+                        }
+                    }
+                    targets.push({ file: match.file, originalId, originalTitle, incoming, expectedRead });
                     index++;
                 }
                 if (batch.size) {
@@ -894,17 +1019,29 @@ export class StoryStore {
                 throw new Error('迁移后目录数量未通过校验，请刷新后续迁');
             }
             for (let start = 0; start < targets.length; start += 24) {
-                await mapLimit(targets.slice(start, start + 24), async (file, offset) => {
+                await mapLimit(targets.slice(start, start + 24), async ({ file, originalId, originalTitle, incoming, expectedRead }, offset) => {
                     const row = this.history.get(file);
                     const original = normalizeStoryRecord(await source.get(start + offset));
-                    if (!row || !this.matchesSource(row, await this.readBody(row), original)) {
+                    if (!row || originalId !== original.id || originalTitle !== original.title || !same(incoming, readStatusOf(original))
+                        || (expectedRead && !same(expectedRead, readStatusOf(this.metadata(row.meta.id))))
+                        || !this.matchesSource(row, await this.readBody(row), original)) {
                         throw new Error(`第 ${start + offset + 1} 篇正文或元数据校验失败，原件已保留`);
                     }
                 });
                 progress(`正文校验 ${Math.min(targets.length, start + 24)} / ${targets.length}`);
             }
             await source.verify?.();
-            return { before, after: this.count, added, restored, recovered, skippedDeleted, conflicts, verified: targets.length };
+            // Device history and drafts must only follow an unambiguous live
+            // edition. A matching historical revision cannot identify today's text.
+            const idMap = new Map();
+            for (const { file, originalId } of targets) {
+                const id = this.history.get(file).meta.id;
+                const entry = this.entries.get(id);
+                const unique = !idMap.has(originalId) || idMap.get(originalId) === id;
+                idMap.set(originalId, unique && entry?.row.file === file && !deleted(entry) ? id : null);
+            }
+            return { before, after: this.count, added, restored, recovered, skippedDeleted, conflicts,
+                renamed, keptReadStatus, idMap, verified: targets.length };
         });
     }
 
@@ -917,7 +1054,8 @@ export class StoryStore {
         const changes = [];
         for (const kind of damaged) {
             if (kind === 'deleted') continue; // handled by restoreMatched, only with explicit consent
-            const value = kind === 'cover' ? original.v3Cover || '' : kind === 'progress' ? original.scrollProgress
+            const value = kind === 'readStatus' ? readStatusOf(original)
+                : kind === 'cover' ? original.v3Cover || '' : kind === 'progress' ? original.scrollProgress
                 : kind === 'bookmarks' ? original.bookmarks || [] : original[kind];
             if (!checkField(kind, value)) throw new Error('备份缺少有效状态，无法修复');
             const at = kind === 'progress' ? original.lastReadAt || 0 : Date.now();
@@ -925,7 +1063,8 @@ export class StoryStore {
             changes.push({ id, uid: nonce(), account: this.account, kind, value, base: version(entry, kind),
                 life: version(entry, 'deleted'), at });
         }
-        if (!equivalent(current, original) && !equivalent(applyFields(repaired, current), original)) return;
+        const source = row.renamed ? beforeImportTitle(current, original.title) : current;
+        if (!equivalent(source, original) && !equivalent(applyFields(repaired, source), original)) return;
         const restored = deleted(entry) && restoreDeleted;
         if (restored) await this.restoreMatched(row);
         for (const op of changes) {
@@ -936,11 +1075,14 @@ export class StoryStore {
     }
 
     matchesSource(row, current, original) {
-        if (equivalent(current, original)) return true;
+        if (row.renamed) current = beforeImportTitle(current, original.title);
+        const matches = candidate => equivalent(candidate, original) || (row.meta.id === original.id
+            && equivalent(withoutReadStatus(candidate), withoutReadStatus(original)));
+        if (matches(current)) return true;
         const entry = this.entries.get(row.meta.id);
         // A full export contains the effective values of field revisions, while
         // a legacy file may match the unmodified source of an earlier revision.
-        return entry?.row.file === row.file && equivalent(applyFields(entry, current), original);
+        return entry?.row.file === row.file && matches(applyFields(entry, current));
     }
 
     async restoreMatched(row) {
@@ -949,11 +1091,17 @@ export class StoryStore {
         await this.commit({ id, uid: nonce(), account: this.account, kind: 'deleted', value: false, base: life, life, at: Date.now() });
     }
 
-    async snapshot() {
+    async snapshot({ ids } = {}) {
+        if (ids !== undefined && !(ids instanceof Set)) throw new Error('导出范围必须是篇目编号集合');
+        const selected = ids === undefined ? null : [...ids];
         await this.refresh(true);
         if (this.problems.length) throw new Error('目录不完整，无法生成全量备份，请先检查目录');
         if (this.pending.size) throw new Error('仍有待存操作，请先重试或单独导出待存数据');
-        const rows = [...this.entries.values()].filter(entry => !deleted(entry));
+        const rows = selected ? selected.map(id => {
+            const entry = this.entries.get(id);
+            if (!entry || deleted(entry)) throw new Error('所选篇目已删除或不存在，请刷新后重新选择');
+            return entry;
+        }) : [...this.entries.values()].filter(entry => !deleted(entry));
         const signature = this.signature();
         return {
             length: rows.length,
@@ -969,8 +1117,39 @@ export class StoryStore {
 
     signature() {
         return [...this.entries.values()].map(e =>
-            [e.row.file, ...Object.values(e.fields).map(field => field.file).sort()].join('|')).sort().join('\n');
+            [e.row.file, ...Object.values(e.fields).map(field => field.file).sort(),
+                JSON.stringify(e.fields.readStatus?.value)].join('|')).sort().join('\n');
     }
+}
+
+function withImportTitle(story, title) {
+    const change = { from: story.title, to: title };
+    if (Object.hasOwn(story, 'ssbTitleChange')) change.previous = story.ssbTitleChange;
+    return { ...story, title, ssbTitleChange: change };
+}
+
+function hasImportTitle(story) {
+    const change = story.ssbTitleChange;
+    return isRecord(change) && change.to === story.title && typeof change.from === 'string' && change.from !== change.to
+        && Object.keys(change).every(key => ['from', 'to', 'previous'].includes(key));
+}
+
+// A re-export may already have been renamed in another library. Only unwind
+// changes that actually produced this title, never a subsequent manual edit.
+function beforeImportTitle(story, title) {
+    while (story.title !== title && hasImportTitle(story)) {
+        const { ssbTitleChange: change, ...before } = story;
+        before.title = change.from;
+        if (Object.hasOwn(change, 'previous')) before.ssbTitleChange = change.previous;
+        story = before;
+    }
+    return story;
+}
+
+function withoutReadStatus(story) {
+    if (!readStatusOf(story)) return story;
+    const { readStatus, readAt, readSource, ...rest } = story;
+    return rest;
 }
 
 // Equal text alone is insufficient: different characters, titles, notes or
