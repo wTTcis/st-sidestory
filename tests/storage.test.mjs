@@ -9,6 +9,8 @@ const record = (id, content = '正文 ' + id, extra = {}) =>
 const source = rows => ({ length: rows.length, get: i => structuredClone(rows[i]) });
 const body = name => name.includes('-body-');
 const index = name => name.startsWith('ssb4-index-');
+const readFile = name => /^ssbread-[a-f0-9]{16}_\d+-readStatus-\d{10}-[a-f0-9]{32}\.json$/.test(name);
+const readName = name => readFile(name) || /^ssbread-(?:initialized|node-[a-f0-9]{1,16}(?:-b)?|map-[a-f0-9]{16}-\d+-(?:[ab]|mark))\.json$/.test(name);
 
 function journal() {
     const pending = new Map();
@@ -47,7 +49,8 @@ function server(hasList) {
             case '/api/users/me': return Response.json({ handle: api.handle });
             case '/api/files/verify':
                 assert.ok(payload.urls.length && payload.urls.length <= 512);
-                assert.ok(payload.urls.every(url => /^user\/files\/ssb4-[a-z0-9_-]+\.json$/.test(url)));
+                assert.ok(payload.urls.every(url => /^user\/files\/ssb4-[a-z0-9_-]+\.json$/.test(url)
+                    || (url.startsWith('user/files/') && readName(url.slice('user/files/'.length)))));
                 return Response.json(Object.fromEntries(payload.urls.map(url => [url, disk.has(url.slice('user/files/'.length))])));
             case '/api/files/list':
                 if (!api.hasList) return new Response('Not Found', { status: 404 });
@@ -56,7 +59,7 @@ function server(hasList) {
                 return Response.json([...disk.keys()].filter(n => n.startsWith(payload.prefix)).reverse());
             case '/api/files/upload': {
                 assert.deepEqual(Object.keys(payload).sort(), ['data', 'name']);
-                assert.match(name, /^ssb4-[a-z0-9_-]+\.json$/);
+                if (!readName(name)) assert.match(name, /^ssb4-[a-z0-9_-]+\.json$/);
                 const text = Buffer.from(payload.data, 'base64').toString('utf8');
                 assert.equal(JSON.parse(text).name, name);
                 disk.set(name, text);
@@ -76,6 +79,336 @@ function server(hasList) {
 
 for (const hasList of [false, true]) describe(hasList ? 'ST 1.20.1 文件列表' : 'ST 1.16–1.19 文件校验', () => {
 const mockServer = () => server(hasList);
+
+const mark = (status = 'read', at = 1700000000042, source = 'manual') => ({ status, at, source });
+const marked = (story, { status, at, source } = mark()) => ({ ...story, readStatus: status, readAt: at, readSource: source });
+
+test('恢复编号只指向唯一存活的已核对版本，重复来源、改名副本与历史稿不会串联', async () => {
+    const api = mockServer(), s = api.client(), flags = { disambiguateTitles: true };
+    const local = record('x', '本机原稿'), incoming = record('x', '来自另一台设备');
+    const removed = record('deleted'), prior = record('edited'), reused = record('local');
+    await s.merge(source([local, removed, prior, reused]));
+    await s.save('deleted', 'deleted', true);
+    await s.save('edited', 'body', record('edited', '后续编辑'));
+    const rows = [incoming, incoming, removed, prior, { ...reused, id: 'alias' }, record('new')];
+    const result = await s.merge(source(rows), undefined, flags);
+    const copy = result.idMap.get('x');
+    assert.match(copy, /^ss_conflict_/);
+    assert.equal((await s.detail(copy)).content, incoming.content);
+    assert.notEqual(s.metadata(copy).title, incoming.title);
+    assert.deepEqual(result.idMap, new Map([
+        ['x', copy], ['deleted', null], ['edited', null], ['alias', 'local'], ['new', 'new'],
+    ]));
+    assert.deepEqual((await s.merge(source(rows), undefined, flags)).idMap, result.idMap);
+    const ambiguous = await s.merge(source([local, incoming, local]), undefined, flags);
+    assert.deepEqual(ambiguous.idMap, new Map([['x', null]]));
+    assert.equal((await s.merge(source([removed]), undefined, { restoreDeleted: true })).idMap.get('deleted'), 'deleted');
+    assert.deepEqual((await s.merge(source([]))).idMap, new Map());
+    let reads = 0;
+    await assert.rejects(s.merge({ length: 1, get: () => ++reads === 1 ? local : { ...local, id: 'other' } }), /元数据校验/);
+});
+
+test('按 ID 快照只读所选正文，检查缺失、已删、空集及导出期间变化', async () => {
+    const api = mockServer(), s = api.client(), other = api.client();
+    const rows = ['a', 'b', 'c'].map(id => record(id));
+    await s.merge(source(rows));
+    await s.save('a', 'favorite', true);
+    await s.save('c', 'readStatus', mark());
+    const ids = new Set(['c', 'a']);
+    api.calls.length = 0;
+    const pending = s.snapshot({ ids });
+    ids.clear();
+    const selected = await pending;
+    assert.equal(selected.length, 2);
+    assert.deepEqual(await selected.get(0), marked(rows[2]));
+    assert.deepEqual(await selected.get(1), { ...rows[0], favorite: true });
+    await selected.verify();
+    assert.deepEqual(api.calls.filter(c => body(c.name)).map(c => c.name), [s.revision('c').body, s.revision('a').body]);
+    await other.refresh();
+    await other.save('b', 'deleted', true);
+    await assert.rejects(selected.verify(), /变化/);
+    api.calls.length = 0;
+    await assert.rejects(s.snapshot({ ids: new Set(['a', 'b']) }), /已删除/);
+    await assert.rejects(s.snapshot({ ids: new Set(['unknown']) }), /不存在/);
+    await assert.rejects(s.snapshot({ ids: ['a'] }), /范围/);
+    assert.equal((await s.snapshot({ ids: new Set() })).length, 0);
+    assert.equal((await s.snapshot()).length, 2);
+    assert.ok(!api.calls.some(c => body(c.name)));
+});
+
+test('同角色自动区分标题只作用于新增篇目，包含批内、同 ID 异文、跨批及再次导入', async () => {
+    const api = mockServer(), s = api.client(), options = { disambiguateTitles: true };
+    const item = (id, content, extra) => record(id, content, { title: '海', character: 'Ａ', ...extra });
+    const original = item('a', '原文');
+    await s.merge(source([original, item('numbered', '已编号', { title: '海 (3)' })]));
+    const records = [
+        original, item('b', '第二篇', { character: ' a ' }), item('a', '冲突稿'), item('c', '他人', { character: '乙' }),
+        ...Array.from({ length: 24 }, (_, i) => item('new-' + i, '批内新文 ' + i)),
+    ];
+    const result = await s.merge(source(records), undefined, options);
+    assert.equal(result.renamed, 26);
+    assert.equal(result.added, 27);
+    assert.equal(result.conflicts, 1);
+    assert.deepEqual(await s.detail('a'), original);
+    assert.equal(s.metadata('b').title, '海（4）');
+    assert.equal(s.metadata('c').title, '海');
+    assert.equal(s.metadata('new-23').title, '海（29）');
+    const conflict = s.catalog().find(row => row.id.startsWith('ss_conflict_'));
+    assert.equal(conflict.title, '海（5）');
+    assert.equal((await s.detail(conflict.id)).ssbOriginalId, 'a');
+    assert.equal((await s.detail('b')).ssbTitleChange.from, '海');
+    api.calls.length = 0;
+    for (const flags of [options, {}]) {
+        const retry = await s.merge(source(records), undefined, flags);
+        assert.equal(retry.added, 0);
+        assert.equal(retry.renamed, 0);
+    }
+    const full = await s.snapshot();
+    const saved = await Promise.all(Array.from({ length: full.length }, (_, i) => full.get(i)));
+    await full.verify();
+    assert.equal((await s.merge(source(saved), undefined, options)).added, 0);
+    assert.ok(!api.calls.some(c => c.path.endsWith('/upload')));
+    const clean = mockServer().client();
+    assert.equal((await clean.merge(source(saved), undefined, options)).renamed, 0);
+    assert.deepEqual(await clean.detail(conflict.id), await s.detail(conflict.id));
+    assert.equal((await clean.merge(source(records), undefined, options)).added, 0);
+    assert.equal((await clean.merge(source([item('legacy', '默认同名')]))).renamed, 0);
+    assert.equal(clean.metadata('legacy').title, '海');
+});
+
+test('改名历史跨库回导，保留来源元数据，不复活删除或撤销编辑，不吞掉其他元数据差异', async () => {
+    const api = mockServer(), s = api.client(), flags = { disambiguateTitles: true };
+    const original = record('x', '内容', { ssbTitleChange: { other: 1 }, promptText: '原指令' });
+    await s.merge(source([record('first'), original]), undefined, flags);
+    const updated = await s.detail('x');
+    assert.equal(updated.title, '同名（2）');
+    assert.deepEqual(updated.ssbTitleChange.previous, original.ssbTitleChange);
+    const other = mockServer().client();
+    await other.merge(source([record('z', '别的内容', { title: updated.title }), updated]), undefined, flags);
+    assert.equal(other.metadata('x').title, '同名（3）');
+    assert.equal((await other.merge(source([original, updated]), undefined, flags)).added, 0);
+    await s.save('x', 'body', { ...updated, title: '后续人工改名', content: '修订正文' });
+    assert.equal((await s.merge(source([original, updated]), undefined, flags)).added, 0);
+    assert.equal((await s.detail('x')).content, '修订正文');
+    assert.equal(s.metadata('x').title, '后续人工改名');
+    await s.save('x', 'deleted', true);
+    const skipped = await s.merge(source([original]), undefined, flags);
+    assert.equal(skipped.skippedDeleted, 1);
+    assert.equal(skipped.added, 0);
+    assert.equal(s.metadata('x'), null);
+    assert.equal((await s.merge(source([{ ...original, promptText: '其他指令' }]), undefined, flags)).conflicts, 1);
+    assert.equal(s.metadata('x'), null);
+});
+
+test('自动改名的正文遗失可按原件校验恢复，合并时不接受来源偷偷改名', async () => {
+    const api = mockServer(), s = api.client(), flags = { disambiguateTitles: true };
+    const original = record('b', '独立正文', { note: '来源笔记' });
+    await s.merge(source([record('a'), original, original]), undefined, flags);
+    const renamed = await s.detail('b');
+    assert.equal(renamed.title, '同名（2）');
+    api.disk.delete(s.revision('b').body);
+    const cold = api.client();
+    const restored = await cold.merge(source([original]), undefined, flags);
+    assert.equal(restored.recovered, 1);
+    assert.equal(restored.renamed, 0);
+    assert.deepEqual(await cold.detail('b'), renamed);
+    let reads = 0;
+    await assert.rejects(cold.merge({ length: 1, get: () => ++reads === 1 ? original : renamed }, undefined, flags), /元数据校验/);
+});
+
+test('独立阅读状态跨端保留，旧文件和旧登记不变，快照校验包含阅读状态版本', async () => {
+    const api = mockServer(), a = api.client(), b = api.client();
+    const original = record('x', '原文', { lastReadAt: 5, scrollProgress: .95 });
+    await a.merge(source([original]));
+    const oldFiles = new Map(api.disk);
+    assert.deepEqual(await a.detail('x'), original);
+    assert.equal('readStatus' in a.metadata('x'), false);
+    const before = a.catalog()[0];
+    const snapshot = await a.snapshot();
+    await b.refresh();
+    const value = mark('unread');
+    await b.save('x', 'readStatus', value);
+    assert.deepEqual(await b.detail('x'), marked(original, value));
+    assert.deepEqual(new Map([...api.disk].filter(([k]) => k.startsWith('ssb4-'))), oldFiles);
+    assert.equal([...api.disk.keys()].filter(readFile).length, 1);
+    assert.ok([...api.disk.keys()].every(name => oldFiles.has(name) || readName(name)));
+    assert.deepEqual((await b.files.list()).filter(n => n.startsWith('ssbread-')), []);
+    await assert.rejects(snapshot.verify(), /变化/);
+    assert.deepEqual(a.catalog()[0], marked(before, value));
+    assert.deepEqual(await a.detail('x'), marked(original, value));
+    const base = a.revision('x').readStatus;
+    await a.save('x', 'progress', .15);
+    assert.equal(a.revision('x').readStatus, base);
+    await b.save('x', 'readStatus', mark('reading', 99, 'auto'));
+    const cold = api.client();
+    const [meta] = await cold.refresh();
+    assert.equal(meta.readStatus, 'reading');
+    assert.equal(meta.readAt, 99);
+    assert.equal(meta.readSource, 'auto');
+    assert.equal(meta.scrollProgress, .15);
+    assert.notEqual(meta.lastReadAt, 99);
+    const full = await cold.snapshot();
+    const item = await full.get(0);
+    assert.deepEqual(item, await cold.detail('x'));
+    await full.verify();
+    const restored = mockServer().client();
+    assert.equal((await restored.merge(source([item]))).added, 1);
+    assert.deepEqual(await restored.detail('x'), item);
+    assert.equal(restored.metadata('x').readStatus, 'reading');
+    assert.equal((await restored.merge(source([item]))).added, 0);
+});
+
+test('相同篇目的状态合并补空保新，重复导入无写入，不吞掉其他元数据差异', async () => {
+    const api = mockServer(), s = api.client(), original = record('x');
+    await s.merge(source([original]));
+    assert.equal((await s.merge(source([marked(original)]))).added, 0);
+    assert.deepEqual(await s.detail('x'), marked(original));
+    await s.save('x', 'readStatus', mark('unread', 200));
+    api.calls.length = 0;
+    const stale = await s.merge(source([marked(original), original]));
+    assert.equal(stale.keptReadStatus, 1);
+    assert.equal(stale.added, 0);
+    assert.equal(s.count, 1);
+    assert.deepEqual(await s.detail('x'), marked(original, mark('unread', 200)));
+    assert.ok(!api.calls.some(c => c.path.endsWith('/upload')));
+    const variant = marked({ ...original, promptText: '不同指令' });
+    assert.equal((await s.merge(source([variant]))).conflicts, 1);
+    assert.equal((await s.merge(source([variant]))).added, 0);
+    const batch = mockServer().client();
+    assert.equal((await batch.merge(source([original, marked(original)]))).added, 1);
+    assert.equal(batch.metadata('x').readStatus, 'read');
+    let reads = 0;
+    await assert.rejects(s.merge({ length: 1, get: () => marked(original, mark('read', ++reads)) }), /元数据校验/);
+});
+
+test('无效状态不入队，过期写入和并发败方保留待存，重试不能覆盖新标记', async () => {
+    const api = mockServer(), a = api.client(), b = api.client();
+    await a.merge(source([record('x')]));
+    for (const value of ['read', null, mark('bogus'), mark('read', -1), mark('read', .2),
+        mark('read', 1, 'x'), { ...mark(), note: 'unexpected' }]) {
+        assert.throws(() => a.save('x', 'readStatus', value), /无效/);
+    }
+    assert.equal(a.pending.size, 0);
+    await assert.rejects(a.merge(source([marked(record('x'), mark('bogus'))])), /阅读状态无效/);
+    await b.refresh();
+    const stale = a.revision('x');
+    const results = await Promise.allSettled([a.save('x', 'readStatus', mark()), b.save('x', 'readStatus', mark('unread'))]);
+    assert.equal(results.filter(r => r.status === 'rejected').length, 1);
+    const [winner, loser] = results[0].status === 'fulfilled' ? [a, b] : [b, a];
+    const value = winner.metadata('x').readStatus;
+    assert.equal(loser.pending.size, 1);
+    await assert.rejects(loser.retry(), /另一端/);
+    assert.equal(loser.pending.size, 1);
+    assert.equal(loser.metadata('x').readStatus, value);
+    await assert.rejects(winner.save('x', 'readStatus', mark('reading'), stale), /另一端/);
+    assert.equal(winner.metadata('x').readStatus, value);
+    await winner.save('x', 'deleted', true);
+    await assert.rejects(loser.save('x', 'readStatus', mark('reading')), /另一端/);
+});
+
+test('迟到的同修订标记保留两份记录并提示，备份可用，手动重设才清除本篇较早的待存', async () => {
+    const api = mockServer(), a = api.client(), b = api.client();
+    await a.merge(source([record('x'), record('y')]));
+    await b.refresh();
+    let count = 0;
+    const both = Promise.withResolvers(), resume = Promise.withResolvers();
+    api.intercept = async ({ path, name }) => {
+        if (!path.endsWith('/upload') || !name.startsWith('ssbread-map-') || !name.endsWith('-a.json')) return;
+        if (++count === 1) await both.promise;
+        else if (count === 2) { both.resolve(); await resume.promise; }
+    };
+    const writes = [a.save('x', 'readStatus', mark('read')), b.save('x', 'readStatus', mark('unread'))];
+    await Promise.race(writes);
+    resume.resolve();
+    await Promise.allSettled(writes);
+    api.intercept = undefined;
+    const cold = api.client();
+    await cold.refresh();
+    const files = [...api.disk.keys()].filter(readFile).sort();
+    assert.equal(files.length, 2);
+    assert.equal(cold.metadata('x').readConflict, true);
+    assert.equal(cold.metadata('x').readStatus, JSON.parse(api.disk.get(files.at(-1))).data.value.status);
+    const backup = await cold.snapshot();
+    assert.equal(backup.length, 2);
+    assert.equal('readConflict' in await backup.get(0), false);
+    await backup.verify();
+    api.intercept = ({ path }) => path.endsWith('/upload') ? new Response('', { status: 503 }) : undefined;
+    for (const id of ['x', 'y']) await assert.rejects(cold.save(id, 'readStatus', mark('unread')), /503/);
+    assert.equal(cold.pending.size, 2);
+    api.intercept = undefined;
+    await cold.save('x', 'readStatus', mark('reading', 30, 'auto'));
+    assert.equal(cold.pending.size, 2);
+    await cold.save('x', 'readStatus', mark());
+    assert.deepEqual([...cold.pending.values()].map(op => op.id), ['y']);
+    await cold.refresh();
+    assert.equal(cold.metadata('x').readConflict, undefined);
+    assert.equal(cold.metadata('x').readStatus, 'read');
+});
+
+test('上传失败或写后回读异常不覆盖已知状态，重开可幂等重试，损坏或串号阻止完整备份', async () => {
+    const api = mockServer(), local = journal(), a = api.client(local);
+    const original = record('x');
+    await a.merge(source([original]));
+    await a.save('x', 'readStatus', mark());
+    api.intercept = ({ name, path }) => {
+        if (readFile(name) && path.endsWith('/upload')) return new Response('', { status: 503 });
+    };
+    await assert.rejects(a.save('x', 'readStatus', mark('unread')), /503/);
+    assert.equal(a.metadata('x').readStatus, 'read');
+    assert.equal(local.list('a').length, 1);
+    api.intercept = undefined;
+    const b = api.client(local);
+    await b.refresh();
+    assert.equal(b.metadata('x').readStatus, 'read');
+    assert.equal(b.problems.length, 0);
+    await assert.rejects(b.snapshot(), /目录不完整|待存/);
+    await b.retry();
+    assert.equal(b.metadata('x').readStatus, 'unread');
+    assert.equal(local.list('a').length, 0);
+    api.intercept = ({ name, path }) => {
+        if (readFile(name) && path.startsWith('/user/')) {
+            const file = JSON.parse(api.disk.get(name));
+            file.data.value.status = 'read';
+            file.check = fingerprint(file.data);
+            return Response.json(file);
+        }
+    };
+    await assert.rejects(b.save('x', 'readStatus', mark('reading')), /回读/);
+    assert.equal(b.metadata('x').readStatus, 'unread');
+    api.intercept = undefined;
+    assert.equal((await api.client().refresh())[0].readStatus, 'unread');
+    const count = [...api.disk.keys()].filter(readFile).length;
+    await b.retry();
+    assert.equal([...api.disk.keys()].filter(readFile).length, count);
+    assert.equal(b.metadata('x').readStatus, 'reading');
+    const backup = await b.detail('x');
+    const latest = b.revision('x').readStatus;
+    const broken = JSON.parse(api.disk.get(latest));
+    const snapshot = await b.snapshot();
+    broken.data.value.status = 'read';
+    broken.check = fingerprint(broken.data);
+    api.disk.set(latest, JSON.stringify(broken));
+    await assert.rejects(snapshot.verify(), /变化/);
+    broken.data.id = 'wrong';
+    broken.check = fingerprint(broken.data);
+    api.disk.set(latest, JSON.stringify(broken));
+    await assert.rejects(b.snapshot(), /不完整/);
+    assert.equal(b.metadata('x').readStatus, 'unread');
+    assert.equal((await b.merge(source([backup]))).added, 0);
+    assert.deepEqual(await b.detail('x'), backup);
+});
+
+test('旧版目录校验信息可用含阅读状态的完整备份恢复正文，仍拒绝替换未知元数据', async () => {
+    const api = mockServer(), writer = api.client(), original = record('x', '正文', { note: '保留' });
+    await writer.merge(source([original]));
+    await writer.save('x', 'readStatus', mark());
+    const backup = await writer.detail('x');
+    api.disk.delete(writer.revision('x').body);
+    const cold = api.client();
+    await assert.rejects(cold.merge(source([{ ...backup, note: '被改动' }])), /校验/);
+    assert.equal((await cold.merge(source([backup]))).recovered, 1);
+    assert.deepEqual(await cold.detail('x'), backup);
+});
 
 test('初始空目录无写入，拒绝异常文件名及登录页', async () => {
     const api = mockServer(), s = api.client();

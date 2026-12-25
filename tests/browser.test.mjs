@@ -115,7 +115,7 @@ test('真实浏览器 + 本机内存酒馆', async t => {
         await fresh.eval(`click('${slot('ss_a')}')`);
         await fresh.wait(`visible('#ssb-main-scroll-view') && q('#ssb-main-scroll-view').scrollTop>0`);
         assert.equal(bodyGet(server.requests.slice(start)).length, 1);
-        assert.equal(await fresh.eval(`click('#ssb-hud-toc-btn');q('#ssb-toc-body .ssb-toc-item-title').textContent`), '起点');
+        assert.equal(await fresh.eval(`click('#ssb-hud-toc-btn');click('[data-toc-tab=bookmarks]');q('#ssb-toc-body .ssb-toc-item-title').textContent`), '起点');
         await fresh.eval(`click('#ssb-toc-close')`);
         assert.ok(await fresh.eval(`q('#ssb-story-reader').textContent.includes('青色的水鸟')`));
         assert.ok(await fresh.eval(`q('#ssb-story-reader').textContent.includes('最后一页')`));
@@ -138,7 +138,7 @@ test('真实浏览器 + 本机内存酒馆', async t => {
         await old.wait(`q('${slot('ss_a')} .name33').innerText==='已改名' && !q('#ssb-refresh').disabled`);
         assert.equal(await old.eval(`q('${slot('ss_a')} .shelf-progress').textContent`), '80%');
         assert.equal(await old.eval(`q('${slot('ss_a')} [data-qact="fav"]').classList.contains('is-fav')`), false);
-        await old.eval(`click('#ssb-restore-close');val('#ssb-search-input','原始指令')`);
+        await old.eval(`click('#ssb-restore-close');click('#find33');click('#ssb-full-text');val('#ssb-search-input','原始指令')`);
         await old.wait(`${count(1)} && q('.item33').dataset.book === 'ss_c'`);
         await old.eval(`val('#ssb-search-input','')`);
     });
@@ -172,11 +172,11 @@ test('真实浏览器 + 本机内存酒馆', async t => {
     });
 
     await t.test('删除跨端可见，可及时撤销，重复迁移不会回滚新版或复活删除', async () => {
-        await fresh.eval(`click('${slot('ss_b')} [data-qact="del"]')`);
+        await fresh.eval(`click('${slot('ss_b')} .more-action');click('#ssb-entry-actions [data-qact="del"]')`);
         await fresh.wait(count(2));
         await fresh.eval(`click('#cap-note button')`);
         await fresh.wait(count(3));
-        await fresh.eval(`click('${slot('ss_b')} [data-qact="del"]')`);
+        await fresh.eval(`click('${slot('ss_b')} .more-action');click('#ssb-entry-actions [data-qact="del"]')`);
         await fresh.wait(count(2));
         await openData(old);
         await old.wait(count(2));
@@ -300,6 +300,8 @@ test('真实浏览器 + 本机内存酒馆', async t => {
         await p.eval(`window.fetch=realFetch;fetch('/fixture?account='+encodeURIComponent('切换账户')).then(()=>click('#ssb-ext-open-data'))`);
         await p.wait(`q('#ssb-sync-status').textContent.includes('登录账户已变化')`);
         assert.equal(await p.eval(`q('#ssb-story-reader').innerText`), '');
+        await p.eval("click('#ssb-ext-open-prompts');click('#ssb-ext-open-workspace');click('#ssb-ext-open-data')");
+        assert.ok(await p.eval("!visible('#ssb-modal') && !visible('#ssb-restore-backdrop') && !q('#vbox') && !q('#ssb-bk-choices').childElementCount"));
         await p.switchAccount('切换账户');
         await p.wait(ready);
         await openData(p);
