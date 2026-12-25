@@ -6903,3 +6903,34 @@ details[open] > summary .ssb-fold-arrow {
 #ssb-modal #ssb-work-options input,#ssb-float-reader #ssb-float-opacity {accent-color:var(--ssb-accent);cursor:pointer}
 #ssb-float-reader #ssb-float-opacity-val {font-size:12px!important;color:var(--ssb-text)!important;font-weight:600}
 #ssb-float-reader #ssb-float-opacity {width:86px!important;height:28px}
+
+/* v4 storage controls share the existing backup sheet and theme variables. */
+#ssb-restore-backdrop .ssb-subsheet-card > * { flex-shrink: 0; min-width: 0; }
+#ssb-restore-backdrop .ssb-pop-section + .ssb-pop-section { border-top: 1px solid var(--ssb-border); padding-top: 12px; }
+#ssb-restore-backdrop .ssb-btn { white-space: normal; height: auto; min-height: 32px; }
+#ssb-restore-backdrop .ssb-btn:disabled { opacity: .52; cursor: default; }
+#ssb-restore-backdrop .ssb-data-note, #ssb-sync-status, #ssb-sync-message, #ssb-save-again,
+#ssb-pending-zone, #ssb-restore-backdrop .ssb-data-option, .ssb-search-progress {
+    color: var(--ssb-text-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere;
+}
+#ssb-restore-backdrop .ssb-account-row, #ssb-restore-backdrop .ssb-data-option {
+    display: flex; gap: 6px; align-items: center; margin: 0; flex-wrap: wrap;
+}
+#ssb-restore-backdrop .ssb-account-row strong { flex: 1; font-size: 13px; overflow-wrap: anywhere; }
+#ssb-sync-panel .ssb-sync-counts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#ssb-sync-panel .ssb-sync-counts > div {
+    padding: 9px 12px; border-radius: 10px; background: var(--ssb-accent-soft);
+    border: 1px solid var(--ssb-border); font-size: 12px; color: var(--ssb-text-muted);
+}
+#ssb-sync-panel .ssb-sync-counts strong { display: block; color: var(--ssb-text); font-size: 17px; margin-top: 3px; }
+#ssb-sync-panel.ssb-sync-warning #ssb-sync-status, #ssb-sync-message, #ssb-save-again { color: var(--ssb-accent); font-weight: 600; }
+#ssb-sync-message:empty { display: none; }
+#ssb-save-again { text-decoration: underline; }
+#ssb-pending-list { max-height: 150px; overflow-y: auto; }
+#ssb-pending-list .ssb-tool-row { margin-top: 6px; }
+#ssb-pending-list span { flex: 1; min-width: 60px; }
+#ssb-storage-hint { margin: 6px 10px; font-size: 12px; flex-shrink: 0; white-space: normal; height: auto; min-height: 32px; }
+#ssb-ext-data-status { flex-basis: 100%; opacity: .8; }
+#ssb-modal.ssb-old-shelf :is([data-qact="edit"], [data-qact="del"], #ssb-hud-top-edit, #ssb-hud-top-tag,
+    #ssb-hud-top-bm, #ssb-batch-del, #ssb-batch-tag, #batch-role35, #ssb-btn-edit-prompt) { display: none !important; }
+#ssb-modal .ssb-search-progress { padding: 4px 12px; grid-column: 1 / -1; }
