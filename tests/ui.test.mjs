@@ -23,14 +23,17 @@ test('增量布局与管理操作',async t=>{
             await p.eval("click('#ssb-ext-open-stories')");
             await p.wait(ready+"&&visible('#more33')");
             await p.eval("q('#ssb-modal').style.fontSize='18px';click('#more33');click('#batch33');click('#find33');click('#ssb-batch-all')");
-            await checkLayout(p,'.ssb-header','.ssb-header-actions [data-v=settings]','#ssb-manual-capture',
+            await checkLayout(p,'.ssb-header','#ssb-appearance-btn','#ssb-manual-capture',
                 '#more33','.ssb-shelf-search-row','#ssb-batch-bar','#ssb-batch-del','#ssb-story-list');
-            await p.eval("click('#ssb-filter-trigger');click('#end33')");
-            assert.equal(await p.eval("q('#ssb-multifilter-dropdown').classList.contains('open')"),false);
-            await p.eval("q('.ssb-header-actions [data-v=settings]').focus();v('settings')");
+            await p.eval("click('#ssb-filter-trigger')");
+            await checkLayout(p,'.d-filter','.d-seg','#ssb-filter-apply');
+            await p.eval(escape);
+            await p.eval("click('#end33');click('#more33');q('#more33').focus();click('#more33')");
+            await checkLayout(p, '.manage-heading', '#layout-toggle', '#vbox [data-v=settings]');
+            await p.eval("v('settings')");
             assert.ok(await p.eval("q('#vbox [role=dialog]').contains(document.activeElement)"));
             await p.eval(escape);
-            assert.ok(await p.eval("document.activeElement.matches('.ssb-header-actions [data-v=settings]')&&!q('#vbox')"));
+            assert.ok(await p.eval("document.activeElement.matches('#more33')&&!q('#vbox')"));
             await p.eval("tab('prompts')");
             await checkLayout(p,'#ssb-panel-prompts','#ssb-prompt-cards','#ssb-prompt-query','#ssb-prompt-filter','#ssb-prompt-options-btn');
             await p.eval("tab('regex')");

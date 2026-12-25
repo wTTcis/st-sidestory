@@ -2,8 +2,8 @@ import { buildReadingHtml } from './reading-export.js';
 import { backupSections, backupBlob, deviceData, mappedDevice, parseBackup, saveVerified, selectSettings } from './backup.js';
 import { chooseBackup } from './backup-ui.js';
 import { planSettings, remapTags } from './backup-settings.js';
-import { editPromptFilters, normalizeFilter, suggestTags } from './prompt-controls.js';
-import { tagsOf, filterPrompts, changeTags } from './prompt-tags.js';
+import { editPromptFilters, editPromptTags, normalizeFilter, suggestTags } from './prompt-controls.js';
+import { tagsOf, tagStats, filterPrompts, changeTags } from './prompt-tags.js';
 import { StoryStore, TavernFiles } from './storage.js';
 import { sourceOf, findCapture } from './capture.js';
 import { createPromptView } from './prompt-view.js';
@@ -288,7 +288,6 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
         readFilter: '',
         selectedFilters: [], // ['__CURRENT__', '__FAV__', 'role::xxx', 'type::日常甜饼', ...]
         filterLogic: 'OR', // 'OR' | 'AND'
-        filterDropdownOpen: false,
         batchMode: false,
         batchSelectedIds: new Set(),
         taggingTargetIds: [],
@@ -535,7 +534,10 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
 
     function storageError(error) {
         const message = error?.message || '未能完成数据操作';
-        if (error?.remote || error?.cause?.remote) sync.error = message;
+        if (error?.remote || error?.cause?.remote) {
+            sync.error = message;
+            if (library.pendingItems().length && !library.blocked) sync.writeError = message;
+        }
         if (library.blocked) {
             // ST may have changed the session cookie in another tab. Never
             // leave a prompt editor, pending import, or prior account visible.
@@ -1764,7 +1766,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
                     <details class="ssb-regex-fold">
                         <summary>
                             <span class="ssb-fold-summary-left">
-                                <span class="ssb-fold-arrow">▶</span>
+                                <span class="d-fold-label"></span>
                                 <span>${escapeHtml(tok.name)}</span>
                             </span>
                             <span class="ssb-fold-meta">点击展开 · ${tok.raw.length} 字</span>
@@ -2532,7 +2534,13 @@ ${sectionsHtml}
         const incomplete = library.problems.length;
         const oldCount = legacyLocked() ? '其他账户' : sync.legacyCount == null ? '未知' : sync.legacyCount + ' 篇';
         const count = !loaded || (incomplete && !library.count) ? '未知' : library.count + ' 篇' + (incomplete ? '（待核对）' : '');
-        const pending = library.pending.size;
+        const pending = library.pendingItems().length;
+        // A completed write clears only its own warning, never an unrelated read error.
+        if (sync.writeError && !library.pending.size && !library.blocked) {
+            if (sync.error === sync.writeError) sync.error = '';
+            if (sync.message === sync.writeError) sync.message = '';
+            sync.writeError = '';
+        }
         const branches = [...library.entries.values()].filter(e => e.row.sourceId && !e.fields.deleted?.value).length;
         const branchHint = branches ? `同时修改的 ${branches} 份稿件已在书架标记为「并发副本」，请核对${pending ? '待存稿和副本' : ''}` : '';
         const mode = library.files.compat ? '兼容模式' : '文件列表模式';
@@ -2551,6 +2559,7 @@ ${sectionsHtml}
         $('#ssb-bk-choices, #ssb-restore-backdrop input').prop('disabled', sync.busy);
         $('#ssb-old-preview').text(sync.legacy ? '返回服务端' : '查看旧藏');
         const available = !!sync.legacyCount && !legacyLocked();
+        if (sync.legacy || (available && (!sync.migrated || !library.count))) $('#ssb-legacy-section').prop('open', true);
         $('#ssb-old-preview').prop('disabled', sync.busy || (!sync.legacy && !available));
         $('#ssb-old-export, #ssb-old-copy').prop('disabled', sync.busy || !available);
         $('#ssb-migrate').prop('disabled', sync.busy || !available || !loaded);
@@ -2559,7 +2568,7 @@ ${sectionsHtml}
         $('#ssb-modal').toggleClass('ssb-old-shelf', !!sync.legacy);
         const hint = sync.legacy ? '本机旧藏 · 只读，点此返回或迁移' : pending ? `${pending} 项尚未保存 · 前往重试` :
             sync.error ? '读取服务端失败 · 点击重试' : incomplete ? '目录需要检查 · 数据管理' :
-            branches ? branchHint : available && (!sync.migrated || !library.count) ? `本机有 ${oldCount}旧藏 · 备份与迁移` :
+            branches ? branchHint : available && !library.count ? `本机有 ${oldCount}旧藏 · 备份与迁移` :
             sync.legacyError ? '旧藏读取失败 · 数据管理' : '';
         $('#ssb-storage-hint').text(hint).toggle(Boolean(hint));
         $('#ssb-ext-data-status').text(`服务端 ${count} · 本机旧藏 ${oldCount}${pending ? ' · 待存 ' + pending : ''}`);
@@ -2570,7 +2579,7 @@ ${sectionsHtml}
     function renderPending() {
         const list = $('#ssb-pending-list').empty();
         const types = { body: '正文', readStatus: '阅读标记', progress: '阅读进度', tags: '标签', favorite: '收藏', bookmarks: '书签', cover: '封面', character: '角色', deleted: '移除或撤销' };
-        for (const op of library.pending.values()) {
+        for (const op of library.pendingItems()) {
             const title = (op.kind === 'body' ? op.value.title : library.metadata(op.id)?.title) || op.id;
             const line = $('<div class="ssb-tool-row">').appendTo(list);
             $('<span>').text(`${types[op.kind]} · ${title}`).appendTo(line);
@@ -2724,7 +2733,7 @@ ${sectionsHtml}
         $('#ssb-migrate').on('click', () => dataAction(migrateLegacy));
         $('#ssb-retry').on('click', () => dataAction(async () => {
             let adoptAccount;
-            const unknown = [...library.pending.values()].filter(op => !op.account).length;
+            const unknown = library.pendingItems().filter(op => !op.account).length;
             if (unknown) {
                 adoptAccount = await library.identify();
                 if (!confirm(`有 ${unknown} 项本页临时操作在断网时未能确认账户。确认属于当前账户「${adoptAccount}」并保存吗？`)) return;
@@ -2734,7 +2743,7 @@ ${sectionsHtml}
             reportProgress('待存操作已重试并校验');
         }));
         $('#ssb-pending-export').on('click', () => dataAction(async () => {
-            const changes = [...library.pending.values()];
+            const changes = library.pendingItems();
             const stories = changes.filter(op => op.kind === 'body').map(op => op.value);
             offerBackup('番外录待存数据.json', new Blob([JSON.stringify({ app: 'SideStoryBox', stories, changes })], { type: 'application/json' }));
             reportProgress('待存数据已发起下载。正文可用导入恢复，其他操作请在本机重试');
@@ -3512,15 +3521,8 @@ ${sectionsHtml}
     function describeFilterKey(key) {
         if (key === '__CURRENT__') return `当前角色：${getCtx().name2 || '无'}`;
         if (key === '__FAV__') return '★ 星标收藏';
-        if (key.startsWith('role::')) return `👤 ${key.slice(6)}`;
-        const sep = key.indexOf('::');
-        if (sep !== -1) {
-            const catId = key.slice(0, sep);
-            const val = key.slice(sep + 2);
-            const cat = getSettings().tagCategories.find((c) => c.id === catId);
-            return `${cat?.icon || '🏷'} ${val}`;
-        }
-        return key;
+        if (key.startsWith('role::')) return key.slice(6);
+        return formatTagDisplay(key);
     }
 
     function storyMatchesSingleFilter(story, key, curChar) {
@@ -3534,14 +3536,16 @@ ${sectionsHtml}
     }
 
     function getFilteredStories() {
+        return order32(matchingStories(state.selectedFilters, state.filterLogic, state.readFilter));
+    }
+
+    function matchingStories(filters, logic, status) {
         const curChar = getCtx().name2 || '';
         const q = state.searchQuery.trim().toLowerCase();
-        const filters = state.selectedFilters;
-
-        return order32(state.stories.filter((s) => {
-            if (state.readFilter && statusFor(s) !== state.readFilter) return false;
+        return state.stories.filter((s) => {
+            if (status && statusFor(s) !== status) return false;
             if (filters.length > 0) {
-                if (state.filterLogic === 'AND') {
+                if (logic === 'AND') {
                     const allHit = filters.every((fk) => storyMatchesSingleFilter(s, fk, curChar));
                     if (!allHit) return false;
                 } else {
@@ -3551,7 +3555,7 @@ ${sectionsHtml}
             }
             if (!q) return true;
             return matchesMetadata(s, q) || search.hits.has(s.id);
-        }));
+        });
     }
 
     // Freeze the chosen scope during reading (changes in recency, read status,
@@ -3611,7 +3615,9 @@ ${sectionsHtml}
         if (!writable() || marking.has(story.id)) return false;
         const card = state.stories.find(s => s.id === story.id);
         if (!card || (source === 'auto' && (card.readSource === 'manual' || card.readConflict))) return false;
-        if (!card.readConflict && card.readStatus === status && card.readSource === source) return true;
+        const queued = library.pendingItems().some(op => op.id === card.id && op.kind === 'readStatus');
+        if (queued && source === 'auto') return false;
+        if (!queued && !card.readConflict && card.readStatus === status && card.readSource === source) return true;
         marking.add(story.id);
         completion.cancel();
         try {
@@ -3624,10 +3630,9 @@ ${sectionsHtml}
         } finally { marking.delete(story.id); }
     }
 
-    function readButton(story) {
-        const next = statusFor(story) === 'read' ? 'unread' : 'read';
+    function readButton(story, next = statusFor(story) === 'read' ? 'unread' : 'read') {
         return $('<button type="button" class="ssb-btn" id="ssb-toggle-read">')
-            .text(next === 'read' ? '标为已读' : '取消已读')
+            .text(next === 'read' ? '标为已读' : '标为未读')
             .on('click', async function () {
                 this.disabled = true;
                 if (!await setReadMark(story, next)) { this.disabled = false; return; }
@@ -3635,6 +3640,16 @@ ${sectionsHtml}
                 tell('已标为' + readLabels[next] + '，阅读进度保留');
                 if (state.activeTab === 'stories' && !state.editingStory) renderStoriesPanel({ shelfOnly: true });
             });
+    }
+
+    function openReadMark(story) {
+        const layer = vbox('阅读状态', '<p></p><div class="v-row"></div>');
+        layer.find('p').text(story.title + ' · ' + Math.round((story.scrollProgress || 0) * 100) + '%');
+        for (const value of ['unread', 'read']) {
+            const active = statusFor(story) === value;
+            readButton(story, value).removeAttr('id').attr({'data-read-action': value, 'aria-pressed': String(active)})
+                .toggleClass('ssb-btn-primary', active).appendTo(layer.find('.v-row'));
+        }
     }
 
     function batchReadDialog() {
@@ -3679,7 +3694,6 @@ ${sectionsHtml}
                 .text(label + (key ? ' ' + counts[key] : '')).toggleClass('selected', active).appendTo(group).on('click', e => {
                     e.stopPropagation();
                     state.readFilter = key;
-                    state.filterDropdownOpen = false;
                     vclose();
                     renderStoriesPanel();
                     $('#ssb-story-list').scrollTop(0);
@@ -4277,124 +4291,141 @@ ${sectionsHtml}
     // =========================================================================
     // 12. 界面渲染：多维筛选下拉、藏书阁书架、沉浸阅读器、抓取指令一键入库
     // =========================================================================
-    function renderMultiFilterUI() {
-        const cfg = getSettings();
-        const curChar = getCtx().name2 || '';
-        const charCounts = getAllCharacterCounts();
-        const favCount = state.stories.filter((s) => s.favorite).length;
-        const curCharCount = curChar ? charCounts.get(curChar) || 0 : 0;
+    function categoryTitle(cat) {
+        // Hide only built-in decorations. The name, options and custom icons remain user data.
+        const preset = DEFAULT_TAG_CATEGORIES.find(c => c.id === cat.id);
+        const icon = cat.icon && cat.icon !== preset?.icon && cat.icon !== '🏷' ? cat.icon + ' ' : '';
+        return icon + cat.name;
+    }
 
-        // 更新触发按钮摘要文字
-        const selCount = state.selectedFilters.length + (state.readFilter ? 1 : 0);
-        $('#ssb-filter-trigger-label').html(
-            selCount === 0
-                ? `${iconSvg('search', 'ssb-icon-xs')}<span>全部藏书筛选（共 ${state.stories.length} 卷）</span>`
-                : `${iconSvg('tag', 'ssb-icon-xs')}<span>已选 ${selCount} 项条件（${state.filterLogic === 'AND' ? '同时满足' : '满足任一'}）</span>`
-        );
-
-        const $dd = $('#ssb-multifilter-dropdown').empty();
-        $dd.toggleClass('open', state.filterDropdownOpen);
-
-        const topBar = $(`
-            <div class="ssb-filter-top-bar">
-                <div class="ssb-mini-seg" title="多选条件组合逻辑">
-                    <button type="button" class="${state.filterLogic === 'OR' ? 'active' : ''}" data-flogic="OR">满足任一 (OR)</button>
-                    <button type="button" class="${state.filterLogic === 'AND' ? 'active' : ''}" data-flogic="AND">同时满足 (AND)</button>
+    function openShelfFilters() {
+        const layer = vbox('筛选藏书', `
+            <div class="d-filter">
+                <input type="search" class="ssb-input" placeholder="查找角色或标签" aria-label="查找角色或标签">
+                <div class="d-seg"><button data-logic="OR">满足任一</button><button data-logic="AND">同时满足</button></div>
+                <div class="d-scroll"></div>
+                <div class="d-end">
+                    <button class="ssb-btn" id="ssb-filter-manage-cats">管理分组</button>
+                    <button class="ssb-btn" id="ssb-filter-clear-all">重置</button>
+                    <button class="ssb-btn ssb-btn-primary" id="ssb-filter-apply"></button>
                 </div>
-                <div style="display:flex;gap:5px;">
-                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-manage-cats">${iconSvg('sliders', 'ssb-icon-xs')}<span>自定义分组/类型</span></button>
-                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-clear-all">重置</button>
-                </div>
-            </div>
-        `);
-        topBar.on('click', '[data-flogic]', function (e) {
-            e.stopPropagation();
-            state.filterLogic = $(this).data('flogic');
-            renderStoriesPanel();
-        });
-        topBar.on('click', '#ssb-filter-clear-all', (e) => {
-            e.stopPropagation();
-            state.selectedFilters = [];
-            state.readFilter = '';
-            renderStoriesPanel();
-        });
-        topBar.on('click', '#ssb-filter-manage-cats', (e) => {
-            e.stopPropagation();
-            state.filterDropdownOpen = false;
-            openCategoryManagerModal();
-        });
-        $dd.append(topBar, readFilterButtons());
-
-        // 1. 快捷与角色分组
-        const sortedChars = [...charCounts.keys()].sort((a, b) => a.localeCompare(b, 'zh-CN'));
-        const roleChipsHtml = [
-            `<span class="ssb-filter-chip ${state.selectedFilters.includes('__CURRENT__') ? 'selected' : ''}" data-fkey="__CURRENT__">当前：${escapeHtml(curChar || '无')} (${curCharCount})</span>`,
-            `<span class="ssb-filter-chip ${state.selectedFilters.includes('__FAV__') ? 'selected' : ''}" data-fkey="__FAV__">★ 收藏 (${favCount})</span>`,
-            ...sortedChars.map((c) => {
-                const fk = `role::${c}`;
-                const active = state.selectedFilters.includes(fk) ? 'selected' : '';
-                return `<span class="ssb-filter-chip ${active}" data-fkey="${escapeHtml(fk)}">${escapeHtml(c)} (${charCounts.get(c)})</span>`;
-            }),
-        ].join('');
-
-        $dd.append(`
-            <div class="ssb-filter-group">
-                <div class="ssb-filter-group-head"><span>👤 角色与收藏（支持多选）</span></div>
-                <div class="ssb-filter-chips">${roleChipsHtml}</div>
-            </div>
-        `);
-
-        // 2. 番外类型 / 世界观 / 文风 / 用户自定义分组
-        for (const cat of cfg.tagCategories) {
-            const chips = (cat.options || [])
-                .map((opt) => {
-                    const fk = `${cat.id}::${opt}`;
-                    const active = state.selectedFilters.includes(fk) ? 'selected' : '';
-                    return `<span class="ssb-filter-chip ${active}" data-fkey="${escapeHtml(fk)}">${escapeHtml(opt)}</span>`;
-                })
-                .join('');
-
-            const $grp = $(`
-                <div class="ssb-filter-group">
-                    <div class="ssb-filter-group-head">
-                        <span>${escapeHtml(cat.icon || '🏷')} ${escapeHtml(cat.name)}</span>
-                        <button type="button" class="ssb-btn ssb-btn-sm" data-quick-add-cat="${escapeHtml(cat.id)}">+ 自定义</button>
-                    </div>
-                    <div class="ssb-filter-chips">${chips || '<span style="font-size:11px;opacity:0.65;">暂无标签，点击右上角添加</span>'}</div>
-                </div>
-            `);
-            $dd.append($grp);
+            </div>`);
+        const box = layer.find('.d-scroll'), field = layer.find('input');
+        const picked = new Set(state.selectedFilters);
+        let logic = state.filterLogic, status = state.readFilter;
+        const current = getCtx().name2;
+        const roles = [...getAllCharacterCounts().keys()].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+        const shortcuts = [['__FAV__', '收藏'], ...roles.map(name => ['role::' + name, name])];
+        if (current) shortcuts.unshift(['__CURRENT__', '当前角色']);
+        const readCounts = { unread: 0, reading: 0, read: 0 };
+        const storyTags = new Set();
+        for (const story of state.stories) {
+            readCounts[statusFor(story)]++;
+            for (const tag of story.tags || []) {
+                if (typeof tag === 'string' && tag) storyTags.add(tag);
+            }
         }
 
-        $dd.off('click', '.ssb-filter-chip').on('click', '.ssb-filter-chip', function (e) {
-            e.stopPropagation();
-            const fk = $(this).attr('data-fkey');
-            if (fk) toggleFilterSelection(fk);
-        });
+        function refresh() {
+            layer.find('[data-logic]').each(function () {
+                const on = this.dataset.logic === logic;
+                $(this).toggleClass('on', on).attr('aria-pressed', String(on));
+            });
+            box.find('[data-fkey]').each(function () {
+                const key = this.dataset.fkey;
+                const on = this.hasAttribute('data-reading') ? key === status : picked.has(key);
+                $(this).toggleClass('selected', on).attr('aria-pressed', String(on));
+            });
+            const count = matchingStories([...picked], logic, status).length;
+            layer.find('#ssb-filter-apply').text('查看结果 · ' + count);
+        }
 
-        $dd.off('click', '[data-quick-add-cat]').on('click', '[data-quick-add-cat]', function (e) {
-            e.stopPropagation();
-            const catId = $(this).attr('data-quick-add-cat');
-            const targetCat = cfg.tagCategories.find((c) => c.id === catId);
-            if (!targetCat) return;
-            const val = prompt(`在「${targetCat.name}」下新增自定义类型标签：`);
-            if (val && val.trim()) {
-                const clean = val.trim();
-                if (!targetCat.options.includes(clean)) {
-                    targetCat.options.push(clean);
-                    saveGlobalSettings();
-                    renderMultiFilterUI();
-                    notify('success', `已添加类型「${clean}」`);
+        function draw() {
+            const query = field.val().trim().toLowerCase();
+            box.empty();
+            function group(name, entries, cat, reading = false) {
+                const results = entries.filter(([, label]) => !query || label.toLowerCase().includes(query) || name.toLowerCase().includes(query));
+                if (query && !results.length) return;
+                const head = $('<div class="d-head">').text(name).appendTo(box);
+                if (cat) {
+                    $('<button type="button">＋ 新增</button>').appendTo(head).on('click', () => {
+                        const form = $('<form class="d-add"><input class="ssb-input" placeholder="新标签名称" aria-label="新标签名称"><button class="ssb-btn" type="submit">添加</button><button class="ssb-btn" type="button">取消</button></form>');
+                        box.find('form').remove();
+                        form.insertAfter(head);
+                        form.find('input').trigger('focus');
+                        form.find('[type=button]').click(() => form.remove());
+                        form.on('submit', e => {
+                            e.preventDefault();
+                            const text = form.find('input').val().trim();
+                            if (!text) return;
+                            if (!cat.options.includes(text)) {
+                                cat.options.push(text);
+                                saveGlobalSettings();
+                            }
+                            picked.add(cat.id + '::' + text);
+                            const pos = box.scrollTop();
+                            field.val('');
+                            draw();
+                            box.scrollTop(pos);
+                        });
+                    });
+                }
+                const chips = $('<div class="d-choices">').appendTo(box);
+                for (const [key, label] of results) {
+                    const chip = $('<button class="ssb-filter-chip" type="button">').text(label).attr('data-fkey', key).appendTo(chips);
+                    if (reading) chip.attr('data-reading', '');
+                    chip.on('click', () => {
+                        if (reading) status = key;
+                        else if (picked.has(key)) picked.delete(key);
+                        else picked.add(key);
+                        refresh();
+                    });
                 }
             }
+            group('阅读状态', [['', '全部'], ...Object.entries(readLabels).map(([k, name]) => [k, name + ' ' + readCounts[k]])], null, true);
+            group('角色与收藏', shortcuts);
+            // 导入的标签可能没有对应分组，仍允许按原键筛选。
+            const extra = new Set(storyTags);
+            for (const [key] of shortcuts) extra.delete(key);
+            for (const cat of getSettings().tagCategories) {
+                const entries = cat.options.map(label => [cat.id + '::' + label, label]);
+                for (const [key] of entries) extra.delete(key);
+                group(categoryTitle(cat), entries, cat);
+            }
+            if (extra.size) group('其他标签', [...extra].map(key => [key, formatTagDisplay(key)]));
+            if (!box.children().length) box.text('暂无匹配的标签');
+            refresh();
+        }
+        field.on('input', draw);
+        layer.find('[data-logic]').click(function () { logic = this.dataset.logic; refresh(); });
+        layer.find('#ssb-filter-manage-cats').click(() => { vclose(); openCategoryManagerModal(); });
+        layer.find('#ssb-filter-clear-all').click(() => {
+            picked.clear();
+            status = '';
+            logic = 'OR';
+            field.val('');
+            draw();
         });
+        layer.find('#ssb-filter-apply').click(() => {
+            state.selectedFilters = [...picked];
+            state.readFilter = status;
+            state.filterLogic = logic;
+            vclose();
+            renderStoriesPanel();
+        });
+        draw();
+    }
+
+    function renderMultiFilterUI() {
+        const selCount = state.selectedFilters.length + (state.readFilter ? 1 : 0);
+        $('#ssb-filter-trigger').attr('aria-label', '标签筛选，已选 ' + selCount + ' 项').toggleClass('ssb-btn-soft', selCount > 0);
 
         // 渲染已激活筛选胶囊栏
         const $activeBar = $('#ssb-active-filters').empty();
         const pills = state.selectedFilters.filter(key => key !== '__FAV__');
         if (pills.length) {
             pills.forEach((fk) => {
-                const $pill = $(`<span class="ssb-active-tag" title="点击移除此筛选条件">${escapeHtml(describeFilterKey(fk))} ×</span>`);
+                const $pill = $(`<button type="button" class="ssb-active-tag" title="点击移除此筛选条件">${escapeHtml(describeFilterKey(fk))} ×</button>`);
                 $pill.on('click', () => toggleFilterSelection(fk));
                 $activeBar.append($pill);
             });
@@ -4724,7 +4755,7 @@ ${sectionsHtml}
             ? `<details class="ssb-prompt-fold">
                     <summary>
                         <span class="ssb-fold-summary-left">
-                            <span class="ssb-fold-arrow">▶</span>
+                            <span class="d-fold-label"></span>
                             <span>番外指令${current.promptTitle ? ` · ${escapeHtml(current.promptTitle)}` : ''}</span>
                         </span>
                         <span class="ssb-fold-ops">
@@ -5385,7 +5416,7 @@ ${sectionsHtml}
                 <div class="ssb-card">
                     <div class="ssb-card-head">
                         <div class="ssb-card-title">
-                            <span>${escapeHtml(cat.icon || '🏷')} ${escapeHtml(cat.name)}</span>
+                            <span>${escapeHtml(categoryTitle(cat))}</span>
                             ${cat.builtin ? '<span class="ssb-badge-soft">内置分组</span>' : '<span class="ssb-badge-inline">自定义分组</span>'}
                         </div>
                         <div class="ssb-card-actions">
@@ -5468,7 +5499,7 @@ ${sectionsHtml}
             const $sec = $(`
                 <div class="ssb-filter-group">
                     <div class="ssb-filter-group-head">
-                        <span>${escapeHtml(cat.icon || '🏷')} ${escapeHtml(cat.name)}（点击多选）</span>
+                        <span>${escapeHtml(categoryTitle(cat))}（点击多选）</span>
                         <button type="button" class="ssb-btn ssb-btn-sm" data-tadd="${escapeHtml(cat.id)}">+ 自定义类型</button>
                     </div>
                     <div class="ssb-filter-chips">${chipsHtml}</div>
@@ -5790,7 +5821,6 @@ ${sectionsHtml}
             <button type="button" class="ssb-btn ssb-btn-sm ssb-compact-picker-btn" id="ssb-open-prefix-sheet">
                 ${iconSvg('tag', 'ssb-icon-xs')}
                 <span class="ssb-compact-picker-text">${activePrefix ? `积木：${escapeHtml(activePrefix.title)}` : `选择或编辑前段积木（${comp.prefixBlocks.length}）`}</span>
-                <span class="ssb-compact-picker-arrow">▾</span>
             </button>
         `);
         $pBtn.on('click', () => openComposerBlocksSheet('prefix'));
@@ -5809,7 +5839,6 @@ ${sectionsHtml}
             <button type="button" class="ssb-btn ssb-btn-sm ssb-compact-picker-btn" id="ssb-open-suffix-sheet">
                 ${iconSvg('tag', 'ssb-icon-xs')}
                 <span class="ssb-compact-picker-text">${activeSuffix ? `积木：${escapeHtml(activeSuffix.title)}` : `选择或编辑后段积木（${comp.suffixBlocks.length}）`}</span>
-                <span class="ssb-compact-picker-arrow">▾</span>
             </button>
         `);
         $sBtn.on('click', () => openComposerBlocksSheet('suffix'));
@@ -5943,6 +5972,21 @@ ${sectionsHtml}
         renderPromptsPanel(true);
     }
 
+    function reconcilePromptTags() {
+        const { prompts, templates } = getSettings();
+        const pool = new Set(tagStats(prompts, templates).map(t => t.name));
+        promptFilter.tags = promptFilter.tags.filter(name => pool.has(name));
+        renderPromptsPanel();
+    }
+
+    function quickTags(item) {
+        editPromptTags({ item, config: getSettings(), dialog: vbox, close: vclose, save() {
+            saveGlobalSettings();
+            reconcilePromptTags();
+            tell('标签已更新');
+        } });
+    }
+
     function promptTagsHtml(item) {
         const names = tagsOf(item.tags);
         if (!names.length) return '';
@@ -6034,6 +6078,10 @@ ${sectionsHtml}
             }
             $('<button type="button" class="ssb-card-title ssb-ptitle" data-v="edit">').html(formatVarsPillHtml(p.title)).appendTo(head);
             head.append(promptTagsHtml(p));
+            if (!pBatch) {
+                $('<button type="button" class="ssb-btn quick-tags">').text(tagsOf(p.tags).length ? '改标签' : '＋ 标签')
+                    .attr('aria-label', '编辑标签 · ' + p.title).on('click', () => quickTags(p)).appendTo(head);
+            }
             const expanded = anchor?.expanded?.includes('p:' + p.id);
             const text = !expanded && p.content.length > 380 ? p.content.slice(0, 380) + '…' : p.content;
             $('<div role="button" tabindex="0" class="ssb-card-code" data-v="details" title="展开或收起全文">')
@@ -6063,6 +6111,7 @@ ${sectionsHtml}
         $('#ssb-prompt-filter').on('click', () => editPromptFilters({
             config: getSettings(), filter: promptFilter, dialog: vbox, close: vclose, notify: tell,
             save: saveGlobalSettings, apply: applyPromptFilter,
+            bindMode: mode => syncCustomPicker($(mode).attr('data-picker-title', '标签匹配')),
         }));
         $('#ssb-panel-prompts').on('click', '[data-ptag],[data-all-tags]', function (e) {
             e.stopPropagation();
@@ -6284,13 +6333,12 @@ ${sectionsHtml}
             ? cfg.regexRules.filter((r) => r.groupId === viewingGrp.id).length
             : cfg.regexRules.length;
         const curGrpLabel = viewingGrp
-            ? `分组：${viewingGrp.name} (${viewingCount})`
-            : `分组：全部规则 (${viewingCount})`;
+            ? `${viewingGrp.name} (${viewingCount})`
+            : `全部规则 (${viewingCount})`;
         const $grpPickerBtn = $(`
-            <button type="button" class="ssb-btn ssb-btn-sm ssb-compact-picker-btn" id="ssb-open-rx-groups-sheet">
+            <button type="button" class="ssb-btn ssb-btn-sm ssb-compact-picker-btn" id="ssb-open-rx-groups-sheet" aria-label="切换分组，当前为${escapeHtml(curGrpLabel)}" title="${escapeHtml(curGrpLabel)}">
                 ${iconSvg('folder', 'ssb-icon-xs')}
                 <span class="ssb-compact-picker-text">${escapeHtml(curGrpLabel)}</span>
-                <span class="ssb-compact-picker-arrow">▾</span>
             </button>
         `);
         $grpPickerBtn.on('click', openRegexGroupsSheet);
@@ -6351,8 +6399,7 @@ ${sectionsHtml}
                                 <input type="checkbox" class="ssb-switch-input" data-act="toggle" ${rule.enabled ? 'checked' : ''} />
                                 <span>${escapeHtml(rule.name)}</span>
                             </label>
-                            ${modeBadge}
-                            <span class="ssb-badge-soft">/${escapeHtml(rule.flags || 'gi')}</span>
+                            <span class="rx-modes">${modeBadge}<span class="ssb-badge-soft">/${escapeHtml(rule.flags || 'gi')}</span></span>
                         </div>
                         <div class="ssb-card-actions">
                             <button type="button" class="ssb-btn ssb-btn-sm" data-act="edit">编辑</button>
@@ -6443,7 +6490,7 @@ ${sectionsHtml}
                 <details class="ssb-rx-group-card" open>
                     <summary class="ssb-rx-group-summary">
                         <div class="ssb-rx-group-summary-left">
-                            <span class="ssb-fold-arrow">▸</span>
+                            <span class="d-fold-label"></span>
                             <span class="ssb-rx-group-name">${escapeHtml(grp.name)}</span>
                             <span class="ssb-badge-soft">${grpRules.length} 条</span>
                             ${grp.enabled === false ? '<span class="ssb-badge-soft">已暂停</span>' : ''}
@@ -6929,7 +6976,6 @@ ${sectionsHtml}
             setDesktopReaderFullscreen('none');
         }
         stopAutoScroll();
-        state.filterDropdownOpen = false;
         clearBackupLink();
         $('.ssb-subsheet-backdrop').removeClass('open');
         $('#ssb-picker-backdrop').removeClass('open');
@@ -6951,7 +6997,7 @@ ${sectionsHtml}
     let activePickerSelectEl = null;
 
     function syncCustomPicker($sel) {
-        if (!$sel || !$sel.length) return;
+        if (!$sel || !$sel.length || !$sel[0].isConnected) return;
         const selId = $sel.attr('id');
         if (!selId) return;
 
@@ -6959,7 +7005,7 @@ ${sectionsHtml}
 
         if (!$sel.data('ssbPickerBound')) {
             $sel.data('ssbPickerBound', true);
-            $sel.on('change.ssbPicker', () => syncCustomPicker($sel));
+            $sel.on('change.ssbPicker input.ssbPicker', () => syncCustomPicker($sel));
         }
 
         let $trigger = $sel.next(`.ssb-picker-trigger[data-picker-for="${selId}"]`);
@@ -6967,9 +7013,8 @@ ${sectionsHtml}
             const isCompact = selId === 'ssb-reader-rx-select';
             const title = $sel.attr('title') || $sel.attr('data-picker-title') || '点击选择';
             $trigger = $(`
-                <button type="button" class="ssb-picker-trigger ${isCompact ? 'ssb-picker-trigger-compact' : ''}" data-picker-for="${escapeHtml(selId)}" title="${escapeHtml(title)}">
+                <button type="button" class="ssb-picker-trigger ${isCompact ? 'ssb-picker-trigger-compact' : ''}" aria-haspopup="dialog" data-picker-for="${escapeHtml(selId)}" title="${escapeHtml(title)}">
                     <span class="ssb-picker-trigger-text"></span>
-                    <span class="ssb-picker-trigger-arrow" aria-hidden="true">▴</span>
                 </button>
             `);
             $sel.after($trigger);
@@ -7046,14 +7091,19 @@ ${sectionsHtml}
                 closeCustomPicker();
             });
 
+            $optBtn.attr('aria-pressed', String(isSelected)).prop('disabled', optEl.disabled);
             $list.append($optBtn);
         });
 
-        $('#ssb-picker-backdrop').addClass('open');
+        $('#ssb-picker-backdrop').toggleClass('ssb-simple-picker', !SSB_PICKER_SELECTORS.includes('#' + selId)).addClass('open');
+        ($list.find('.selected')[0] || $list.find('button')[0] || document.getElementById('ssb-picker-close')).focus({ preventScroll: true });
+        $list.find('.selected')[0]?.scrollIntoView({block: 'nearest'});
     }
 
     function closeCustomPicker() {
+        const trigger = activePickerSelectEl?.nextElementSibling;
         $('#ssb-picker-backdrop').removeClass('open');
+        if (trigger?.isConnected) trigger.focus({ preventScroll: true });
         activePickerSelectEl = null;
     }
 
@@ -7646,8 +7696,8 @@ ${sectionsHtml}
                                     <div id="ssb-pending-list"></div>
                                 </div>
                             </div>
-                            <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>旧版迁移</span></div>
+                            <details class="ssb-pop-section d-old" id="ssb-legacy-section">
+                                <summary>旧版迁移 <span class="d-fold-label"></span></summary>
                                 <div class="ssb-data-note">在原 APK 和原酒馆地址操作。先导出旧藏，核对账户后再合并。中断可续迁，原件始终保留。</div>
                                 <div class="ssb-tool-row">
                                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-old-preview">查看旧藏</button>
@@ -7655,7 +7705,7 @@ ${sectionsHtml}
                                     <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-old-copy">复制旧藏</button>
                                     <button type="button" class="ssb-btn ssb-btn-sm ssb-btn-primary" id="ssb-migrate">合并 / 续迁</button>
                                 </div>
-                            </div>
+                            </details>
                             <div class="ssb-pop-section">
                                 <div class="ssb-pop-label"><span>番外录备份 · 可在新设备导入</span></div>
                                 <div class="ssb-data-note">完整 JSON 含正文、指令、阅读记录和本机草稿，请妥善保管。清理酒馆文件时请保留 <code>ssb4-</code> 和 <code>ssbread-</code> 开头的文件。</div>
@@ -7663,7 +7713,7 @@ ${sectionsHtml}
                                     <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-bk-download">${iconSvg('download')}<span>下载完整 JSON</span></button>
                                     <button type="button" class="ssb-btn" id="ssb-bk-save-as">完整另存为</button>
                                     <button type="button" class="ssb-btn" id="ssb-bk-select">选择内容导出</button>
-                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-bk-copy-json">${iconSvg('copy')}<span>复制全量 JSON</span></button>
+                                    <button type="button" class="ssb-btn ssb-flex-1" id="ssb-bk-copy-json">${iconSvg('copy')}<span>复制完整 JSON</span></button>
                                 </div>
                             </div>
 
@@ -7673,7 +7723,7 @@ ${sectionsHtml}
                                     自动转换全部番外、阅读进度、角色书架、通用/专项模板与正则规则为移动端 <code>FanwaiLu</code> 标准备份格式，手机 App 点击「恢复备份」即可直接导入。
                                 </div>
                                 <div class="ssb-tool-row">
-                                    <button type="button" class="ssb-btn ssb-btn-soft ssb-flex-1" id="ssb-bk-export-mobile">${iconSvg('smartphone')}<span>导出安卓/iOS互通包 (.json)</span></button>
+                                    <button type="button" class="ssb-btn ssb-btn-soft ssb-flex-1" id="ssb-bk-export-mobile">${iconSvg('smartphone')}<span>导出互通包</span></button>
                                     <button type="button" class="ssb-btn ssb-flex-1" id="ssb-bk-copy-mobile">${iconSvg('copy')}<span>复制互通 JSON</span></button>
                                 </div>
                             </div>
@@ -7815,11 +7865,11 @@ ${sectionsHtml}
 
                     <!-- 浮层 9：通用底部圆角抽屉选择器 -->
                     <div class="ssb-picker-backdrop" id="ssb-picker-backdrop">
-                        <div class="ssb-picker-card">
+                        <div class="ssb-picker-card" role="dialog" aria-modal="true" aria-labelledby="ssb-picker-title">
                             <div class="ssb-picker-handle"></div>
                             <div class="ssb-picker-head">
                                 <span class="ssb-picker-title" id="ssb-picker-title">选择选项</span>
-                                <button type="button" class="ssb-close-btn" id="ssb-picker-close">${iconSvg('close')}</button>
+                                <button type="button" class="ssb-close-btn" aria-label="关闭" id="ssb-picker-close">${iconSvg('close')}</button>
                             </div>
                             <div class="ssb-picker-list" id="ssb-picker-list"></div>
                         </div>
@@ -7918,7 +7968,6 @@ ${sectionsHtml}
                                     <div class="ssb-shelf-search-row">
                                         <div class="ssb-multifilter-wrap" style="flex-shrink:0;">
                                             <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-filter-trigger" title="标签筛选与分类管理">${iconSvg('tag', 'ssb-icon-xs')}</button>
-                                            <div class="ssb-multifilter-dropdown" id="ssb-multifilter-dropdown"></div>
                                         </div>
                                         <input type="search" class="ssb-input" id="ssb-search-input" aria-label="搜索番外" />
                                         <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-full-text" title="也在正文和指令中查找，需要读取尚未匹配的篇目" aria-pressed="false">全文</button>
@@ -8121,7 +8170,7 @@ ${sectionsHtml}
                                 </div>
 
                                 <div class="ssb-right-cards">
-                                    <input type="search" class="ssb-input" id="ssb-rx-query" placeholder="搜索名称、标签、分组或表达式" aria-label="搜索正则规则">
+                                    <input type="search" class="ssb-input" id="ssb-rx-query" placeholder="搜索正则规则" aria-label="搜索名称、标签、分组或表达式" title="搜索名称、标签、分组或表达式">
                                     <div class="ssb-rx-group-tabs" id="ssb-rx-group-tabs"></div>
                                     <div id="ssb-regex-cards" style="display:flex;flex-direction:column;gap:10px;"></div>
                                 </div>
@@ -8150,14 +8199,6 @@ ${sectionsHtml}
         $('#ssb-close-modal').on('click', closeModal);
         $overlay.on('click', (e) => {
             if (e.target === $overlay[0]) closeModal();
-        });
-
-        // 点击下拉筛选外部自动收起下拉框
-        $('#ssb-modal').on('click', (e) => {
-            if (state.filterDropdownOpen && !$(e.target).closest('.ssb-multifilter-wrap').length) {
-                state.filterDropdownOpen = false;
-                $('#ssb-multifilter-dropdown').removeClass('open');
-            }
         });
 
         // 同步浏览器硬件全屏退出事件
@@ -8437,6 +8478,15 @@ ${sectionsHtml}
             if (forId) openCustomPicker($(`#${forId}`));
         });
         $('#ssb-picker-close').on('click', closeCustomPicker);
+        $('#ssb-picker-backdrop').on('keydown', e => {
+            if (e.key !== 'Tab') return;
+            const buttons = e.currentTarget.querySelectorAll('button:not(:disabled)');
+            const first = buttons[0], last = buttons[buttons.length - 1];
+            if (e.target === (e.shiftKey ? first : last)) {
+                e.preventDefault();
+                (e.shiftKey ? last : first).focus();
+            }
+        });
         $('#ssb-picker-backdrop').on('click', (e) => {
             if (e.target === e.currentTarget) closeCustomPicker();
         });
@@ -8604,11 +8654,7 @@ ${sectionsHtml}
         });
 
         // 书架筛选、批量操作与自定义分类管理
-        $('#ssb-filter-trigger').on('click', (e) => {
-            e.stopPropagation();
-            state.filterDropdownOpen = !state.filterDropdownOpen;
-            $('#ssb-multifilter-dropdown').toggleClass('open', state.filterDropdownOpen);
-        });
+        $('#ssb-filter-trigger').on('click', openShelfFilters);
         $('#ssb-search-input').on('input compositionend', function (event) {
             if (event.originalEvent?.isComposing || state.searchQuery === this.value) return;
             state.searchQuery = this.value;
@@ -9387,6 +9433,7 @@ return s+'</svg>'}
     // Older versions stored a book ID in the browser-wide layout key. Leave
     // that raw value untouched for its owner and never copy it to a new account.
     const { pin: legacyPin, ...prefs } = readPref('view', { compact: false, decor: true, cover: 'minimal', rail: 394, composer: 390 });
+    for (const key of ['words', 'model', 'excerpt', 'progress']) prefs[key] ??= true;
     function pinnedStory() {
         const claimed = sync.legacyOwner && sync.legacyOwner === library.account;
         return readPref('pin', claimed ? legacyPin || '' : '');
@@ -9603,7 +9650,6 @@ return s+'</svg>'}
         const modal = $('#ssb-modal');
         setup33();
         syncBadge();
-        $('.ssb-header-actions').prepend(vb('settings', '设置', 'sliders'));
         $('#ssb-header-float-btn').attr('title', '切换悬浮窗');
         vDivider($('.ssb-sidebar')[0], 'rail');
         vDivider($('.ssb-composer-section')[0], 'composer');
@@ -9689,7 +9735,7 @@ function previewStoryEditor(current) {
     $reader.addClass('ssb-preview-editor');
     $form.prepend('<div class="ssb-preview-draft-notice" role="status"></div>');
     $reader.find('#ssb-edit-title').before('<div class="ssb-preview-title-row"><span class="ssb-preview-word-count" aria-live="polite"></span></div>');
-    $reader.find('#ssb-edit-prompt').closest('.ssb-edit-field').addClass('ssb-preview-collapsible').prepend('<button type="button" class="ssb-preview-fold" aria-expanded="true">关联指令 <span>收起</span></button>');
+    $reader.find('#ssb-edit-prompt').closest('.ssb-edit-field').addClass('ssb-preview-collapsible').prepend('<div class="d-fold-row"><strong>关联指令</strong><button type="button" class="ssb-preview-fold ssb-btn" aria-controls="ssb-edit-prompt" aria-expanded="true"><span>收起</span></button></div>');
     $reader.find('.ssb-edit-meta-grid').addClass('ssb-preview-collapsible');
     $reader.find('#ssb-edit-content').attr('spellcheck', 'true');
     const fields = ['#ssb-edit-title', '#ssb-edit-char', '#ssb-edit-model', '#ssb-edit-prompt', '#ssb-edit-content'];
@@ -9872,7 +9918,7 @@ function libraryAct(act,el){
  const cfg=getSettings(),idx=el?$(el).closest('[data-idx]').attr('data-idx'):undefined
  if(idx!==undefined)pIndex=Number(idx)
  const p=cfg.prompts[pIndex],selected=cfg.prompts.filter(t=>pChecked.has(t.id))
- const done=()=>{saveGlobalSettings();vclose();renderPromptsPanel()}
+ const done=()=>{saveGlobalSettings();vclose();reconcilePromptTags()}
  const unfold=()=>{$('#ssb-panel-prompts').removeClass('v-foldcomp');$('#v-compdrop').text('收起');$('.ssb-composer-section')[0]?.scrollIntoView({block:'nearest'})}
  switch(act){
  case 'foldcomp':$('#ssb-panel-prompts').toggleClass('v-foldcomp');$('#v-compdrop').text($('#ssb-panel-prompts').hasClass('v-foldcomp')?'展开':'收起');break
@@ -9883,7 +9929,8 @@ function libraryAct(act,el){
  $(el).toggleClass('v-open',open).attr('aria-expanded',String(open))
  if(open)$(el).html(formatVarsPillHtml(p.content))
  break}
- case 'pmore':vbox(p.title,'<div class="v-row">'+vb('split','选区拆分')+vb('fast','快速拆分')+vb('ptpl','存为模板')+vb('pout','导出')+vb('pdel','删除','','ssb-btn-danger')+'</div>');break
+ case 'fasttags':quickTags(p);break
+ case 'pmore':vbox(p.title,'<div class="v-row">'+vb('fasttags','编辑标签')+vb('split','选区拆分')+vb('fast','快速拆分')+vb('ptpl','存为模板')+vb('pout','导出')+vb('pdel','删除','','ssb-btn-danger')+'</div>');break
  case 'ptpl':cfg.templates.unshift({id:'tpl_'+Date.now(),title:p.title,content:p.content,tags:tagsOf(p.tags)});done();tell('已存入通用模板');break
  case 'pout':vclose();triggerSmartDownloadOrShare('指令_'+sanitizeFilename(p.title)+'.json',JSON.stringify({type:'SideStoryBox_Prompts',prompts:[p]},null,2),'application/json;charset=utf-8',p.title);break
  case 'pdel':if(confirm('删除指令「'+p.title+'」？')){pChecked.delete(p.id);promptLinks=promptLinks.filter(link=>link.id!==p.id);cfg.prompts.splice(pIndex,1);done()}break
@@ -9910,6 +9957,7 @@ function libraryAct(act,el){
  if(!selected.length)return tell('请先选择指令')
  const tag=act==='masstag'
  vbox((tag?'批量修改标签':'批量替换正文')+' · '+selected.length+' 条',`${tag?'<select id="v-tag-op" class="ssb-select" aria-label="批量操作"><option value="add">追加标签</option><option value="remove">移除标签</option><option value="replace">替换全部标签（留空清除）</option></select>':''}<input id="v-find" class="ssb-input" placeholder="${tag?'用逗号分隔多个标签':'查找文字'}">${tag?'':'<textarea id="v-to" rows="3" class="ssb-textarea" placeholder="替换内容，留空即删除匹配文字"></textarea>'}<div class="v-row">${vb('checkchanges','预览修改')}${vb('commit','确认修改','','ssb-btn-primary')}</div><pre class="v-text" id="v-summary"></pre>`)
+ if(tag) syncCustomPicker($('#v-tag-op').attr('data-picker-title','批量操作'))
  const diff=()=>{
  const f=$('#v-find').val(),r=$('#v-to').val()||''
  if(tag)return changeTags(selected,{action:$('#v-tag-op').val(),tags:f}).map(({item,tags})=>({s:item,next:tags}))
@@ -10094,9 +10142,8 @@ function captureNotice(story,manual){writePref('log33',[(manual?'补抓':'自动
     function shelfCard(story, grid) {
         const el = $('<div tabindex="0">').addClass(grid ? 'ssb-book-card' : 'ssb-list-item')
             .addClass('item33').attr('data-book', story.id).toggleClass('selected', story.id === state.selectedStoryId);
-        const tags = story.tags.slice(0, 2).map(k => '<i>' + escapeHtml(formatTagDisplay(k)) + '</i>').join('');
         const excerpt = story.excerpt.length > 65 ? story.excerpt.slice(0, 65) + '…' : story.excerpt;
-        book34(el, story, grid, prefs.compact && !grid, tags, excerpt);
+        book34(el, story, grid, prefs.compact && !grid, excerpt);
         if (state.batchMode) {
             $('<input type="checkbox" class="ssb-batch-chk">').attr('aria-label', '选择 ' + story.title)
                 .prop('checked', state.batchSelectedIds.has(story.id)).appendTo(el);
@@ -10114,9 +10161,11 @@ function captureNotice(story,manual){writePref('log33',[(manual?'补抓':'自动
                 });
             if (!sync.legacy) button(ops, 'edit', '编辑本篇', iconSvg('edit', 'ssb-icon-xs'))
                 .on('click', () => openShelfEntry(story, true));
+            if (!sync.legacy) button(ops, 'tag', '设置标签', iconSvg('tag', 'ssb-icon-xs'))
+                .on('click', () => openStoryTaggingModal([story.id]));
             button(ops, 'more', '更多篇目操作', '•••').addClass('more-action').on('click', () => entryActions(story));
         }
-        if (prefs.progress) el.append('<i class="line32"></i>');
+        if (prefs.progress && !grid) el.append('<i class="line32"></i>');
         updateShelfProgress(el[0], story.scrollProgress || 0);
         readLabel(el[0], story);
         el.on('click keydown', e => {
@@ -10367,8 +10416,6 @@ function setup33(){
  const open=this.id==='find33'&&!$('#ssb-modal').hasClass('search33')
  $('#ssb-modal').toggleClass('search33',open)
  if(!open){
-  state.filterDropdownOpen=false
-  $('#ssb-multifilter-dropdown').removeClass('open')
   $('#ssb-search-input').val('').trigger('input')
  }else $('#ssb-search-input').focus()
  $('#ssb-story-list').scrollTop(0)
@@ -10409,13 +10456,29 @@ function menu33() {
         '<button class="ssb-btn" id="new33">新建番外</button><button class="ssb-btn" id="filter33">标签筛选</button>' +
         '<button class="ssb-btn" id="batch33">批量管理</button><button class="ssb-btn" id="log33">抓取记录</button></div>' +
         '<div class="v-label">导出与备份</div><div class="v-row"><button class="ssb-btn" id="export33">导出阅读文件</button>' +
-        vb('bak', '数据管理与迁移') + vb('settings', '布局与设置') + '</div>');
+        vb('bak', '数据管理与迁移') + '</div>');
     layer.find('#ssb-read-filter-row').append(readFilterButtons());
+    const header = layer.find('.v-top').addClass('manage-heading');
+    const tools = $('<div class="manage-tools"><button type="button" class="ssb-btn" id="layout-toggle" aria-expanded="false" aria-controls="layout-choices">切换列表</button><button type="button" class="ssb-btn" data-v="settings">自定义</button></div>');
+    tools.insertBefore(header.find('.ssb-close-btn'));
+    const pick = $('<div class="v-row layout-choices" id="layout-choices"></div>').prependTo(layer.find('.v-inner')).hide();
+    const current = getSettings().appearance.shelfViewMode === 'hall' ? 'grid' : prefs.compact ? 'compact' : 'list';
+    for (const [mode, label] of [['list','典藏列表'], ['grid','封面书架'], ['compact','紧凑列表']]) {
+        $('<button type="button" class="ssb-btn">').text(label)
+            .attr({ 'aria-pressed': String(mode === current), 'data-layout': mode })
+            .toggleClass('ssb-btn-primary', mode === current).appendTo(pick).click(() => layout33(mode));
+    }
+    tools.find('#layout-toggle').click(function () {
+        const open = this.getAttribute('aria-expanded') !== 'true';
+        this.setAttribute('aria-expanded', String(open));
+        pick.toggle(open);
+        layer.find('.v-inner').scrollTop(0);
+    });
     $('#new33').toggle(!sync.legacy).on('click', newStoryDialog);
     $('#filter33').click(() => {
         vclose();
         $('#ssb-modal').addClass('search33');
-        if (!state.filterDropdownOpen) $('#ssb-filter-trigger').click();
+        openShelfFilters();
     });
     $('#batch33').click(() => { vclose(); toggleBatch(); });
     $('#export33').prop('disabled', search.busy || search.failed).click(() => { vclose(); openExportSheet('collection'); });
@@ -10427,12 +10490,12 @@ function home33(){
  const logs=readPref('reads',{}),pool=state.stories.filter(t=>!fav||t.favorite).sort((a,b)=>Math.max(logs[b.id]||0,b.lastReadAt||0)-Math.max(logs[a.id]||0,a.lastReadAt||0))
  const pinned=pinnedStory()
  const s=pool.find(t=>String(t.id)===String(pinned))||pool[0]
- list.toggleClass('grid33',grid).toggleClass('compact33',!!prefs.compact&&!grid).toggleClass('batch33',state.batchMode)
+ list.toggleClass('lines-on',!!prefs.progress).toggleClass('grid33',grid).toggleClass('compact33',!!prefs.compact&&!grid).toggleClass('batch33',state.batchMode)
  const bar=$('<div class="bar33"><button id="all33">全部藏书</button><button id="fav33">收藏</button><button id="ssb-manual-capture" title="收录当前聊天的最新 AI 回复">补抓</button><select id="sort33" aria-label="排序"><option value="time">最近收录</option><option value="recent">最近阅读</option><option value="star">收藏优先</option><option value="words">字数最多</option></select><button id="more33" aria-label="更多与布局">•••</button></div>').prependTo(list)
  bar.find(fav?'#fav33':'#all33').addClass('on')
  $('#all33,#fav33').on('click',function(){if(this.id==='all33')state.readFilter='';state.selectedFilters=this.id==='fav33'?['__FAV__']:[];renderStoriesPanel();list.scrollTop(0)})
  $('#ssb-manual-capture').click(()=>captureLatestAssistantMessage(true))
- $('#sort33').val(prefs.order||'time').change(function(){prefs.order=this.value;writePref('view',prefs);renderStoriesPanel()})
+ $('#sort33').val(prefs.order||'time').change(function(){prefs.order=this.value;writePref('view',prefs);renderStoriesPanel()});syncCustomPicker($('#sort33').attr('data-picker-title','排序方式'))
  $('#more33').click(menu33)
  if(state.batchMode)$('#more33').text('完成').off().click(toggleBatch)
  if(state.readFilter){
@@ -10440,7 +10503,7 @@ function home33(){
   $('<button type="button" class="ssb-btn ssb-btn-sm">').text(readLabels[state.readFilter]+' ×').appendTo(row).click(()=>{state.readFilter='';renderStoriesPanel()})
  }
  if(!s||state.readFilter||state.batchMode||prefs.noBanner||state.searchQuery||state.selectedFilters.some(key=>key!=='__FAV__'))return
- const hero=$('<div class="hero33" tabindex="0" role="button">'+art(2,true)+'<div class="kicker33">'+iconSvg('book')+(String(s.id)===String(pinned)?'已置顶':logs[s.id]?'正在读':'最近收录')+'</div><div class="title33">'+escapeHtml(s.title||'未命名番外')+'</div><div class="info33">'+escapeHtml([s.character,...(Array.isArray(s.tags)?s.tags:[]).slice(0,1).map(formatTagDisplay),s.scrollProgress?Math.round(100*s.scrollProgress)+'%':''].filter(Boolean).join('  ·  '))+'</div><button class="go33">'+(logs[s.id]||s.scrollProgress?'继续阅读':'开始阅读')+'　→</button><button id="recent33" title="最近阅读与置顶">•••</button></div>').prependTo(list)
+ const hero=$('<div class="hero33" tabindex="0" role="button">'+art(2,true)+'<div class="kicker33">'+iconSvg('book')+(String(s.id)===String(pinned)?'已置顶':logs[s.id]?'正在读':'最近收录')+'</div><div class="title33">'+escapeHtml(s.title||'未命名番外')+'</div><div class="info33">'+escapeHtml([s.character,s.scrollProgress?Math.round(100*s.scrollProgress)+'%':''].filter(Boolean).join('  ·  '))+'</div><button class="go33">'+(logs[s.id]||s.scrollProgress?'继续阅读':'开始阅读')+'　→</button><button id="recent33" title="最近阅读与置顶">•••</button></div>').prependTo(list)
  function open(t){vclose();openShelfEntry(t)}
  hero.click(()=>open(s)).keydown(e=>{if(e.target===hero[0]&&e.key==='Enter')open(s)})
  $('#recent33').click(e=>{e.stopPropagation();vbox('最近阅读与置顶','<div id="history33"></div>')
@@ -10452,14 +10515,13 @@ function home33(){
  })
 }
 function settings33(){
- const mode=getSettings().appearance.shelfViewMode==='hall'?'grid':prefs.compact?'compact':'list'
- vbox('布局与设置','<div class="v-label">书架布局</div><div class="v-row">'+[['list','典藏列表'],['grid','封面书架'],['compact','紧凑列表']].map(([m,l])=>'<button type="button" data-layout="'+m+'" class="ssb-btn '+(mode===m?'ssb-btn-primary':'')+'">'+l+'</button>').join('')+vb('reset','重置分栏宽度')+'</div><div class="v-label">书封</div><select class="ssb-select" id="covers33">'+[['minimal','极简图案'],['solid','纯色书封'],['letter','文字书封'],['art','风景插画'],['avatar','角色字印'],['custom','自定义图片（在阅读工具中上传）'],['none','无封面']].map(([k,l])=>'<option value="'+k+'">'+l+'</option>').join('')+'</select>'+[['noBanner','显示续读横幅'],['noSpine','显示书脊'],['words','典藏列表显示字数'],['model','典藏列表显示模型'],['excerpt','典藏列表显示摘要'],['noTags','显示标签'],['progress','显示阅读进度线']].map(([k,l])=>'<label class="check32"><input type="checkbox" data-p33="'+k+'" '+((k.startsWith('no')?!prefs[k]:prefs[k])?'checked':'')+'>'+l+'</label>').join('')+'<div class="v-row">'+vb('titles','标题美化')+vb('theme','主题与排版')+vb('bak','数据管理')+'</div>')
- $('[data-layout]').click(function(){layout33(this.dataset.layout)});options34()
+ vbox('自定义','<div class="v-label">书封</div><select class="ssb-select" id="covers33">'+[['minimal','默认（典藏用插画）'],['solid','纯色书封'],['letter','文字书封'],['art','风景插画'],['avatar','角色字印'],['custom','自定义图片（在阅读工具中上传）'],['none','无封面']].map(([k,l])=>'<option value="'+k+'">'+l+'</option>').join('')+'</select>'+[['noBanner','显示续读横幅'],['noSpine','显示书脊（典藏列表）'],['words','显示字数'],['model','显示模型'],['excerpt','显示摘要'],['progress','显示阅读进度线']].map(([k,l])=>'<label class="check32"><input type="checkbox" data-p33="'+k+'" '+((k.startsWith('no')?!prefs[k]:prefs[k])?'checked':'')+'>'+l+'</label>').join('')+'<div class="v-row">'+vb('titles','标题美化')+vb('theme','主题与排版')+vb('bak','数据管理')+vb('reset','重置分栏宽度')+'</div>')
+ options34()
  const auto=$('<label class="check32"><input type="checkbox" id="ssb-auto-read">在末尾 2% 停留两秒后标为已读（手动标记优先）</label>').insertBefore('#vbox .v-inner>.v-row:last')
  auto.find('input').prop('checked',!!getSettings().appearance.autoRead).on('change',function(){
   getSettings().appearance.autoRead=this.checked;completion.cancel();saveGlobalSettings()
  })
- const portraits=$('<div class="v-row"><select class="ssb-select" aria-label="选择角色"></select><button class="ssb-btn">上传头像</button><input hidden type="file" accept="image/png,image/jpeg,image/webp"></div>').insertAfter('#covers33')
+ const portraits=$('<div class="v-row"><select id="portrait33" class="ssb-select" aria-label="选择角色"></select><button class="ssb-btn">上传头像</button><input hidden type="file" accept="image/png,image/jpeg,image/webp"></div>').insertAfter('#covers33')
  for(const who of new Set(state.stories.map(t=>t.character)))portraits.find('select').append(new Option(who,who))
  portraits.find('button').click(()=>portraits.find('input')[0].click())
  portraits.find('input').change(async function(){
@@ -10477,6 +10539,9 @@ function settings33(){
  })
  $('#covers33 option[value=avatar]').text('角色头像（无图时显示字印）')
  $('#covers33').val(prefs.cover||'minimal').on('change',function(){portraits.toggle(this.value==='avatar')}).trigger('change')
+ for (const [id, title] of Object.entries({covers33:'书封', shade34:'图案配色', lines34:'紧凑列表摘要', portrait33:'选择角色'})) {
+    syncCustomPicker($('#'+id).attr('data-picker-title', title))
+ }
  $('#covers33,[data-p33]').change(function(){
  const k=this.dataset.p33
  if(k)prefs[k]=k.startsWith('no')?!this.checked:this.checked
@@ -10533,7 +10598,7 @@ function motif34(t) {
  return '<svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round">'+(item.startsWith('<')?item:'<path d="'+item+'"/>')+'</svg>'
 }
 
-function book34(el,t,grid,compact,tags,excerpt){
+function book34(el,t,grid,compact,excerpt){
  const key=String(t.id),n=/^v3story\d+$/.test(key)?+key.slice(7):[...key].reduce((v,k)=>(Math.imul(v,31)+k.codePointAt(0))>>>0,0)
  const base=['#a66b72','#526f8d','#51776b','#857197','#a27855','#547b83','#786d61','#455f58'][n%8]
  const hue=prefs.ink34==='custom'&&/^#[0-9a-f]{6}$/i.test(prefs.custom34)?prefs.custom34:base
@@ -10543,7 +10608,9 @@ function book34(el,t,grid,compact,tags,excerpt){
  const words=t.charCount.toLocaleString('en-US')+' 字'
  const info=[t.character,day33(t),prefs.words?words:'',prefs.model?t.model:''].filter(Boolean)
  const cover=$('<div class="cover33" aria-hidden="true">')
- if(mode==='minimal'||mode==='solid'){
+ if(!grid&&!compact&&mode==='minimal'){
+    cover.addClass('illustrated').toggleClass('spine34',!prefs.noSpine).html(cover33(t))
+ }else if(mode==='minimal'||mode==='solid'){
   cover.addClass('plain34').toggleClass('spine34',!prefs.noSpine)
   if(mode==='minimal')cover.html(motif34(t))
  }else if(mode==='avatar'&&/^data:image\/jpeg;base64,/.test(readPref('portrait-'+t.character,'')))cover.append($('<img alt="">').attr('src',readPref('portrait-'+t.character,'')))
@@ -10556,20 +10623,23 @@ function book34(el,t,grid,compact,tags,excerpt){
   const top=$('<div class="author34">')
   if(mode!=='none')top.append(cover)
   top.append(text('who34',t.character||'未知'))
-  copy.append(top,title,text('blurb34',excerpt))
-  if(!prefs.noTags&&tags)copy.append('<div class="tags33">'+tags+'</div>')
-  copy.append($('<div class="facts34">').append(text('count34',words),text('model34',t.model||day33(t)).attr('title',t.model||'')))
+  copy.append(top,title);if(prefs.excerpt)copy.append(text('blurb34',excerpt))
+  copy.append($('<div class="facts34">').append(text('count34',prefs.words?words:''),text('model34',prefs.model?t.model||day33(t):'').attr('title',t.model||'')))
  }else if(compact){
   copy.append(title)
-  if(lines)copy.append(text('blurb34',excerpt).css('-webkit-line-clamp',String(lines)))
-  copy.append(text('meta34',[t.character,!prefs.noTags&&Array.isArray(t.tags)&&t.tags[0]?formatTagDisplay(t.tags[0]):'',words].filter(Boolean).join('  ·  ')),text('small34',t.model||day33(t)))
+  if(lines&&prefs.excerpt)copy.append(text('blurb34',excerpt).css('-webkit-line-clamp',String(lines)))
+  copy.append(text('meta34',[t.character,prefs.words?words:''].filter(Boolean).join('  ·  ')),text('small34',prefs.model?t.model||day33(t):day33(t)))
  }else{
   if(mode!=='none')el.append(cover)
   copy.append(title,text('sub33',info.join('  ·  ')))
   if(prefs.excerpt)copy.append(text('short33',excerpt))
-  if(!prefs.noTags)copy.append('<div class="tags33">'+tags+'</div>')
  }
- const progress=$('<span class="shelf-progress" title="阅读进度"></span>')
+ const progress=state.batchMode || sync.legacy
+    ? $('<span class="shelf-progress">')
+    : $('<button type="button" class="shelf-progress" title="设置阅读状态">').on('click', e => {
+        e.stopPropagation();
+        openReadMark(t);
+    });
  if(grid)copy.find('.facts34').before(progress)
  else copy.find(compact?'.meta34':'.sub33').prepend(progress)
  el.append(copy)

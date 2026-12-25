@@ -334,6 +334,7 @@ export class StoryStore {
         this.missing = new Set();
         this.cache = new Map();
         this.pending = new Map();
+        this.savingUid = null;
         this.problems = [];
         this.localError = '';
         this.tail = Promise.resolve();
@@ -616,6 +617,12 @@ export class StoryStore {
             deleted: version(entry, 'deleted'), readStatus: version(entry, 'readStatus') };
     }
 
+    // Writes are serialized. Keep the active journal entry for crash recovery
+    // and backup guards, but only offer failed or recovered work for retry.
+    pendingItems() {
+        return [...this.pending.values()].filter(op => op.uid !== this.savingUid);
+    }
+
     async remember(op) {
         this.pending.set(op.uid, op);
         try {
@@ -668,8 +675,9 @@ export class StoryStore {
                 }
             }
             op.account ||= this.account;
-            await this.remember(op);
+            this.savingUid = op.uid;
             try {
+                await this.remember(op);
                 await this.commit(op);
                 // Only a fresh, confirmed manual decision supersedes older
                 // queued marks. Neither an automatic event nor a retry does.
@@ -682,6 +690,8 @@ export class StoryStore {
                 if (error instanceof AccountChanged) throw error;
                 const detail = this.localError ? '请在关闭本页前导出待存数据' : '已保留待存操作，可在数据管理中重试';
                 throw new Error(error.message + '。' + detail, { cause: error });
+            } finally {
+                this.savingUid = null;
             }
             return this.metadata(id);
         });
@@ -795,6 +805,7 @@ export class StoryStore {
             await this.scan(true);
             const failures = [];
             for (const op of [...this.pending.values()].sort((a, b) => a.at - b.at)) {
+                this.savingUid = op.uid;
                 try {
                     if (!op.account && adoptAccount === this.account) {
                         op.account = this.account;
@@ -804,6 +815,8 @@ export class StoryStore {
                 } catch (error) {
                     if (error instanceof AccountChanged) throw error;
                     failures.push(error);
+                } finally {
+                    this.savingUid = null;
                 }
             }
             await this.scan(true);

@@ -8,7 +8,7 @@ export function normalizeFilter(raw = {}) {
     };
 }
 
-export function editPromptFilters({ config, filter, dialog, close, notify, save, apply }) {
+export function editPromptFilters({ config, filter, dialog, close, notify, save, apply, bindMode }) {
     const next = normalizeFilter(filter);
     const rows = [...config.prompts, ...config.templates];
     const modal = dialog('指令与模板标签', `
@@ -24,7 +24,7 @@ export function editPromptFilters({ config, filter, dialog, close, notify, save,
                 <div class="v-row"><button class="ssb-btn" id="ssb-tag-rename">改名或合并</button>
                 <button class="ssb-btn ssb-btn-danger" id="ssb-tag-remove">移除标签</button></div>
             </div>
-            <div class="ssb-data-note">在指令或模板编辑页输入新标签，用逗号分隔。管理标签会同时更新两处，组合积木保持独立。</div>
+            <div class="ssb-data-note">在指令卡片上可直接改标签。管理标签会同时更新指令与模板，组合积木保持独立。</div>
             <div class="v-row"><button class="ssb-btn" id="ssb-tag-clear">清空标签筛选</button>
             <button class="ssb-btn ssb-btn-primary" id="ssb-tag-apply">应用</button></div>
         </div>`);
@@ -54,7 +54,7 @@ export function editPromptFilters({ config, filter, dialog, close, notify, save,
                     editor.querySelector('.v-label').textContent = '已选「' + name + '」 · 影响 ' + count + ' 条';
                     get('#ssb-tag-target').value = name;
                 } else {
-                    if (mode.value === 'none') mode.value = 'any';
+                    if (mode.value === 'none') { mode.value = 'any'; mode.dispatchEvent(new Event('change')); }
                     next.tags = next.tags.includes(name) ? next.tags.filter(t => t !== name) : [...next.tags, name];
                 }
                 refresh();
@@ -65,6 +65,7 @@ export function editPromptFilters({ config, filter, dialog, close, notify, save,
         get('#ssb-tag-apply').textContent = '应用' + (next.tags.length ? ' · ' + next.tags.length : '');
     }
     query.oninput = refresh;
+    bindMode?.(mode);
     mode.onchange = () => { if (mode.value === 'none') next.tags = []; refresh(); };
     get('#ssb-manage-tags').onclick = e => {
         managing = !managing;
@@ -126,4 +127,64 @@ export function suggestTags(input, cfg) {
     input.after(list);
     input.oninput = update;
     update();
+}
+
+// Keep the selection separate until Save. Stored names can contain punctuation.
+export function editPromptTags({ item, config, dialog, close, save }) {
+    const selected = new Set(tagsOf(item.tags));
+    const names = new Set(tagStats(config.prompts, config.templates).map(t => t.name));
+    const root = dialog('编辑指令标签', `
+        <div class="d-edit">
+            <strong></strong><div class="d-picked" aria-label="已选标签"></div>
+            <div class="d-add"><input class="ssb-input" placeholder="搜索或新建标签" aria-label="搜索或新建标签">
+                <button type="button" class="ssb-btn">新增</button></div>
+            <small>已有标签</small><div class="d-choices"></div>
+            <div class="v-row"><button class="ssb-btn cancel">取消</button>
+                <button class="ssb-btn ssb-btn-primary save">保存标签</button></div>
+        </div>`)[0];
+    const get = selector => root.querySelector('.d-edit ' + selector);
+    get('strong').textContent = item.title;
+    const input = get('input'), picked = get('.d-picked'), choices = get('.d-choices');
+    function chip(name, remove) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'ssb-filter-chip';
+        button.textContent = remove ? name + ' ×' : name;
+        button.classList.toggle('selected', selected.has(name));
+        button.setAttribute('aria-pressed', String(selected.has(name)));
+        button.onclick = () => {
+            if (selected.has(name)) selected.delete(name);
+            else selected.add(name);
+            paint();
+        };
+        return button;
+    }
+    function paint() {
+        const query = input.value.trim().toLowerCase();
+        picked.replaceChildren(...Array.from(selected, name => chip(name, true)));
+        if (!selected.size) picked.textContent = '尚未添加标签';
+        const pos = choices.scrollTop;
+        choices.replaceChildren(...[...names].filter(name => name.toLowerCase().includes(query)).map(name => chip(name, false)));
+        if (!choices.childElementCount) choices.textContent = '没有匹配的标签，可点新增';
+        choices.scrollTop = pos;
+    }
+    function add() {
+        for (const name of tagsOf(input.value)) {
+            names.add(name);
+            selected.add(name);
+        }
+        input.value = '';
+        paint();
+        input.focus();
+    }
+    input.oninput = paint;
+    input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); add(); } };
+    get('.d-add button').onclick = add;
+    get('.cancel').onclick = close;
+    get('.save').onclick = () => {
+        item.tags = [...selected];
+        close();
+        save();
+    };
+    paint();
 }
