@@ -13,7 +13,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
 
 (() => {
     const MODULE_NAME = 'sidestory_box';
-    const VERSION = '4.5.0';
+    const VERSION = '4.6.0';
     // =========================================================================
     // 0. 18 款组件级材质主题（9 日间 + 9 夜间）、平滑映射与预设色板定义
     // =========================================================================
