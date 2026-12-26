@@ -6,6 +6,8 @@
 
 ## 📖 先试读一篇 · V3.4 交互预览
 
+> **阅读提示**　旧版预览中的角色名和篇名由 AI 自动生成，部分示例涉及同人创作，相关内容暂时无法从 GitHub 历史记录中彻底删除，介意的朋友请跳过旧版预览。
+
 [下载单文件 HTML](https://raw.githubusercontent.com/wTTcis/st-sidestory/preview/v3.4/preview/v3.4/番外录-V3.4交互原型.html) · [查看预览源码与构建说明](preview/v3.4/) · [回到正式版](https://github.com/wTTcis/st-sidestory/tree/main)
 
 把 HTML 保存到本地，用浏览器打开就能试读，无需启动酒馆。预览使用示例藏书和模拟对话，数据保存在当前浏览器中，不会读写真实聊天。正式版的安装与更新方法见下文第二节。
