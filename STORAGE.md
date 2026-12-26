@@ -1,4 +1,4 @@
-# 番外录 4.5.0 存储审计与恢复说明
+# 番外录 4.6.0 存储审计与恢复说明
 
 [安装、更新与使用指南](README.md)
 
@@ -32,7 +32,7 @@
 
 基线为本仓库 `ec7e785`，扩展版本 3.5.2。下列行号均指该版本的 `index.js`。旧版所称「全局」只覆盖同一浏览器配置、同一站点下的不同聊天。浏览器、不同应用的 WebView、不同协议或主机端口通常各有独立的站点数据。更换 ST-Ctrl APK 后指令仍在、书架为空与源码行为吻合。未访问用户的设备或数据库，无法从源码判断某台设备是否同时存在权限或初始化故障。
 
-| 数据 | 旧版写入、读取及生命周期 | 4.5.0 处理 |
+| 数据 | 旧版写入、读取及生命周期 | 4.6.0 处理 |
 | --- | --- | --- |
 | 正文、标题、角色、模型、时间、上楼关联指令 | 第 3–5、550–662、3080 行起。自动抓取和补抓构造包含全文的对象，按 `id` 写入本机 IndexedDB。编辑用 `put` 替换整篇，删除直接删记录 | 每篇、每次正文修改单独生成版本文件。原 ID 沿用，新收录用随机 ID。标题和文件名无关 |
 | 藏书目录 | 第 618–673 行。`getAll()` 一次取回全部正文和元数据，再归一化、排序，保存在页面 `state.stories`。没有独立的服务端目录 | 目录页只保存列表展示和校验所需数据。新端打开书架不读取正文。打开篇目、主动全文搜索、导出和修复时按需读取 |
@@ -100,7 +100,7 @@ JSON 导入只为实际新增的同角色重名篇目加全角递增后缀，如
 
 ## 本机模拟验收
 
-4.5.0 在本机 Node.js 24.21.0 上通过了以下五个文件中的 103 项内存测试。存储用例分别模拟只有文件校验接口的旧 ST，以及支持文件列表的 ST。其余用例检查备份格式、配置合并、指令标签、抓取来源、同名处理及篇目顺序。
+以下五个文件覆盖内存测试。存储用例分别模拟只有文件校验接口的旧 ST，以及支持文件列表的 ST。其余用例检查备份格式、配置合并、指令标签、抓取来源、同名处理及篇目顺序。
 
 ```powershell
 node --test --test-reporter=spec tests/storage.test.mjs tests/backup.test.mjs tests/backup-settings.test.mjs tests/prompt-tags.test.mjs tests/library-tools.test.mjs
@@ -111,10 +111,10 @@ node --test --test-reporter=spec tests/storage.test.mjs tests/backup.test.mjs te
 浏览器用例使用 Windows 上的真实无头 Edge、独立临时配置、随机回环端口、内存酒馆和合成 IndexedDB。默认从同项目的离线预览读取 jQuery，单独检出时可将 `SSB_TEST_JQUERY` 指向本机已有的 jQuery 文件。以下命令可依次运行这些用例。
 
 ```powershell
-node --test --test-concurrency=1 --test-reporter=spec tests/browser.test.mjs tests/transfer.test.mjs tests/navigation.test.mjs tests/read-ui.test.mjs tests/prompts.test.mjs tests/reading-export.test.mjs tests/export-ui.test.mjs tests/ui.test.mjs
+node --test --test-concurrency=1 --test-reporter=spec tests/browser.test.mjs tests/transfer.test.mjs tests/navigation.test.mjs tests/read-ui.test.mjs tests/prompts.test.mjs tests/reading-export.test.mjs tests/export-ui.test.mjs tests/ui.test.mjs tests/shelf-controls.test.mjs
 ```
 
-整套测试使用 `node --test --test-concurrency=3 --test-reporter=spec tests/*.test.mjs` 运行，按 Node 测试报告共 158 项通过，含浏览器分组测试和子测试。下载由测试拦截，另存为使用模拟文件句柄。
+整套测试使用 `node --test --test-concurrency=2 --test-reporter=spec tests/*.test.mjs` 运行，按 Node 测试报告共 168 项通过，含浏览器分组测试和子测试。下载由测试拦截，另存为使用模拟文件句柄。
 
 | 验收项 | 覆盖场景 |
 | --- | --- |

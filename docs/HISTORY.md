@@ -6,6 +6,7 @@
 
 | 版本 | 源码与下载 | 适用说明 |
 | --- | --- | --- |
+| 4.6.0 | [源码](https://github.com/wTTcis/st-sidestory/tree/v4.6.0) · [ZIP](https://github.com/wTTcis/st-sidestory/archive/refs/tags/v4.6.0.zip) | 统一三种书架布局，支持快捷修改指令标签、手动切换阅读状态，修复保存后的待存提示。 |
 | 4.5.0 | [源码](https://github.com/wTTcis/st-sidestory/tree/v4.5.0) · [ZIP](https://github.com/wTTcis/st-sidestory/archive/refs/tags/v4.5.0.zip) | 指令台退出位置恢复、备份预检与选择、独立已读标记和离线阅读。包含 16 个运行文件。 |
 | 4.0.0 | [源码](https://github.com/wTTcis/st-sidestory/tree/v4.0.0) · [ZIP](https://github.com/wTTcis/st-sidestory/archive/refs/tags/v4.0.0.zip) | 首个服务端书架版本，保留 7 个运行文件的历史快照。 |
 | 3.5.2 | [源码](https://github.com/wTTcis/st-sidestory/tree/v3.5.2) · [ZIP](https://github.com/wTTcis/st-sidestory/archive/refs/tags/v3.5.2.zip) | 更新前的主分支版本，番外正文保存在浏览器或 WebView 的本机库。 |
