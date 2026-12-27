@@ -1,4 +1,5 @@
 import { nonce } from './stories.js';
+import { isManagedBackupName, managedBackupName, saveVerified, validateManagedBackup } from './backup.js';
 
 // The original v1 store has no account column. Never upgrade, create, write or clear it.
 const DB_NAME = 'SideStoryBoxGlobalDB';
@@ -131,6 +132,18 @@ export class LocalChanges {
         return this.run('pending', 'readwrite', store => store.delete(uid));
     }
 
+    // Fallback for older ST servers if account settings have not synced yet.
+    // Each writer has a unique key, so two tabs never replace each other's list.
+    async backupNames(account) {
+        const range = IDBKeyRange.bound(['backup', account, ''], ['backup', account, '\uffff']);
+        return this.run('info', 'readonly', store => store.getAll(range));
+    }
+
+    trackBackup(account, name, add) {
+        const key = ['backup', account, name];
+        return this.run('info', 'readwrite', store => add ? store.put(name, key) : store.delete(key));
+    }
+
     // Serialize this device's filename registrations across tabs, also on LAN
     // HTTP where navigator.locks may be unavailable. A busy or unavailable local
     // store gives this page a separate writer instead of risking a shared update.
@@ -199,5 +212,113 @@ export class LocalChanges {
             }
         }
         if (await this.owner() !== account) throw new Error('请切换至曾确认此旧库的酒馆账户');
+    }
+}
+
+function directoryKey(account) {
+    if (typeof account !== 'string' || !account.trim()) throw new Error('请先确认当前酒馆账户');
+    return 'backup-directory:' + account;
+}
+
+function checkDirectory(handle) {
+    if (handle?.kind !== 'directory' || typeof handle.getFileHandle !== 'function') {
+        throw new Error('本机备份目录不可用，请重新选择');
+    }
+}
+
+// Store the browser's opaque handle only. Permissions can expire between visits.
+export class BackupDirectory {
+    constructor() {
+        this.local = new LocalChanges();
+    }
+
+    async restore(account) {
+        const key = directoryKey(account);
+        const handle = await this.local.run('info', 'readonly', store => store.get(key))
+            .catch(() => { throw new Error('无法读取本机备份位置，请检查浏览器存储权限'); });
+        if (handle == null) return null;
+        checkDirectory(handle);
+        return handle;
+    }
+
+    async choose(account, verify) {
+        const key = directoryKey(account);
+        if (typeof globalThis.showDirectoryPicker !== 'function') {
+            throw new Error('当前浏览器或站点不支持选择目录，请改用下载或另存为');
+        }
+        // The picker must be the first asynchronous operation in the click handler.
+        let handle;
+        try {
+            handle = await globalThis.showDirectoryPicker({ id: 'ssb-backups', mode: 'readwrite' });
+        } catch (error) {
+            if (error.name === 'AbortError') throw error;
+            throw new Error('无法打开本机目录，请检查站点权限后重试');
+        }
+        checkDirectory(handle);
+        if (verify) await verify();
+        await this.local.run('info', 'readwrite', store => store.put(handle, key))
+            .catch(() => { throw new Error('无法记住所选目录，请检查浏览器存储权限或使用另存为'); });
+        return handle;
+    }
+
+    async forget(account) {
+        const key = directoryKey(account);
+        await this.local.run('info', 'readwrite', store => store.delete(key))
+            .catch(() => { throw new Error('无法移除本机目录记录，请检查浏览器存储权限'); });
+    }
+
+    async authorize(handle, write = true) {
+        checkDirectory(handle);
+        // requestPermission also returns immediately when access is already granted.
+        const options = { mode: write ? 'readwrite' : 'read' };
+        try {
+            const result = await handle.requestPermission(options);
+            if (result === 'granted') return;
+        } catch {
+            throw new Error('无法请求本机目录权限，请重新选择目录');
+        }
+        throw new Error(write ? '未获得备份目录的读写权限' : '未获得备份目录的读取权限');
+    }
+
+    async write(handle, blob) {
+        checkDirectory(handle);
+        // create:true can also open an existing file. Never knowingly overwrite one.
+        for (let tries = 0; tries < 3; tries++) {
+            const name = managedBackupName();
+            try {
+                await handle.getFileHandle(name);
+                continue;
+            } catch (error) {
+                if (error.name !== 'NotFoundError') throw error;
+            }
+            const file = await handle.getFileHandle(name, { create: true });
+            if ((await file.getFile()).size !== 0) continue;
+            await saveVerified(file, blob);
+            return name;
+        }
+        throw new Error('新备份文件名冲突，未覆盖已有文件，请重试');
+    }
+
+    async list(handle) {
+        checkDirectory(handle);
+        const names = [];
+        for await (const [name, entry] of handle.entries()) {
+            if (entry.kind === 'file' && isManagedBackupName(name)) names.push(name);
+        }
+        return names.sort().reverse();
+    }
+
+    async load(handle, name) {
+        checkDirectory(handle);
+        if (!isManagedBackupName(name)) throw new Error('不是受管理的番外录备份文件名');
+        const file = await handle.getFileHandle(name);
+        return validateManagedBackup(await (await file.getFile()).text());
+    }
+
+    async remove(handle, name, verify) {
+        // Validate again at deletion time. Never remove a directory or recurse.
+        await this.load(handle, name);
+        if (verify) await verify();
+        await handle.removeEntry(name, { recursive: false });
     }
 }

@@ -1,4 +1,25 @@
-import { fingerprint, mapLimit, mobileRecord, normalizeStoryRecord, readStatusOf } from './stories.js';
+import { fingerprint, mapLimit, mobileRecord, nonce, normalizeStoryRecord, readStatusOf } from './stories.js';
+
+// Backups never share a filename prefix with the live library or its registries.
+export function managedBackupName() {
+    const date = new Date();
+    const pair = n => String(n).padStart(2, '0');
+    const day = date.getFullYear() + pair(date.getMonth() + 1) + pair(date.getDate());
+    const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(pair).join('');
+    return 'ssb-backup-' + day + '-' + time + '-' + nonce() + '.json';
+}
+
+export function isManagedBackupName(name) {
+    return typeof name === 'string' && /^ssb-backup-\d{8}-\d{6}-[a-f0-9]{32}\.json$/.test(name);
+}
+
+export function validateManagedBackup(text) {
+    const { data } = parseBackup(text);
+    if (data.app !== 'SideStoryBox' || data.formatVersion !== 1 || data.source !== 'server') {
+        throw new Error('不是番外录管理的书架备份，已停止操作');
+    }
+    return text;
+}
 
 export const backupSections = {
     stories: '番外、进度与收藏', categories: '分类和抓取标签', prompts: '专项指令',

@@ -1,6 +1,6 @@
 import { buildReadingHtml } from './reading-export.js';
 import { backupSections, backupBlob, deviceData, mappedDevice, parseBackup, saveVerified, selectSettings } from './backup.js';
-import { chooseBackup } from './backup-ui.js';
+import { backupLocations, chooseBackup } from './backup-ui.js';
 import { migrateThemePresets, planSettings, remapTags } from './backup-settings.js';
 import { editPromptFilters, editPromptTags, normalizeFilter, suggestTags } from './prompt-controls.js';
 import { tagsOf, tagStats, filterPrompts, changeTags } from './prompt-tags.js';
@@ -13,7 +13,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
 
 (() => {
     const MODULE_NAME = 'sidestory_box';
-    const VERSION = '4.6.1';
+    const VERSION = '4.6.2';
     // =========================================================================
     // 0. 18 款组件级材质主题（9 日间 + 9 夜间）、平滑映射与预设色板定义
     // =========================================================================
@@ -74,7 +74,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
     ];
 
     const BG_PRESETS_DARK = [
-        { name: '乌木暖炭', hex: '#191817' },
+        { name: '深暖灰', hex: '#191817' },
         { name: '暖岩灰', hex: '#211f1d' },
         { name: '暖咖褐', hex: '#1f1b18' },
         { name: '焦糖可可', hex: '#26201c' },
@@ -2564,6 +2564,7 @@ ${sectionsHtml}
         $('#ssb-migrate').prop('disabled', sync.busy || !available || !loaded);
         $('#ssb-bk-download, #ssb-bk-save-as, #ssb-bk-copy-json, #ssb-bk-export-mobile, #ssb-bk-copy-mobile')
             .prop('disabled', sync.busy || !loaded || !!incomplete || pending > 0);
+        if ($('#ssb-restore-backdrop').hasClass('open')) locations?.update(sync.busy, loaded);
         $('#ssb-modal').toggleClass('ssb-old-shelf', !!sync.legacy);
         const hint = sync.legacy ? '本机旧藏 · 只读，点此返回或迁移' : pending ? `${pending} 项尚未保存 · 前往重试` :
             sync.error ? '读取服务端失败 · 点击重试' : incomplete ? '目录需要检查 · 数据管理' :
@@ -2596,18 +2597,23 @@ ${sectionsHtml}
         }
     }
 
-    async function dataAction(task) {
+    async function dataAction(task, { manage = false, authorize } = {}) {
         if (sync.busy) return;
         sync.busy = true;
         sync.message = '';
-        $('#ssb-restore-backdrop .ssb-subsheet-card').scrollTop(0);
+        if (!manage) $('#ssb-restore-backdrop .ssb-subsheet-card').scrollTop(0);
         updateStorageStatus();
         try {
+            // Browser permission dialogs require the original click's user activation.
+            if (authorize) await authorize();
             if (sync.loading) await sync.loading;
-            await flushAllProgress();
+            if (!manage) await flushAllProgress();
             await task();
         } catch (error) {
-            storageError(error);
+            if (error.name === 'AbortError' && manage) return;
+            // A failed backup request doesn't mean the live shelf is unavailable.
+            if (manage && !library.blocked) locations.error(error);
+            else storageError(error);
         } finally {
             sync.busy = false;
             updateStorageStatus();
@@ -2707,8 +2713,10 @@ ${sectionsHtml}
         }
     }
 
+    let locations;
     function openDataManagement() {
         if (library.blocked) return;
+        if (!sync.busy) locations.reset();
         $('#ssb-restore-backdrop').addClass('open').find('.ssb-subsheet-card').scrollTop(0);
         updateStorageStatus();
         if (!sync.busy && !sync.loading) loadGlobalShelf().then(() => {
@@ -2717,6 +2725,13 @@ ${sectionsHtml}
     }
 
     function bindDataActions() {
+        locations = backupLocations({
+            library, getSettings, saveGlobalSettings, copyText, closeChoices, offerBackup, refresh: updateStorageStatus,
+            clearDownload: () => clearBackupLink(false),
+            run: (task, authorize) => dataAction(task, { manage: true, authorize }),
+            preview: text => importJsonBackupText(text, true),
+            save: (options, target, authorize) => dataAction(() => exportBackup({ ...options, target }), { authorize }),
+        });
         $('#ssb-storage-hint').on('click', openDataManagement);
         $('#ssb-refresh').on('click', () => dataAction(async () => {
             await loadGlobalShelf(true);
@@ -2749,7 +2764,7 @@ ${sectionsHtml}
         }));
         for (const [id, options] of Object.entries({
             'ssb-old-export': { old: true }, 'ssb-old-copy': { old: true, copy: true },
-            'ssb-bk-download': {}, 'ssb-bk-copy-json': { copy: true },
+            'ssb-bk-copy-json': { copy: true },
             'ssb-bk-export-mobile': { mobile: true }, 'ssb-bk-copy-mobile': { mobile: true, copy: true },
         })) {
             $('#' + id).on('click', () => dataAction(() => exportBackup(options)));
@@ -2758,7 +2773,7 @@ ${sectionsHtml}
             await library.refresh(true);
             chooseExport();
         }));
-        $('#ssb-bk-save-as').toggle(canPickFile).on('click', () => chooseDestination());
+        $('#ssb-bk-save-as').on('click', () => chooseDestination());
         $('#ssb-bk-pick-file').on('click', () => $('#ssb-backup-file-input').click());
         $('#ssb-backup-file-input').on('change', function () {
             const file = this.files?.[0];
@@ -2770,7 +2785,6 @@ ${sectionsHtml}
 
     const allSections = Object.keys(backupSections);
     const transferable = ['stories', 'categories', 'prompts', 'templates', 'blocks', 'regex'];
-    const canPickFile = window.isSecureContext && typeof window.showSaveFilePicker === 'function';
 
     function collectDevice() {
         const extras = {};
@@ -2857,13 +2871,12 @@ ${sectionsHtml}
 
     function chooseExport() {
         const settings = { ...getSettings(), device: true };
-        const save = (sections, cfg, rows) => dataAction(() => exportBackup({ sections, cfg, rows }));
-        const actions = { '下载所选': save };
-        if (canPickFile) actions['所选另存为'] = (sections, cfg, rows) => chooseDestination({ sections, cfg, rows });
+        const actions = { [locations.exportLabel()]: (sections, cfg, rows) => locations.export({ sections, cfg, rows }) };
+        if (locations.canSaveAs()) actions['所选另存为'] = (sections, cfg, rows) => chooseDestination({ sections, cfg, rows });
         openChoices(settings, library.catalog(), transferable, actions);
     }
 
-    async function exportBackup({ old = false, mobile = false, copy = false, handle,
+    async function exportBackup({ old = false, mobile = false, copy = false, handle, target,
         sections = allSections, cfg = getSettings(), rows } = {}) {
         const source = old ? await openLegacySnapshot() : !sections.includes('stories') ? { length: 0 } :
             await library.snapshot({ ids: rows && new Set(rows.map(s => s.id)) });
@@ -2887,6 +2900,12 @@ ${sectionsHtml}
             } else if (handle) {
                 await saveVerified(handle, blob);
                 reportProgress('已保存并核对 ' + handle.name + '，共 ' + source.length + ' 篇');
+            } else if (target) {
+                clearBackupLink(false);
+                const name = await locations.write(target, blob).catch(error => {
+                    throw new Error('备份未能确认保存。' + error.message);
+                });
+                reportProgress('已保存并核对 · ' + target.label + ' · ' + source.length + ' 篇\n' + name);
             } else {
                 offerBackup(filename, blob);
                 reportProgress('已发起下载，共 ' + source.length + ' 篇。请确认文件确实保存到本机');
@@ -2991,13 +3010,13 @@ ${sectionsHtml}
         ];
     }
 
-    function importJsonBackupText(text) {
+    function importJsonBackupText(text, preview = false) {
         const { data, records } = parseBackup(text);
         const settings = nativeConfig(data);
         const sections = defaultImportSections();
         const note = data.formatVersion === 1 ? '配置、篇数与逐篇校验已通过' :
             data.storyChecks ? '旧版逐篇校验已通过' : '旧格式可读取，无完整校验信息';
-        if ($('#ssb-preflight').prop('checked')) {
+        if (preview || $('#ssb-preflight').prop('checked')) {
             reportProgress(note + ' · ' + records.length + ' 篇，尚未写入。可调整范围或取消。');
             openChoices(settings, records, sections, {
                 '预览并合并': (selected, cfg, rows) => dataAction(() => restoreSelection(selected, cfg, rows, note)),
@@ -7695,6 +7714,11 @@ ${sectionsHtml}
                                     <div id="ssb-pending-list"></div>
                                 </div>
                             </div>
+                            <details class="ssb-pop-section d-old" id="ssb-data-locations">
+                                <summary>数据保存位置 <span class="d-fold-label"></span></summary>
+                                <div id="ssb-location-map"></div>
+                                <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-copy-locations">复制位置清单</button>
+                            </details>
                             <details class="ssb-pop-section d-old" id="ssb-legacy-section">
                                 <summary>旧版迁移 <span class="d-fold-label"></span></summary>
                                 <div class="ssb-data-note">在原 APK 和原酒馆地址操作。先导出旧藏，核对账户后再合并。中断可续迁，原件始终保留。</div>
@@ -7706,8 +7730,20 @@ ${sectionsHtml}
                                 </div>
                             </details>
                             <div class="ssb-pop-section">
-                                <div class="ssb-pop-label"><span>番外录备份 · 可在新设备导入</span></div>
-                                <div class="ssb-data-note">完整 JSON 含正文、指令、阅读记录和本机草稿，请妥善保管。清理酒馆文件时请保留 <code>ssb4-</code> 和 <code>ssbread-</code> 开头的文件。</div>
+                                <div class="ssb-pop-label"><span>备份位置</span><span>仅影响 JSON 备份</span></div>
+                                <div class="ssb-bk-targets" role="group" aria-label="备份位置">
+                                    <button type="button" class="ssb-btn" id="ssb-bk-local" aria-pressed="true">本机目录</button>
+                                    <button type="button" class="ssb-btn" id="ssb-bk-account" aria-pressed="false">酒馆账户</button>
+                                </div>
+                                <div class="ssb-bk-path">
+                                    <span id="ssb-bk-path"></span>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-bk-dir">选择目录</button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-bk-forget">移除位置</button>
+                                    <button type="button" class="ssb-btn ssb-btn-sm" id="ssb-bk-manage" aria-expanded="false" aria-controls="ssb-bk-files">管理备份</button>
+                                </div>
+                                <div class="ssb-data-note" id="ssb-bk-info" role="status"></div>
+                                <div id="ssb-bk-files" hidden></div>
+                                <div class="ssb-data-note">完整 JSON 含正文、指令、阅读记录和本机草稿，请妥善保管。</div>
                                 <div class="ssb-tool-row">
                                     <button type="button" class="ssb-btn ssb-btn-primary ssb-flex-1" id="ssb-bk-download">${iconSvg('download')}<span>下载完整 JSON</span></button>
                                     <button type="button" class="ssb-btn" id="ssb-bk-save-as">完整另存为</button>

@@ -2,6 +2,7 @@ import { describeStory, fingerprint, mapLimit, nonce, normalizeStoryRecord, read
 import { LocalChanges } from './local-store.js';
 import { FileRegistry, isRegistryName } from './registry.js';
 import { comparable, uniqueTitle } from './library-tools.js';
+import { isManagedBackupName, managedBackupName, validateManagedBackup } from './backup.js';
 
 // ST 1.16–1.20 provides atomic replacement of ONE file, but no compare-and-swap.
 // An immutable body is published by a separate index page. A page covers one
@@ -49,7 +50,7 @@ export class TavernFiles {
         this.readRegistry = new FileRegistry(this, name => READ_ITEM.test(name), READ_PREFIX);
     }
 
-    async json(path, data) {
+    async json(path, data, raw = false) {
         const ctx = this.context();
         if (typeof ctx.getRequestHeaders !== 'function') throw new Error('当前酒馆未提供 getRequestHeaders，请检查 ST 版本');
         const controller = new AbortController();
@@ -75,6 +76,7 @@ export class TavernFiles {
             if (path === '/api/files/delete') return;
             const text = await response.text();
             if (/^\s*</.test(text)) throw new Error('酒馆返回了网页，请检查登录状态和 ST 版本');
+            if (raw) return text;
             try {
                 return JSON.parse(text);
             } catch {
@@ -95,6 +97,73 @@ export class TavernFiles {
         const profile = await this.json('/api/users/me');
         if (typeof profile?.handle !== 'string' || !profile.handle) throw new Error('无法确认酒馆账户');
         return profile.handle;
+    }
+
+    async checkBackupAccount(account) {
+        if (!account || (this.account && this.account !== account) || await (this.identifyBackupAccount?.() ?? this.user()) !== account) {
+            throw new AccountChanged('无法确认当前备份账户，请刷新酒馆页面');
+        }
+    }
+
+    async listBackups(account, knownNames = []) {
+        await this.checkBackupAccount(account);
+        // Backup discovery must not change the live shelf's registry or listing mode.
+        const known = new Set(Array.isArray(knownNames) ? knownNames.filter(isManagedBackupName) : []);
+        let limited = false;
+        let listed = [];
+        try {
+            listed = await this.json('/api/files/list', { prefix: 'ssb-backup-' });
+            if (!Array.isArray(listed)) throw new Error('酒馆备份清单格式错误');
+        } catch (error) {
+            if (!(error instanceof ListUnavailable)) throw error;
+            limited = true;
+        }
+        const present = await this.verify([...known]);
+        for (const name of listed) {
+            if (isManagedBackupName(name) && !known.has(name)) present.add(name);
+        }
+        await this.checkBackupAccount(account);
+        return { names: [...present].sort().reverse(), limited };
+    }
+
+    async saveBackup(account, blob, register = () => {}) {
+        const text = validateManagedBackup(await blob.text());
+        const name = managedBackupName();
+        await this.checkBackupAccount(account);
+        if ((await this.verify([name])).has(name)) throw new Error('备份文件已存在，请重试');
+        // Older servers cannot list files. Reserve the name before sending bytes
+        // so even a lost upload response leaves a discoverable backup.
+        await register(name);
+        const data = encodeBase64(text);
+        await this.checkBackupAccount(account);
+        const result = await this.json('/api/files/upload', { name, data });
+        await this.checkBackupAccount(account);
+        if (result?.path !== ROOT + name && result?.path !== '/' + ROOT + name) {
+            throw new Error('酒馆返回的备份路径不匹配');
+        }
+        // Compare the exact exported text, including whitespace, without parsing a second copy.
+        const saved = await this.json('/' + ROOT + name, undefined, true);
+        await this.checkBackupAccount(account);
+        if (saved !== text) throw new Error('备份写后回读不一致，请检查存储后重试');
+        return name;
+    }
+
+    async loadBackup(account, name) {
+        if (!isManagedBackupName(name)) throw new Error('备份文件名无效');
+        await this.checkBackupAccount(account);
+        const text = await this.json('/' + ROOT + name, undefined, true);
+        await this.checkBackupAccount(account);
+        return validateManagedBackup(text);
+    }
+
+    async deleteBackup(account, name) {
+        await this.loadBackup(account, name);
+        await this.checkBackupAccount(account);
+        await this.json('/api/files/delete', { path: ROOT + name });
+        await this.checkBackupAccount(account);
+        const remaining = await this.verify([name]);
+        await this.checkBackupAccount(account);
+        if (remaining.has(name)) throw new Error('酒馆仍保留该备份，删除未完成');
     }
 
     async verify(names) {
@@ -325,6 +394,9 @@ export class StoryStore {
         this.files = files;
         this.local = local;
         files.local = local;
+        // Detect cookie changes during multi-step backups through the same
+        // account guard that invalidates the live shelf and pending actions.
+        files.identifyBackupAccount = () => this.identify();
         this.account = '';
         this.ready = false;
         this.blocked = false;

@@ -1,14 +1,26 @@
-# 番外录 4.6.1 存储审计与恢复说明
+# 番外录 4.6.2 存储审计与恢复说明
 
 [安装、更新与使用指南](README.md)
 
-**清理酒馆文件前，请备份当前账户，并保留 `user/files/` 下所有以 `ssb4-` 和 `ssbread-` 开头的文件。** 两组文件分别存放藏书及其目录、独立阅读标记及其登记信息。它们没有注册为聊天附件，可能被列为未引用文件。[ST 文件清理逻辑](https://github.com/SillyTavern/SillyTavern/blob/release/src/endpoints/data-maid.js)
+**清理酒馆文件前，请先在本机备份当前账户，并保留 `user/files/` 下所有以 `ssb4-` 和 `ssbread-` 开头的文件。** 两组文件分别存放藏书及其目录、独立阅读标记及其登记信息。需要保留的账户备份以 `ssb-backup-` 开头。这些文件没有注册为聊天附件，可能被列为未引用文件。[ST 文件清理逻辑](https://github.com/SillyTavern/SillyTavern/blob/release/src/endpoints/data-maid.js)
 
 ## 换设备与旧藏迁移
 
 1. **已经使用 4.0 服务端书架**时，在原设备处理待存操作，下载完整 JSON 并核对文件。更新扩展后，连接同一台酒馆、同一账户，打开「数据管理」刷新。无需重新迁移服务端书架。换到另一台酒馆或另一账户时，可在目标账户中预览并导入 JSON。
 2. **从 3.5.2 等旧版升级**时，保留原 APK、浏览器配置和站点数据。在原设备、原酒馆地址加载新版扩展，确认当前账户与「本机旧藏」篇数。先「导出旧藏 JSON」，核对文件后再「合并 / 续迁」。旧库未区分账户，首次确认归属只在本机登记。混用过多个账户的旧藏应先在本机分拣，分别导入。
 3. 合并完成后核对新增、跳过、另存和修复数量，抽查正文、指令与进度。换设备登录同一账户并复核通过前，请保留原件。若新设备显示旧藏为零，应回原设备查看。两端的 IndexedDB 通常互不相通。
+
+## 保存位置与备份管理
+
+在「数据管理 → 数据保存位置」展开清单，可复制账户相对路径、设置键和本机数据库名称。浏览器不会提供服务器的真实数据根目录或本机文件夹的绝对路径。日常书架和配置仍使用下文所列的原有路径。
+
+| 位置 | 管理方式 |
+| --- | --- |
+| 本机浏览器下载、单次另存为 | 由浏览器或系统决定保存位置。下载、旧藏、待存、阅读文件和独立版互通包不纳入目录管理 |
+| 本机指定文件夹 | 安全上下文且浏览器支持目录选择时可用。目录句柄按站点及账户保存在 `SideStoryBoxSyncDB → info`，不会写进备份或同步到酒馆。更换或移除只更新本机记录，原目录、文件和浏览器权限保持原样。如需撤销权限，请使用浏览器站点设置 |
+| 酒馆当前账户 | 每次需主动选择并确认，文件在 `user/files/ssb-backup-*.json`。与日常书架共用服务器，清理未引用文件前请另存。账户设置的 `accountBackupNames` 登记文件名，兼容模式还在本机 `info` 中按账户缓存文件名。缺少列表接口的旧酒馆只能发现已登记且仍存在的备份，跨端设置未同步时可能缺项 |
+
+完整或选择性导出到指定目录时，每份都有独立的日期、时间及随机文件名，写后回读。管理器只列出匹配命名规则的文件，预览和删除前重新校验备份格式与内容。共享本机文件夹中的有效备份对选中此目录的其他使用者同样可见，请按账户分开保存。恢复必须经过预览和合并确认。删除只针对确认的单份文件，无法撤销。
 
 ## 备份范围和恢复顺序
 
@@ -32,13 +44,13 @@
 
 基线为本仓库 `80a00dd`，扩展版本 3.5.2。下列行号均指该版本的 `index.js`。旧版所称「全局」只覆盖同一浏览器配置、同一站点下的不同聊天。浏览器、不同应用的 WebView、不同协议或主机端口通常各有独立的站点数据。更换 ST-Ctrl APK 后指令仍在、书架为空与源码行为吻合。未访问用户的设备或数据库，无法从源码判断某台设备是否同时存在权限或初始化故障。
 
-| 数据 | 旧版写入、读取及生命周期 | 4.6.1 处理 |
+| 数据 | 旧版写入、读取及生命周期 | 4.6.2 处理 |
 | --- | --- | --- |
 | 正文、标题、角色、模型、时间、上楼关联指令 | 第 3–5、550–662、3080 行起。自动抓取和补抓构造包含全文的对象，按 `id` 写入本机 IndexedDB。编辑用 `put` 替换整篇，删除直接删记录 | 每篇、每次正文修改单独生成版本文件。原 ID 沿用，新收录用随机 ID。标题和文件名无关 |
 | 藏书目录 | 第 618–673 行。`getAll()` 一次取回全部正文和元数据，再归一化、排序，保存在页面 `state.stories`。没有独立的服务端目录 | 目录页只保存列表展示和校验所需数据。新端打开书架不读取正文。打开篇目、主动全文搜索、导出和修复时按需读取 |
 | 阅读进度、书签、收藏、标签、封面、角色归属 | 第 3262–3284、9938 行起及各按钮事件。`scrollProgress` 延迟 380 毫秒回写整篇，其他操作也更新同一个对象。批量修改角色另开读写事务 | 上述字段各自写入服务端状态文件。滚动停止 1.2 秒后保存，持续滚动约 12 秒提交一次，关闭面板或页面转后台时尝试提交 |
-| 指令台、模板、组合台、标签分类、正则分组与规则 | 第 679–779 行。读写 `getContext().extensionSettings.sidestory_box`，由 `saveSettingsDebounced()` 随当前 ST 账户的 `settings.json` 保存。关联下一次抓取的临时状态只在当前页面有效 | 沿用旧通道。不会把藏书集合、正文或文件登记表塞进 ST 设置 |
-| 主题、字体、排版、阅读模式 | 同上，主要在 `appearance`。旧版本身已有主题 ID 映射 | 旧设置及旧备份中的「炭墨黑」背景和「蜜桃粉」强调色按色值恢复为主题默认色，保留其他偏好。新版取色器自选的同色值也会保留 |
+| 指令台、模板、组合台、标签分类、正则分组与规则 | 第 679–779 行。读写 `getContext().extensionSettings.sidestory_box`，由 `saveSettingsDebounced()` 随当前 ST 账户的 `settings.json` 保存。关联下一次抓取的临时状态只在当前页面有效 | 沿用旧通道。账户备份只登记文件名，藏书、正文和日常书架索引单独存储 |
+| 主题、字体、排版、阅读模式 | 同上，主要在 `appearance`。旧版本身已有主题 ID 映射 | 旧设置及旧备份中与已移除的背景色或强调色预设完全相同的值会恢复为主题默认色。其他偏好及新版取色器自选的同色值均会保留 |
 | 布局、近期阅读、日志、头像、本地未提交草稿 | 第 8856、9090 行起。站点 `localStorage` 的 `SideStoryBox.V34.` 前缀，含 `view`、`reads`、`log33`、`portrait-`、`draft:`、`draft-` 等。选择状态和临时交互在内存 | 布局仍属设备。敏感记录按账户分键，确认旧藏归属后才回读旧键，保留旧键。服务端进度与本机阅读日志独立。指令台的退出位置用 `promptView` 保存，分开记录模板和指令的首个可见编号与相对位置，不随备份导出 |
 | 备份与导入 | 第 2486、2598、2621 行起。由内存书架导出 SideStoryBox 或 FanwaiLu，旧导入会按 ID 或已有哈希跳过 | 兼容两种协议，能单独导出未改动的旧记录。完整导出校验可见篇目、最新状态和前后目录一致性 |
 
@@ -53,10 +65,10 @@
 | 同源接口 | 用途 |
 | --- | --- |
 | `GET /api/users/me` | 获取当前用户 `handle`，绑定本机队列与旧藏归属。检测到切换账户后阻止原页面继续操作，要求重载 |
-| `POST /api/files/verify` | 按 `urls` 列表核对 `ssb4-` 或 `ssbread-` 文件是否存在。每批最多 512 个路径，缺项或非布尔值一律视为错误 |
+| `POST /api/files/verify` | 按 `urls` 列表核对 `ssb4-`、`ssbread-` 或 `ssb-backup-` 文件是否存在。每批最多 512 个路径，缺项或非布尔值一律视为错误 |
 | `POST /api/files/upload` | 按 `{name,data}` 上传 UTF-8 JSON 的 Base64，校验返回路径，随后逐文件回读核对 |
 | `GET /user/files/<文件名>` | 获取目录、状态或某篇正文。要求文件名、协议版本和内容校验值相符 |
-| `POST /api/files/delete` | 仅清理确认已被新进度取代的旧进度文件。不会调用它删除正文、旧库或整本书架 |
+| `POST /api/files/delete` | 清理确认已被新进度取代的旧进度文件，或删除用户明确确认的单份账户备份。不会调用它删除正文、旧库或整本书架 |
 | `POST /api/files/list` | 按前缀探测新版本的文件列表能力。预期 1.16～1.19 返回 404 或 405，随后改用兼容模式。网络、鉴权、协议和服务器异常均不会当作空列表或自动降级。[新版路由](https://github.com/SillyTavern/SillyTavern/blob/release/src/endpoints/files.js) |
 
 请求使用 ST 的 `getRequestHeaders()`、同源凭据和禁用缓存的读取。禁止重定向，不传送给外部存储或遥测。正文不会注册为聊天附件、世界书、角色卡、模型提示或知识库，不额外进入模型上下文。原聊天和用户主动填入并发送的指令仍遵循 ST 原有行为。
@@ -69,7 +81,7 @@
 - 旧 ST 通过 `ssb4-node-` 前缀标记发现各写入端。`ssb4-initialized.json` 只表明曾经初始化过，如果它还在却找不到任何登记，插件会报错。分支标记有镜像，内容只提供加速提示。各端的 `ssb4-map-` 登记页及镜像只记录文件名，先登记再上传，独立标记帮助发现尾页缺失。每个写入端自行追加，跨页签通过 IndexedDB 事务分配写入标识，租约过期或写入异常后不复用有在途请求的标识。登记不等于内容已成功写入，读取时仍须校验实际文件。
 - 独立阅读标记保存在 `ssbread-<ID指纹>-readStatus-<修订号>-<随机标识>.json`。两种 ST 接口都用独立的 `ssbread-node-`、`ssbread-map-` 和 `ssbread-initialized.json` 发现这些文件。先上传并回读不可变的状态，再登记发布，失败时保留待存操作。4.0 的文件清单和登记页不增加新文件类型，旧客户端看不到独立标记，备份请用新版。
 - 重开书架或手动刷新可获取跨端变更。独立字段可以分别合并。过期编辑会保留待存稿，可核对后另存副本。两个正文版本同时通过检查时，重读会把同一修订的不同稿件以稳定 ID 显示为「并发副本」，纳入备份。相同字段并发写入时按修订号和随机标识确定可见值。ST 没有跨文件锁，不保证即时推送或跨设备事务。
-- 新的 `SideStoryBoxSyncDB` 只保存按账户隔离的待存操作和少量登记信息。旧库仅执行只读事务，在空站点会中止 IndexedDB 隐式建库。旧库不含历史账户信息，首次确认归属请格外核对。若一个旧库曾混用多个账户，先导出旧藏并在本机分拣后再按账户导入。
+- 新的 `SideStoryBoxSyncDB` 保存按账户隔离的待存操作、同步登记信息、备份目录句柄和兼容模式的备份文件名。旧库仅执行只读事务，在空站点会中止 IndexedDB 隐式建库。旧库不含历史账户信息，首次确认归属请格外核对。若一个旧库曾混用多个账户，先导出旧藏并在本机分拣后再按账户导入。
 
 ### 阅读标记与进度
 
@@ -100,10 +112,10 @@ JSON 导入只为实际新增的同角色重名篇目加全角递增后缀，如
 
 ## 本机模拟验收
 
-以下五个文件覆盖内存测试。存储用例分别模拟只有文件校验接口的旧 ST，以及支持文件列表的 ST。其余用例检查备份格式、配置合并、指令标签、抓取来源、同名处理及篇目顺序。
+以下七个文件覆盖内存测试。存储用例分别模拟只有文件校验接口的旧 ST，以及支持文件列表的 ST。其余用例检查备份位置与格式、配置合并、指令标签、抓取来源、同名处理及篇目顺序。
 
 ```powershell
-node --test --test-reporter=spec tests/storage.test.mjs tests/backup.test.mjs tests/backup-settings.test.mjs tests/prompt-tags.test.mjs tests/library-tools.test.mjs
+node --test --test-reporter=spec tests/storage.test.mjs tests/backup.test.mjs tests/backup-settings.test.mjs tests/prompt-tags.test.mjs tests/library-tools.test.mjs tests/account-backups.test.mjs tests/backup-directory.test.mjs
 ```
 
 千篇长文用例每篇约 1.32 万字符，单端批量迁移且没有独立阅读标记时，模拟冷启动共 60 个请求，其中 42 个目录页、0 个正文。打开一篇再取 1 个正文。逐篇抓取、历史版本、独立状态和多设备登记都会增加请求，实际耗时取决于环境。
@@ -111,13 +123,14 @@ node --test --test-reporter=spec tests/storage.test.mjs tests/backup.test.mjs te
 浏览器用例使用 Windows 上的真实无头 Edge、独立临时配置、随机回环端口、内存酒馆和合成 IndexedDB。默认从同项目的离线预览读取 jQuery，单独检出时可将 `SSB_TEST_JQUERY` 指向本机已有的 jQuery 文件。以下命令可依次运行这些用例。
 
 ```powershell
-node --test --test-concurrency=1 --test-reporter=spec tests/browser.test.mjs tests/transfer.test.mjs tests/navigation.test.mjs tests/read-ui.test.mjs tests/prompts.test.mjs tests/reading-export.test.mjs tests/export-ui.test.mjs tests/ui.test.mjs tests/shelf-controls.test.mjs
+node --test --test-concurrency=1 --test-reporter=spec tests/browser.test.mjs tests/transfer.test.mjs tests/navigation.test.mjs tests/read-ui.test.mjs tests/prompts.test.mjs tests/reading-export.test.mjs tests/export-ui.test.mjs tests/ui.test.mjs tests/shelf-controls.test.mjs tests/backup-locations.test.mjs
 ```
 
-整套测试使用 `node --test --test-concurrency=2 --test-reporter=spec tests/*.test.mjs` 运行，按 Node 测试报告共 168 项通过，含浏览器分组测试和子测试。下载由测试拦截，另存为使用模拟文件句柄。
+整套测试使用 `node --test --test-concurrency=2 --test-reporter=spec tests/*.test.mjs` 运行，按 Node 测试报告共 185 项通过，含浏览器分组测试和子测试。下载由测试拦截，另存为使用模拟文件句柄。目录选择器使用浏览器临时配置中的站点专用目录，未测试真实手机的系统授权窗口。
 
 | 验收项 | 覆盖场景 |
 | --- | --- |
+| 备份位置 | 目录选择与重载、更换和移除位置时保留原件、账户备份回读、兼容模式断线恢复、切换账户、预览及单份删除 |
 | 旧数据与恢复 | 旧版 IndexedDB 只读核对、旧和新两种 ST 文件接口、断网重试、并发副本、恢复中断、账户切换、同编号异文、草稿和历史重新关联 |
 | 指令台 | 切页、关闭、刷新及插入删除后按条目恢复，长模板区与指令列表分别定位，同页无法写入本机存储时仍可返回，标签与搜索联动 |
 | 阅读与导出 | 目录、主阅读器、精简阅读窗和离线 HTML 顺序，进度和已读解耦，手动优先与自动标记，正文修改和未保存草稿 |

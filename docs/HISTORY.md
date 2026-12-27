@@ -6,7 +6,8 @@
 
 | 版本 | 源码与下载 | 适用说明 |
 | --- | --- | --- |
-| 4.6.1 | [源码](https://github.com/wTTcis/st-sidestory/tree/v4.6.1) · [ZIP](https://github.com/wTTcis/st-sidestory/archive/refs/tags/v4.6.1.zip) | 调整日夜手账的暖色配色，移除「炭墨黑」背景和「蜜桃粉」强调色预设。保留其他色块和自定义取色器，兼容旧版偏好及备份。 |
+| 4.6.2 | [源码](https://github.com/wTTcis/st-sidestory/tree/v4.6.2) · [ZIP](https://github.com/wTTcis/st-sidestory/archive/refs/tags/v4.6.2.zip) | 新增数据位置清单，可将 JSON 备份保存到本机目录或酒馆账户，支持预览恢复和单份删除。日常书架位置不变。 |
+| 4.6.1 | [源码](https://github.com/wTTcis/st-sidestory/tree/v4.6.1) · [ZIP](https://github.com/wTTcis/st-sidestory/archive/refs/tags/v4.6.1.zip) | 调整日夜手账的暖色配色，移除一款深色背景预设和「蜜桃粉」强调色预设。保留其他色块和自定义取色器，兼容旧版偏好及备份。 |
 | 4.6.0 | [源码](https://github.com/wTTcis/st-sidestory/tree/v4.6.0) · [ZIP](https://github.com/wTTcis/st-sidestory/archive/refs/tags/v4.6.0.zip) | 统一三种书架布局，支持快捷修改指令标签、手动切换阅读状态，修复保存后的待存提示。 |
 | 4.5.0 | [源码](https://github.com/wTTcis/st-sidestory/tree/v4.5.0) · [ZIP](https://github.com/wTTcis/st-sidestory/archive/refs/tags/v4.5.0.zip) | 指令台退出位置恢复、备份预检与选择、独立已读标记和离线阅读。包含 16 个运行文件。 |
 | 4.0.0 | [源码](https://github.com/wTTcis/st-sidestory/tree/v4.0.0) · [ZIP](https://github.com/wTTcis/st-sidestory/archive/refs/tags/v4.0.0.zip) | 首个服务端书架版本，保留 7 个运行文件的历史快照。 |
