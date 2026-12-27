@@ -15,6 +15,19 @@ const theme = v => typeof v === 'string' && (
     /^(liquid|eink|journal|magazine|neumorph|neon|tavern|ink35|forest35)-(light|dark)$/.test(v)
     || /^(parchment-light|ruyao-light|ivory-light|sakura-light|bamboo-light|vellum-light|ink-dark|night-sepia|pine-dark|starry-dark|zitan-dark|pure-black)$/.test(v)
 );
+
+// 旧版把预设和取色器存成相同的色值。只处理旧设置，保留新版取色器的自由选择。
+export function migrateThemePresets(source) {
+    if (!source || source.paletteRevision === 2) return source;
+    const bg = source.customThemeBg === '#151413';
+    const accent = typeof source.customAccent === 'string' && source.customAccent.toLowerCase() === '#c88d86';
+    if (!bg && !accent) return source;
+    const next = { ...source };
+    if (bg) next.customThemeBg = '';
+    if (accent) next.customAccent = '';
+    return next;
+}
+
 const appearance = {
     theme: v => v === 'follow-st' || theme(v), lastLightTheme: theme, lastDarkTheme: theme,
     return34: v => v === null || theme(v), decor35: oneOf('minimal', 'standard', 'rich'),
@@ -228,7 +241,7 @@ export function planSettings(current, data, sections, parseRules, titlesOf) {
         counts.regex = addRules(settings, read('regexRules') ?? read('regex_scripts'), groupIds, parseRules);
     }
     if (selected.has('options')) {
-        counts.options = update(settings.appearance, read('appearance'), appearance)
+        counts.options = update(settings.appearance, migrateThemePresets(read('appearance')), appearance)
             + update(settings.templateOptions, read('templateOptions'), templateOptions);
     }
     if (selected.has('draft')) counts.draft = update(settings.composer, composer, draft);

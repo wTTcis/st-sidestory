@@ -1,7 +1,7 @@
 import { buildReadingHtml } from './reading-export.js';
 import { backupSections, backupBlob, deviceData, mappedDevice, parseBackup, saveVerified, selectSettings } from './backup.js';
 import { chooseBackup } from './backup-ui.js';
-import { planSettings, remapTags } from './backup-settings.js';
+import { migrateThemePresets, planSettings, remapTags } from './backup-settings.js';
 import { editPromptFilters, editPromptTags, normalizeFilter, suggestTags } from './prompt-controls.js';
 import { tagsOf, tagStats, filterPrompts, changeTags } from './prompt-tags.js';
 import { StoryStore, TavernFiles } from './storage.js';
@@ -21,7 +21,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
         // 日间系列 (7 款)
         { id: 'liquid-light', style: 'liquid', name: '液态毛玻璃', shortName: '毛玻璃', sub: '暖雾半透磨砂', mode: 'light', bg: '#f2ece4', fg: '#2e2925', accent: '#a6846e', pairId: 'liquid-dark' },
         { id: 'eink-light', style: 'eink', name: '极简线条', shortName: '极简', sub: '素纸几何微标', mode: 'light', bg: '#f6f5f0', fg: '#242320', accent: '#3d3b36', pairId: 'eink-dark' },
-        { id: 'journal-light', style: 'journal', name: '莫兰迪手账', shortName: '手账', sub: '斜纹胶带贴纸', mode: 'light', bg: '#faf4ea', fg: '#423b34', accent: '#c4877e', pairId: 'journal-dark' },
+        { id: 'journal-light', style: 'journal', name: '莫兰迪手账', shortName: '手账', sub: '麦芽纸与琥珀墨', mode: 'light', bg: '#fbf4e1', fg: '#49341f', accent: '#895114', pairId: 'journal-dark' },
         { id: 'magazine-light', style: 'magazine', name: '现代报刊', shortName: '报刊', sub: '双线刊头衬线', mode: 'light', bg: '#f3efe6', fg: '#1e1c1a', accent: '#735c53', pairId: 'magazine-dark' },
         { id: 'neumorph-light', style: 'neumorph', name: '暖调柔胶', shortName: '柔胶', sub: '燕麦浮雕凹槽', mode: 'light', bg: '#efeae2', fg: '#453e37', accent: '#9e826b', pairId: 'neumorph-dark' },
         { id: 'neon-light', style: 'neon', name: '星夜卷轴', shortName: '星卷', sub: '柔紫星轨微光', mode: 'light', bg: '#f2f0f6', fg: '#2d2938', accent: '#7f6d9e', pairId: 'neon-dark' },
@@ -29,7 +29,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
         // 夜间系列 (7 款)
         { id: 'liquid-dark', style: 'liquid', name: '夜雾毛玻璃', shortName: '毛玻璃', sub: '琥珀暗透磨砂', mode: 'dark', bg: '#1b1817', fg: '#f2eee8', accent: '#cdb39b', pairId: 'liquid-light' },
         { id: 'eink-dark', style: 'eink', name: '暗夜极简', shortName: '极简', sub: '乌木几何线条', mode: 'dark', bg: '#181817', fg: '#dad9d2', accent: '#c4c2b8', pairId: 'eink-light' },
-        { id: 'journal-dark', style: 'journal', name: '可可手账', shortName: '手账', sub: '暖奶咖便签贴', mode: 'dark', bg: '#24201e', fg: '#ece4dc', accent: '#d49b92', pairId: 'journal-light' },
+        { id: 'journal-dark', style: 'journal', name: '可可手账', shortName: '手账', sub: '栗棕纸与蜂蜜金', mode: 'dark', bg: '#473326', fg: '#fff1d9', accent: '#ffce80', pairId: 'journal-light' },
         { id: 'magazine-dark', style: 'magazine', name: '铅字夜刊', shortName: '报刊', sub: '油墨双线副刊', mode: 'dark', bg: '#191817', fg: '#eae6dd', accent: '#b39b90', pairId: 'magazine-light' },
         { id: 'neumorph-dark', style: 'neumorph', name: '暖炭柔胶', shortName: '柔胶', sub: '暗褐微雕质感', mode: 'dark', bg: '#262320', fg: '#e0dad0', accent: '#bfa38a', pairId: 'neumorph-light' },
         { id: 'neon-dark', style: 'neon', name: '暮光星卷', shortName: '星卷', sub: '紫檀香槟星轨', mode: 'dark', bg: '#1c1921', fg: '#ebe6f0', accent: '#d8c295', pairId: 'neon-light' },
@@ -53,7 +53,6 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
 
     const ACCENT_PRESETS = [
         { name: '暖陶灰', hex: '#b8a398' },
-        { name: '蜜桃粉', hex: '#c88d86' },
         { name: '鼠尾草', hex: '#86a388' },
         { name: '星光金', hex: '#cbb382' },
         { name: '藕荷紫', hex: '#9e8bb5' },
@@ -75,7 +74,6 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
     ];
 
     const BG_PRESETS_DARK = [
-        { name: '炭墨黑', hex: '#151413' },
         { name: '乌木暖炭', hex: '#191817' },
         { name: '暖岩灰', hex: '#211f1d' },
         { name: '暖咖褐', hex: '#1f1b18' },
@@ -250,6 +248,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
         paragraphIndent: true,
         showModelColophon: true,
         floatOpacity: 0.96,
+        paletteRevision: 2,
         customAccent: '',
         customThemeBg: '',
         useCustomColors: false,
@@ -810,7 +809,7 @@ import { computeContentHash, countWords, describeStory, fingerprint, formatTimes
         if (!cfg.appearance || typeof cfg.appearance !== 'object') {
             cfg.appearance = { ...DEFAULT_APPEARANCE };
         } else {
-            cfg.appearance = { ...DEFAULT_APPEARANCE, ...cfg.appearance };
+            cfg.appearance = { ...DEFAULT_APPEARANCE, ...migrateThemePresets(cfg.appearance) };
         }
         if (LEGACY_THEME_MAP[cfg.appearance.theme]) {
             cfg.appearance.theme = LEGACY_THEME_MAP[cfg.appearance.theme];
@@ -3299,7 +3298,7 @@ ${sectionsHtml}
                         `<button type="button" class="ssb-preset-dot ${app.customThemeBg === c.hex ? 'active' : ''}" data-preset-bg="${c.hex}" title="${escapeHtml(c.name)}" style="background:${c.hex};"></button>`
                 )
                 .join('');
-            const pickerVal = app.customThemeBg || (isDarkNow ? '#1b1817' : '#f2ece4');
+            const pickerVal = app.customThemeBg || curThemeMeta?.bg || (isDarkNow ? '#1b1817' : '#f2ece4');
             $bgRow.html(
                 `${dotsHtml}<label class="ssb-pipette-btn" title="自由取主题背景色">${iconSvg('pipette', 'ssb-icon-xs')}<input type="color" id="ssb-opt-theme-bg-picker" value="${escapeHtml(pickerVal)}" /></label>`
             );

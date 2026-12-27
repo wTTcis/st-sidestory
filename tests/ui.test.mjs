@@ -47,6 +47,29 @@ test('增量布局与管理操作',async t=>{
         });
     }
 
+    await t.test('手账日夜配色与色板一致，旧预设退回主题色，其他色块及取色器可用', async () => {
+        const p = await b.open('journal', 360, 752);
+        await p.wait(ready);
+        await p.eval(`cfg.appearance = { theme: 'journal-dark', customThemeBg: '#151413', customAccent: '#c88d86' };
+            click('#ssb-ext-open-stories'); click('#ssb-appearance-btn')`);
+        const colors = () => p.eval(`(() => {
+            const modal = q('#ssb-modal'), style = getComputedStyle(modal);
+            return [modal.dataset.theme, ...['--ssb-bg', '--ssb-accent'].map(k => style.getPropertyValue(k).trim()),
+                all('[data-preset-bg]').length, all('[data-preset-accent]').length];
+        })()`);
+        assert.deepEqual(await colors(), ['journal-dark', '#473326', '#ffce80', 7, 6]);
+        assert.ok(await p.eval(`!q('[data-preset-bg="#151413"],[data-preset-accent="#c88d86"]')`));
+        assert.deepEqual(await p.eval("[val('#ssb-opt-theme-bg-picker'),val('#ssb-opt-custom-accent')]"), ['#473326', '#ffce80']);
+        await p.eval(`click('[data-preset-bg="#191817"]');click('[data-preset-accent="#cbb382"]')`);
+        assert.deepEqual(await colors(), ['journal-dark', '#191817', '#cbb382', 7, 6]);
+        await p.eval("val('#ssb-opt-theme-bg-picker','#151413');val('#ssb-opt-custom-accent','#c88d86')");
+        assert.deepEqual(await colors(), ['journal-dark', '#151413', '#c88d86', 7, 6]);
+        await p.eval("click('#ssb-reset-theme-bg');click('#ssb-reset-accent');click('#ssb-pop-close-btn');click('#ssb-daynight-btn')");
+        assert.deepEqual(await colors(), ['journal-light', '#fbf4e1', '#895114', 10, 6]);
+        assert.deepEqual(p.errors, []);
+        await p.close();
+    });
+
     await t.test('跟随酒馆明暗、强调色和自定义字体，不向页面根写入插件配色',async()=>{
         const p=await b.open('themed',390);
         await p.wait(ready);

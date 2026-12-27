@@ -166,6 +166,20 @@ test('原生规则不重复解析正斜杠，保留同一表达式的不同操�
     assert.deepEqual(planSettings(first.settings, data, ['regex'], parse).settings, first.settings);
 });
 
+test('旧备份只重置已下架的预设，新版取色器的自选值照常恢复', () => {
+    const restore = appearance => twice({ appearance }, ['options']).settings.appearance;
+    const bg = restore({ customThemeBg: '#151413', customAccent: '#cbb382', customBg: '#151413' });
+    assert.equal(bg.customThemeBg, '');
+    assert.equal(bg.customAccent, '#cbb382');
+    assert.equal(bg.customBg, '#151413');
+    const accent = restore({ customThemeBg: '#191817', customAccent: '#C88D86' });
+    assert.equal(accent.customThemeBg, '#191817');
+    assert.equal(accent.customAccent, '');
+    const picked = restore({ paletteRevision: 2, customThemeBg: '#151413', customAccent: '#c88d86' });
+    assert.equal(picked.customThemeBg, '#151413');
+    assert.equal(picked.customAccent, '#c88d86');
+});
+
 test('动态主题、布尔偏好及外观控件有效范围', () => {
     const appearance = { theme: 'ink35-dark', lastDarkTheme: 'forest35-dark', lastLightTheme: 'forest35-light',
         return34: 'ink35-light', autoRead: false, exportKeepPalette: true, fullTextSearch: false,
